@@ -77,6 +77,35 @@ final class RecurrenceTests: XCTestCase {
         XCTAssertNil(rule.nextOccurrence(after: cal.at(2026, 12, 2), calendar: cal))
     }
 
+    func testLateCompletionSkipsMissedOccurrences() {
+        let due = cal.at(2026, 12, 1, 9)
+        let next = TaskRules.nextDueDate(current: due, recurrence: Recurrence(frequency: .daily), now: cal.at(2026, 12, 6, 20), calendar: cal)
+        XCTAssertEqual(next, cal.at(2026, 12, 6, 9))
+    }
+
+    func testMonthEndKeepsItsDay() {
+        let rule = Recurrence(frequency: .monthly).anchored(to: cal.at(2027, 1, 31), calendar: cal)
+        let feb = rule.nextOccurrence(after: cal.at(2027, 1, 31), calendar: cal)
+        XCTAssertEqual(feb, cal.at(2027, 2, 28))
+        XCTAssertEqual(rule.nextOccurrence(after: feb!, calendar: cal), cal.at(2027, 3, 31))
+    }
+
+    func testOldRulesWithoutAnchorStillDecode() throws {
+        let json = #"{"frequency":"monthly","interval":1,"weekdays":[]}"#
+        let rule = try JSONDecoder().decode(Recurrence.self, from: Data(json.utf8))
+        XCTAssertNil(rule.anchorDay)
+    }
+
+    func testParentCycleDoesNotHang() {
+        let a = Node("a"), b = Node("b")
+        a.treeParent = b; b.treeParent = a
+        a.treeChildren = [b]; b.treeChildren = [a]
+        XCTAssertEqual(a.ancestors.count, 1)
+        XCTAssertEqual(a.descendants.count, 1)
+        XCTAssertTrue(a.isInParentCycle)
+        XCTAssertNil(a.category)
+    }
+
     func testCodableRoundTrip() throws {
         let rule = Recurrence(frequency: .weekly, interval: 3, weekdays: [1, 7], endDate: cal.at(2027, 1, 1))
         let decoded = try JSONDecoder().decode(Recurrence.self, from: JSONEncoder().encode(rule))

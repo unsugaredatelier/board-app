@@ -43,6 +43,12 @@ final class CanvasViewport {
     var panelFrame: CGRect = .zero
     /// World size the surface should zoom to fit (never above 100%) with the next center request.
     var fitRequest: CGSize?
+    /// A zoom the surface should animate to, keeping the middle of the screen in place, then clear.
+    var zoomRequest: CGFloat?
+
+    /// Smallest zoom the opening view uses: below it card text is too small to read.
+    static var readableZoom: CGFloat { DeviceClass.current == .phone ? 0.6 : 0.75 }
+    private static let fitMargin: CGFloat = 96
 
     /// Covered edges of a surface whose global frame is `surface`: the floating sidebar, the panel, the toolbar.
     func updateInsets(surface: CGRect, horizontalOnly: Bool = false) {
@@ -62,7 +68,19 @@ final class CanvasViewport {
         let w = size.width - insets.leading - insets.trailing
         let h = size.height - insets.top - insets.bottom
         guard w > 0, h > 0, fit.width > 0, fit.height > 0 else { return zoom }
-        return min(1, max(0.3, min(w / (fit.width + 160), h / (fit.height + 160))))
+        return min(1, max(Self.readableZoom, rawFittingZoom(fit, w: w, h: h)))
+    }
+
+    /// Whether `fit` fits on screen at a zoom where text is still readable.
+    func fitsReadably(_ fit: CGSize) -> Bool {
+        let w = size.width - insets.leading - insets.trailing
+        let h = size.height - insets.top - insets.bottom
+        guard w > 0, h > 0 else { return true }
+        return rawFittingZoom(fit, w: w, h: h) >= Self.readableZoom
+    }
+
+    private func rawFittingZoom(_ fit: CGSize, w: CGFloat, h: CGFloat) -> CGFloat {
+        min(w / (fit.width + Self.fitMargin), h / (fit.height + Self.fitMargin))
     }
 
     func screen(_ world: CGPoint) -> CGPoint {
@@ -163,6 +181,42 @@ enum CanvasCard: Identifiable {
             case .board(let b): b.isPlaced = newValue
             case .item(let i): i.isPlaced = newValue
             }
+        }
+    }
+
+    /// "<종류>, <제목>" for VoiceOver.
+    var accessibilityDescription: String {
+        let kind: String
+        switch self {
+        case .board(let b):
+            switch b.role {
+            case .board: kind = "보드"
+            case .task: kind = b.isCompleted ? "완료한 태스크" : "태스크"
+            case .event: kind = "일정"
+            }
+        case .item(let i):
+            switch i.kind {
+            case .sticky: kind = "포스트잇"
+            case .text: kind = "텍스트"
+            case .document: kind = "문서"
+            case .link: kind = "링크"
+            case .image: kind = "이미지"
+            case .file: kind = "파일"
+            case .shortcut: kind = "바로가기"
+            case .arrow: kind = "화살표"
+            }
+        }
+        return "\(kind), \(trayTitle)"
+    }
+
+    var isShortcut: Bool {
+        if case .item(let i) = self { i.kind == .shortcut } else { false }
+    }
+
+    var updatedAt: Date {
+        switch self {
+        case .board(let b): b.updatedAt
+        case .item(let i): i.updatedAt
         }
     }
 

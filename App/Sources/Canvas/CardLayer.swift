@@ -58,6 +58,7 @@ private struct PlacedCard: View {
 
     @State private var dragOffset: CGSize = .zero
     @State private var resizeDelta: CGSize = .zero
+    @State private var isHovered = false
     @Environment(\.metrics) private var metrics
 
     private static let minSize = CGSize(width: 80, height: 44)
@@ -80,10 +81,26 @@ private struct PlacedCard: View {
                 if isSelected && !isEditing { resizeHandle }
             }
             .contentShape(Rectangle())
+            #if os(iOS)
+            .hoverEffect(.highlight)
+            #else
+            .overlay {
+                if isHovered && !isSelected {
+                    RoundedRectangle(cornerRadius: metrics.cardCornerRadius * zoom, style: .continuous)
+                        .strokeBorder(.separator, lineWidth: 1)
+                }
+            }
+            .onHover { isHovered = $0 }
+            #endif
+            // Select at once; waiting to rule out a double tap made every selection feel slow.
             .onTapGesture(count: 2) { interaction.doubleTap(card) }
-            .onTapGesture { interaction.tap(card) }
+            .simultaneousGesture(TapGesture().onEnded { interaction.tap(card) })
             .gesture(moveGesture, including: isEditing ? .subviews : .all)
             .contextMenu { interaction.menu(card) }
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel(card.accessibilityDescription)
+            .accessibilityAddTraits(isSelected ? [.isSelected, .isButton] : .isButton)
+            .accessibilityAction(named: "열기") { interaction.doubleTap(card) }
             .offset(x: origin.x + dragOffset.width, y: origin.y + dragOffset.height)
             .shadow(color: .black.opacity(dragOffset == .zero ? 0.08 : 0.18), radius: dragOffset == .zero ? 3 : 12, y: dragOffset == .zero ? 1 : 6)
             .animation(.snappy(duration: 0.15), value: dragOffset == .zero)

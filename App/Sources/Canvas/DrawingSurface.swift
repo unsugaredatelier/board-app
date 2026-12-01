@@ -58,6 +58,10 @@ struct DrawingSurface: UIViewRepresentable {
         _ = ChromeLayout.shared.sidebar
         _ = viewport.panelFrame
         coordinator.applyCenterRequest()
+        if let zoom = viewport.zoomRequest {
+            DispatchQueue.main.async { viewport.zoomRequest = nil }
+            coordinator.zoom(to: zoom)
+        }
 
         let showPicker = isActive && UIDevice.current.userInterfaceIdiom == .pad
         coordinator.toolPicker?.setVisible(showPicker, forFirstResponder: canvas)
@@ -162,6 +166,21 @@ struct DrawingSurface: UIViewRepresentable {
             canvas.setContentOffset(viewport.offset(centering: opening.target), animated: animated)
             isApplying = false
             hasCentered = true
+        }
+
+        /// Zooms around the middle of the screen (menu and keyboard zoom).
+        func zoom(to scale: CGFloat) {
+            guard let canvas else { return }
+            settling = nil
+            viewport.userMoved = true
+            let middle = CGPoint(x: canvas.bounds.width / 2, y: canvas.bounds.height / 2)
+            let anchor = CGPoint(x: (canvas.contentOffset.x + middle.x) / canvas.zoomScale,
+                                 y: (canvas.contentOffset.y + middle.y) / canvas.zoomScale)
+            UIView.animate(withDuration: 0.2) {
+                canvas.zoomScale = scale
+                canvas.contentOffset = CGPoint(x: anchor.x * canvas.zoomScale - middle.x,
+                                               y: anchor.y * canvas.zoomScale - middle.y)
+            }
         }
 
         func scrollViewWillBeginDragging(_ scrollView: UIScrollView) { settling = nil; viewport.userMoved = true }
@@ -299,6 +318,13 @@ struct DrawingSurface: NSViewRepresentable {
             document.drawing = board.drawingData.flatMap { try? PKDrawing(data: $0) }
         }
         _ = viewport.centerRequest // observe it
+        if let zoom = viewport.zoomRequest {
+            DispatchQueue.main.async {
+                viewport.zoomRequest = nil
+                let visible = scroll.documentVisibleRect
+                scroll.animator().setMagnification(zoom, centeredAt: CGPoint(x: visible.midX, y: visible.midY))
+            }
+        }
         DispatchQueue.main.async { context.coordinator.sync(scroll) }
     }
 

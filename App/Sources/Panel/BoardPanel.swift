@@ -25,12 +25,25 @@ struct BoardPanel: View {
         return board.descendants.first { $0.id == id && $0.role.isSchedule }
     }
 
+    /// A sub-board or document card selected on the canvas: previewed here, beside the canvas.
+    private var selectedPreview: CanvasCard? {
+        guard let id = selection else { return nil }
+        if let child = board.children?.first(where: { $0.id == id && $0.role == .board }) { return .board(child) }
+        if let item = board.items?.first(where: { $0.id == id && $0.kind == .document }) { return .item(item) }
+        return nil
+    }
+
     var body: some View {
         let panel = Panel.contents(for: board, hideCompleted: !showCompleted)
         List {
             if let selected = selectedSchedule {
                 Section("미리보기") {
                     ScheduleInspector(board: selected, actions: actions)
+                        .padding(.vertical, metrics.spacing.xs)
+                }
+            } else if let preview = selectedPreview {
+                Section("미리보기") {
+                    CardPreview(card: preview, actions: actions)
                         .padding(.vertical, metrics.spacing.xs)
                 }
             }
@@ -43,7 +56,7 @@ struct BoardPanel: View {
                 if panel.own.isEmpty {
                     Text("이 보드에 태스크나 일정이 없어요")
                         .font(.callout)
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(.secondary)
                 }
                 ForEach(panel.own) { item in
                     row(item)
@@ -60,39 +73,26 @@ struct BoardPanel: View {
                 }
             }
 
-            if !panel.groups.isEmpty {
-                Section("하위 보드의 태스크·일정") {
-                    ForEach(panel.groups, id: \.board.id) { group in
-                        DisclosureGroup(isExpanded: groupBinding(group.board.id)) {
-                            ForEach(group.items) { item in row(item, relativeTo: group.board) }
-                        } label: {
-                            Label {
-                                HStack {
-                                    Text(group.board.displayTitle)
-                                    Spacer()
-                                    Text("\(group.items.count)").foregroundStyle(.secondary).monospacedDigit()
-                                }
-                            } icon: {
-                                Image(systemName: "square.on.square").foregroundStyle(board.category?.tint ?? .secondary)
+            let subs = board.subBoards
+            if !subs.isEmpty {
+                // One list of sub-boards. A row opens the board; its count expands the tasks inside.
+                Section("하위 보드") {
+                    ForEach(subs) { sub in
+                        let items = panel.groups.first { $0.board.id == sub.id }?.items ?? []
+                        if items.isEmpty {
+                            subBoardLabel(sub, count: nil)
+                        } else {
+                            DisclosureGroup(isExpanded: groupBinding(sub.id)) {
+                                ForEach(items) { item in row(item, relativeTo: sub) }
+                            } label: {
+                                subBoardLabel(sub, count: items.count)
                             }
                         }
                     }
                 }
             }
 
-            let subs = board.subBoards
-            if !subs.isEmpty {
-                Section("하위 보드") {
-                    ForEach(subs) { sub in
-                        Button { actions.select(sub.id) } label: {
-                            Label(sub.displayTitle, systemImage: "square.on.square")
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-            }
-
-            let backlinks = (try? store.backlinks(to: board)) ?? []
+            let backlinks = LinkCache.shared.backlinks(to: board, in: context)
             if !backlinks.isEmpty {
                 Section("이 보드를 링크한 곳") {
                     ForEach(backlinks) { source in
@@ -120,7 +120,7 @@ struct BoardPanel: View {
         return ScheduleRow(board: item, indent: indent, toggle: actions.toggleTask)
             .listRowBackground(selection == item.id ? Color.accentColor.opacity(0.12) : nil)
             .onTapGesture(count: 2) { actions.select(item.id) }
-            .onTapGesture { selection = item.id }
+            .simultaneousGesture(TapGesture().onEnded { selection = item.id })
             .contextMenu {
                 Button("보드 열기", systemImage: "arrow.up.forward.square") { actions.select(item.id) }
                 Button("이름 변경", systemImage: "pencil") { actions.rename(item) }
@@ -130,16 +130,44 @@ struct BoardPanel: View {
             }
     }
 
+    private func subBoardLabel(_ sub: Board, count: Int?) -> some View {
+        Button { actions.select(sub.id) } label: {
+            HStack {
+                Label {
+                    Text(sub.displayTitle).foregroundStyle(.primary)
+                } icon: {
+                    Image(systemName: sub.subBoards.isEmpty ? "square.on.square" : "square.on.square.fill")
+                        .foregroundStyle(board.category?.tint ?? .secondary)
+                }
+                Spacer()
+                if let count {
+                    Text("\(count)").font(.callout).foregroundStyle(.secondary).monospacedDigit()
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint(count.map { "태스크·일정 \($0)개" } ?? "")
+    }
+
     private var quickInput: some View {
         HStack(spacing: metrics.spacing.s) {
-            Picker("종류", selection: $quickRole) {
-                Image(systemName: "checkmark.circle").tag(BoardRole.task)
-                Image(systemName: "calendar").tag(BoardRole.event)
+            Menu {
+                Picker("종류", selection: $quickRole) {
+                    Label("태스크", systemImage: "checkmark.circle").tag(BoardRole.task)
+                    Label("일정", systemImage: "calendar").tag(BoardRole.event)
+                }
+            } label: {
+                Image(systemName: quickRole == .task ? "checkmark.circle" : "calendar")
+                    .imageScale(.large)
+                    .frame(width: 28, height: 28)
+                    .contentShape(Rectangle())
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
+            .menuStyle(.button)
+            .buttonStyle(.borderless)
             .fixedSize()
-            TextField(quickRole == .task ? "태스크 빠르게 추가" : "일정 빠르게 추가", text: $quickText)
+            .accessibilityLabel(quickRole == .task ? "태스크로 추가 중, 바꾸기" : "일정으로 추가 중, 바꾸기")
+            TextField(quickRole == .task ? "태스크 추가" : "일정 추가", text: $quickText)
                 .textFieldStyle(.plain)
                 .focused($quickFocused)
                 .onSubmit(addQuick)
@@ -170,5 +198,42 @@ struct BoardPanel: View {
 
     private func groupBinding(_ id: UUID) -> Binding<Bool> {
         Binding(get: { openGroups.contains(id) }, set: { if $0 { openGroups.insert(id) } else { openGroups.remove(id) } })
+    }
+}
+
+/// Preview of a sub-board or document card selected on the canvas, with a way in.
+private struct CardPreview: View {
+    let card: CanvasCard
+    let actions: BoardActions
+    @Environment(\.metrics) private var metrics
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: metrics.spacing.s) {
+            switch card {
+            case .board(let board):
+                Label(board.displayTitle, systemImage: "square.on.square")
+                    .font(.headline)
+                let open = board.treeChildren.filter { $0.role == .task && !$0.isCompleted }
+                if open.isEmpty && (board.items ?? []).isEmpty && (board.children ?? []).isEmpty {
+                    Text("아직 비어 있어요").font(.callout).foregroundStyle(.secondary)
+                }
+                ForEach(open.prefix(5)) { task in
+                    Label(task.displayTitle, systemImage: "circle").font(.callout).foregroundStyle(.secondary)
+                }
+                Button("보드 열기", systemImage: "arrow.up.forward.square") { actions.select(board.id) }
+                    .buttonStyle(.bordered)
+            case .item(let item):
+                Label(item.markdown.firstLine ?? "문서", systemImage: "doc.richtext")
+                    .font(.headline)
+                    .lineLimit(2)
+                if item.markdown.isEmpty {
+                    Text("아직 비어 있어요").font(.callout).foregroundStyle(.secondary)
+                } else {
+                    MarkdownText(markdown: String(item.markdown.prefix(600)), baseSize: 14)
+                        .lineLimit(12)
+                }
+                Text("두 번 눌러 문서 열기").font(.caption).foregroundStyle(.secondary)
+            }
+        }
     }
 }

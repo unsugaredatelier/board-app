@@ -26,6 +26,25 @@ struct BoardActions {
     var select: (UUID?) -> Void
     /// Checks or unchecks a task; asks about open subtasks first.
     var toggleTask: (Board) -> Void
+    /// Shows the task list, the calendar, the graph or a board.
+    var show: (Destination) -> Void = { _ in }
+}
+
+/// What the open board's canvas can do from the menu bar and the iPad keyboard menu.
+struct CanvasCommands {
+    var zoomIn: () -> Void
+    var zoomOut: () -> Void
+    var fit: () -> Void
+    var togglePanel: () -> Void
+    var localGraph: () -> Void
+    /// iPad only: shows or hides the Pencil tool palette.
+    var togglePen: (() -> Void)?
+    var add: (CanvasItemKind) -> Void
+    var addChild: (BoardRole) -> Void
+}
+
+private struct CanvasCommandsKey: FocusedValueKey {
+    typealias Value = CanvasCommands
 }
 
 private struct BoardActionsKey: FocusedValueKey {
@@ -37,6 +56,15 @@ extension FocusedValues {
         get { self[BoardActionsKey.self] }
         set { self[BoardActionsKey.self] = newValue }
     }
+
+    var canvasCommands: CanvasCommands? {
+        get { self[CanvasCommandsKey.self] }
+        set { self[CanvasCommandsKey.self] = newValue }
+    }
+}
+
+extension Array {
+    subscript(safe index: Int) -> Element? { indices.contains(index) ? self[index] : nil }
 }
 
 extension Board {
@@ -44,6 +72,12 @@ extension Board {
 
     /// Child boards shown in the sidebar and as cards (tasks and events live in the panel).
     var subBoards: [Board] { treeChildren.filter { $0.role == .board } }
+
+    /// Where it lives, without its own name: "Projects › 이사 준비". `nil` at the top of a category.
+    var locationPath: String? {
+        let parts = [category?.displayName].compactMap { $0 } + ancestors.reversed().map(\.displayTitle)
+        return parts.isEmpty ? nil : parts.joined(separator: " › ")
+    }
 }
 
 /// The same menu everywhere a board is shown.
@@ -66,8 +100,61 @@ struct BoardMenuItems: View {
 /// Mac menu bar and iPad hardware-keyboard shortcuts.
 struct BoardCommands: Commands {
     @FocusedValue(\.boardActions) private var actions
+    @FocusedValue(\.canvasCommands) private var canvas
 
     var body: some Commands {
+        CommandGroup(after: .sidebar) {
+            Button("태스크") { actions?.show(.tasks) }
+                .keyboardShortcut("1")
+                .disabled(actions == nil)
+            Button("캘린더") { actions?.show(.calendar) }
+                .keyboardShortcut("2")
+                .disabled(actions == nil)
+            Button("그래프") { actions?.show(.graph) }
+                .keyboardShortcut("3")
+                .disabled(actions == nil)
+            Divider()
+            Button("확대") { canvas?.zoomIn() }
+                .keyboardShortcut("=")
+                .disabled(canvas == nil)
+            Button("축소") { canvas?.zoomOut() }
+                .keyboardShortcut("-")
+                .disabled(canvas == nil)
+            Button("내용에 맞추기") { canvas?.fit() }
+                .keyboardShortcut("0")
+                .disabled(canvas == nil)
+            Divider()
+            Button("태스크·일정 패널") { canvas?.togglePanel() }
+                .keyboardShortcut("i", modifiers: [.command, .option])
+                .disabled(canvas == nil)
+            Button("로컬 그래프") { canvas?.localGraph() }
+                .keyboardShortcut("g", modifiers: [.command, .shift])
+                .disabled(canvas == nil)
+            if let togglePen = canvas?.togglePen {
+                Button("펜 도구") { togglePen() }
+                    .keyboardShortcut("p", modifiers: [.command, .shift])
+            }
+        }
+        CommandMenu("삽입") {
+            Group {
+            Button("포스트잇") { canvas?.add(.sticky) }
+                .keyboardShortcut("1", modifiers: [.command, .option])
+            Button("텍스트") { canvas?.add(.text) }
+                .keyboardShortcut("2", modifiers: [.command, .option])
+            Button("문서") { canvas?.add(.document) }
+                .keyboardShortcut("3", modifiers: [.command, .option])
+            Button("링크") { canvas?.add(.link) }
+                .keyboardShortcut("4", modifiers: [.command, .option])
+            Divider()
+            Button("하위 보드") { canvas?.addChild(.board) }
+                .keyboardShortcut("b", modifiers: [.command, .option])
+            Button("태스크") { canvas?.addChild(.task) }
+                .keyboardShortcut("t", modifiers: [.command, .option])
+            Button("일정") { canvas?.addChild(.event) }
+                .keyboardShortcut("e", modifiers: [.command, .option])
+            }
+            .disabled(canvas == nil)
+        }
         CommandGroup(replacing: .newItem) {
             Button("새 보드") { actions?.newBoard(nil) }
                 .keyboardShortcut("n")

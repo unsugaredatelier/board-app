@@ -23,7 +23,6 @@ struct GraphView: View {
     @State private var graphState = ForceDirectedGraphState(initialIsRunning: true)
     @State private var selected: UUID?
 
-    private var store: BoardStore { BoardStore(context: context) }
 
     private var hiddenCategories: Set<BoardCategory> {
         Set(hiddenCategoriesRaw.split(separator: ",").compactMap { BoardCategory(rawValue: String($0)) })
@@ -39,8 +38,8 @@ struct GraphView: View {
                 ForceDirectedGraph(states: graphState) {
                     Series(model.links) { link in
                         LinkMark(from: link.from, to: link.to)
-                            .stroke(link.kind == .hierarchy ? Color.secondary.opacity(0.25) : Color.accentColor.opacity(0.55),
-                                    StrokeStyle(lineWidth: link.kind == .hierarchy ? 0.8 : 1.6, lineCap: .round))
+                            .stroke(link.kind == .hierarchy ? Color.secondary.opacity(0.45) : Color.accentColor.opacity(0.6),
+                                    StrokeStyle(lineWidth: link.kind == .hierarchy ? 1 : 1.6, lineCap: .round))
                     }
                     Series(model.nodes) { node in
                         NodeMark(id: node.id)
@@ -48,9 +47,9 @@ struct GraphView: View {
                             .symbolSize(radius: node.radius)
                             .foregroundStyle(node.color)
                             .stroke(selected == node.id ? Color.primary : Color.clear, StrokeStyle(lineWidth: 2))
-                            .annotation("\(node.id)", alignment: .bottom, offset: CGVector(dx: 0, dy: 4)) {
+                            .annotation("\(node.id)", alignment: .bottom, offset: CGVector(dx: 0, dy: node.radius + 3)) {
                                 Text(node.title)
-                                    .font(.caption2.weight(node.id == focus ? .bold : .regular))
+                                    .font(.caption.weight(node.id == focus ? .bold : .regular))
                                     .foregroundStyle(node.dimmed ? .secondary : .primary)
                                     .lineLimit(1)
                                     .fixedSize()
@@ -87,7 +86,11 @@ struct GraphView: View {
         }
         .background(.background)
         .navigationTitle(focus == nil ? "그래프" : "로컬 그래프")
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
         .toolbar { toolbar }
+        .onAppear { settleLater() }
     }
 
     // MARK: Preview
@@ -126,13 +129,21 @@ struct GraphView: View {
             } label: {
                 Label("필터", systemImage: "line.3.horizontal.decrease.circle")
             }
-            Button(graphState.isRunning ? "멈추기" : "다시 배치",
-                   systemImage: graphState.isRunning ? "pause.circle" : "arrow.triangle.2.circlepath") {
-                graphState.isRunning.toggle()
+            Button("다시 배치", systemImage: "arrow.triangle.2.circlepath") {
+                graphState.isRunning = true
+                settleLater()
             }
             if focus != nil {
                 Button("닫기") { dismiss() }
             }
+        }
+    }
+
+    /// The layout stops moving a few seconds after it settles, so it doesn't drift or use battery.
+    private func settleLater() {
+        Task {
+            try? await Task.sleep(for: .seconds(4))
+            graphState.isRunning = false
         }
     }
 
@@ -168,7 +179,7 @@ struct GraphView: View {
     }
 
     private func buildModel() -> Model {
-        let allLinks = (try? store.links()) ?? []
+        let allLinks = LinkCache.shared.links(in: context)
         var visible = boards.filter { board in
             guard let category = board.category else { return false }
             if hiddenCategories.contains(category) { return false }

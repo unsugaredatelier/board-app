@@ -8,6 +8,26 @@ import BoardData
 @Observable
 final class CanvasFocus {
     var target: UUID?
+    /// A card or board copied with "바로가기로 복사", waiting to be pasted on another board.
+    var shortcutSource: ShortcutSource?
+}
+
+/// What a shortcut card will point at.
+struct ShortcutSource {
+    /// The board it was copied on; pasting there makes no sense.
+    let board: UUID
+    let title: String
+    let targetBoard: UUID?
+    let targetItem: UUID?
+
+    @MainActor init(board: UUID, card: CanvasCard) {
+        self.board = board
+        title = card.trayTitle
+        switch card {
+        case .board(let child): targetBoard = child.id; targetItem = nil
+        case .item(let item): targetBoard = nil; targetItem = item.id
+        }
+    }
 }
 
 /// Whole-app search: board titles, sticky notes, text, documents, links, files and handwriting.

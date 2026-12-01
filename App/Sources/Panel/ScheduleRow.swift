@@ -46,7 +46,7 @@ struct ScheduleRow: View {
             }
             Spacer(minLength: 0)
         }
-        .padding(.leading, CGFloat(indent) * 18)
+        .padding(.leading, CGFloat(indent) * metrics.spacing.l)
         .padding(.vertical, metrics.rowVerticalPadding)
         .contentShape(Rectangle())
     }
