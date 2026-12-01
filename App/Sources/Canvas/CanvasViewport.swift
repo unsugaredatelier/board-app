@@ -35,10 +35,8 @@ final class CanvasViewport {
     var fitRequest: CGSize?
 
     /// Insets of `safeFrame` inside a surface whose global frame is `surface`.
-    var debugSurface: CGRect = .zero
     func updateInsets(surface: CGRect, horizontalOnly: Bool = false) {
-        debugSurface = surface
-        guard !safeFrame.isEmpty, !surface.isEmpty else { return }
+        guard safeFrame.width > 0, safeFrame.height > 0, !surface.isEmpty else { return }
         var safeFrame = safeFrame
         if !panelFrame.isEmpty, panelFrame.minX > safeFrame.minX, panelFrame.minX < safeFrame.maxX {
             safeFrame.size.width = panelFrame.minX - safeFrame.minX

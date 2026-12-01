@@ -63,13 +63,8 @@ struct BoardCanvasScreen: View {
             )
             .ignoresSafeArea()
         }
-        .onGeometryChange(for: CGRect.self) { proxy in
-            let frame = proxy.frame(in: .global)
-            let inset = proxy.safeAreaInsets
-            return CGRect(x: frame.minX + inset.leading, y: frame.minY + inset.top,
-                          width: frame.width - inset.leading - inset.trailing,
-                          height: frame.height - inset.top - inset.bottom)
-        } action: { viewport.safeFrame = $0 }
+        // This view's own frame already excludes the floating sidebar and toolbar (its layers ignore the safe area).
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { viewport.safeFrame = $0 }
         .overlay(alignment: .top) { header }
         .inspector(isPresented: $panelOpen) {
             BoardPanel(board: board, actions: actions, selection: $selection)
@@ -80,11 +75,6 @@ struct BoardCanvasScreen: View {
                 .onDisappear { viewport.panelFrame = .zero }
         }
         .overlay(alignment: .bottom) { bottomBar }
-        .overlay(alignment: .center) {
-            if UserDefaults.standard.bool(forKey: "demoDebug") {
-                Text(verbatim: "size \(Int(viewport.size.width))x\(Int(viewport.size.height)) z \(String(format: "%.2f", viewport.zoom))\nsafe \(viewport.safeFrame.debugDescription)\npanel \(viewport.panelFrame.debugDescription)\nsurf \(viewport.debugSurface.debugDescription)\nins L\(Int(viewport.insets.leading)) T\(Int(viewport.insets.top)) R\(Int(viewport.insets.trailing)) B\(Int(viewport.insets.bottom))")
-                    .font(.caption.monospaced()).padding(6).background(.yellow)
-            }
         }
         .navigationTitle(board.displayTitle)
         #if os(iOS)
