@@ -38,13 +38,13 @@ for spec in "iPad Pro 13|ipad" "iPhone 1[0-9] Pro$|iphone"; do
   xcrun simctl install "$udid" "$APP"
   if [ "$label" = ipad ]; then
     shoot "$udid" "${label}-1-board-light" light -demoBoard "이사 준비"
-    shoot "$udid" "${label}-2-board-dark" dark -demoBoard "이사 준비"
+    shoot "$udid" "${label}-2-board-dark" dark -demoBoard "이사 준비" -demoDebug YES
     shoot "$udid" "${label}-3-tasks" light -demoDestination tasks
     shoot "$udid" "${label}-4-calendar" light -demoDestination calendar
     shoot "$udid" "${label}-5-graph" light -demoDestination graph
   else
     shoot "$udid" "${label}-1-sidebar" light
-    shoot "$udid" "${label}-2-board" light -demoBoard "이사 준비"
+    shoot "$udid" "${label}-2-board" light -demoBoard "이사 준비" -demoDebug YES
     shoot "$udid" "${label}-3-calendar" light -demoDestination calendar
   fi
   xcrun simctl shutdown "$udid" || true

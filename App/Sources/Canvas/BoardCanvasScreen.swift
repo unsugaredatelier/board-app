@@ -80,6 +80,12 @@ struct BoardCanvasScreen: View {
                 .onDisappear { viewport.panelFrame = .zero }
         }
         .overlay(alignment: .bottom) { bottomBar }
+        .overlay(alignment: .center) {
+            if UserDefaults.standard.bool(forKey: "demoDebug") {
+                Text(verbatim: "size \(Int(viewport.size.width))x\(Int(viewport.size.height)) z \(String(format: "%.2f", viewport.zoom))\nsafe \(viewport.safeFrame.debugDescription)\npanel \(viewport.panelFrame.debugDescription)\nsurf \(viewport.debugSurface.debugDescription)\nins L\(Int(viewport.insets.leading)) T\(Int(viewport.insets.top)) R\(Int(viewport.insets.trailing)) B\(Int(viewport.insets.bottom))")
+                    .font(.caption.monospaced()).padding(6).background(.yellow)
+            }
+        }
         .navigationTitle(board.displayTitle)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
