@@ -34,6 +34,11 @@ struct BoardApp: App {
         if env["XCTestConfigurationFilePath"] != nil || env["XCODE_RUNNING_FOR_PREVIEWS"] == "1" {
             return try Persistence.makeInMemoryContainer()
         }
+        if DemoData.isEnabled {
+            let container = try Persistence.makeInMemoryContainer()
+            DemoData.seed(container.mainContext)
+            return container
+        }
         return try Persistence.makeSyncedContainer()
     }
 }

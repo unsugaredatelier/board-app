@@ -1,0 +1,97 @@
+import Foundation
+import SwiftData
+import BoardCore
+import BoardData
+
+/// Sample boards for screenshots and previews. Used only with the `-demo YES` launch argument,
+/// on an in-memory store that never touches iCloud.
+@MainActor
+enum DemoData {
+    static var isEnabled: Bool { UserDefaults.standard.bool(forKey: "demo") }
+    /// Title of the board to open at launch (`-demoBoard 이사 준비`).
+    static var initialBoardTitle: String? { UserDefaults.standard.string(forKey: "demoBoard") }
+
+    static func seed(_ context: ModelContext) {
+        let store = BoardStore(context: context)
+        let cal = Calendar.current
+        let today = cal.startOfDay(for: .now)
+        func day(_ offset: Int, hour: Int? = nil) -> Date {
+            let d = cal.date(byAdding: .day, value: offset, to: today)!
+            return hour.map { cal.date(bySettingHour: $0, minute: 0, second: 0, of: d)! } ?? d
+        }
+
+        do {
+            let move = try store.createRoot(title: "이사 준비", in: .projects)
+            let compare = store.createChild(title: "업체 비교", in: move, at: (x: 260, y: -220))
+            compare.canvasWidth = 260; compare.canvasHeight = 150
+            let pack = store.createChild(title: "짐 정리", in: move, at: (x: 260, y: -40))
+            pack.canvasWidth = 260; pack.canvasHeight = 150
+            let call = store.createChild(title: "견적 3곳 받기", in: compare, role: .task)
+            call.dueDate = day(0)
+            let visit = store.createChild(title: "방문 견적", in: compare, role: .event, at: (x: 0, y: 0))
+            visit.startDate = day(2, hour: 14); visit.endDate = day(2, hour: 15)
+            store.createChild(title: "책 상자 10개", in: pack, role: .task)
+
+            let contract = store.createChild(title: "계약서 확인", in: move, role: .task, at: (x: 260, y: 150))
+            contract.dueDate = day(1); contract.canvasWidth = 260; contract.canvasHeight = 72
+            let day1 = store.createChild(title: "이삿날", in: move, role: .event, at: (x: 260, y: 250))
+            day1.startDate = day(12); day1.isAllDay = true; day1.canvasWidth = 260; day1.canvasHeight = 72
+            let old = store.createChild(title: "인터넷 이전 신청", in: move, role: .task, at: (x: 560, y: 150))
+            old.dueDate = day(-1); old.canvasWidth = 240; old.canvasHeight = 72
+
+            let s1 = sticky(store, move, "예산 300만 원 안에서", .yellow, x: -380, y: -230)
+            let s2 = sticky(store, move, "반려동물 가능한 업체만", .pink, x: -380, y: -10)
+            sticky(store, move, "토요일 오전 선호", .green, x: -160, y: 200)
+
+            let doc = store.addItem(.document, to: move, at: (x: -120, y: -260))
+            doc.width = 320; doc.height = 380
+            doc.markdown = """
+            # 체크리스트
+            이사 2주 전까지 끝낼 것
+            - [x] 날짜 정하기
+            - [ ] 전입 신고
+            - [ ] 관리비 정산
+            ## 메모
+            업체는 **[[업체 비교]]** 보드에 정리.
+            > 엘리베이터 사용 예약 필수
+            """
+
+            let link = store.addItem(.link, to: move, at: (x: -380, y: 220))
+            link.width = 200; link.height = 84
+            link.text = "전입신고 안내"; link.urlString = "https://www.gov.kr"
+
+            for (from, to) in [(s1.id, doc.id), (doc.id, compare.id), (s2.id, compare.id)] {
+                let arrow = store.addItem(.arrow, to: move, at: (x: 0, y: 0))
+                arrow.fromID = from; arrow.toID = to
+            }
+            store.addItem(.sticky, to: move).text = "관리사무소 연락처"
+
+            let health = try store.createRoot(title: "건강", in: .areas)
+            let gym = store.createChild(title: "주 3회 운동", in: health, role: .task)
+            gym.dueDate = day(0, hour: 19); gym.hasDueTime = true
+            gym.recurrence = Recurrence(frequency: .weekly, weekdays: [2, 4, 6])
+            store.createChild(title: "식단", in: health)
+            try store.createRoot(title: "돈 관리", in: .areas)
+            let books = try store.createRoot(title: "읽을 책", in: .resources)
+            store.createChild(title: "에세이", in: books)
+            try store.createRoot(title: "디자인 레퍼런스", in: .resources)
+            try store.createRoot(title: "이직 고민", in: .worries)
+            try store.createRoot(title: "2025 회고", in: .archives)
+            let milk = try store.createFromCollection(title: "우유 사기", role: .task)
+            milk.dueDate = day(0)
+            try store.createFromCollection(title: "세탁소 맡기기", role: .task)
+            try store.save()
+        } catch {
+            assertionFailure("demo seed failed: \(error)")
+        }
+    }
+
+    @discardableResult
+    private static func sticky(_ store: BoardStore, _ board: Board, _ text: String, _ color: StickyColor, x: Double, y: Double) -> CanvasItem {
+        let item = store.addItem(.sticky, to: board, at: (x: x, y: y))
+        item.text = text
+        item.colorHex = color.rawValue
+        item.width = 190; item.height = 170
+        return item
+    }
+}
