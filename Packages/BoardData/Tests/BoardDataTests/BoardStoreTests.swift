@@ -94,7 +94,7 @@ final class BoardStoreTests: XCTestCase {
         task.recurrence = Recurrence(frequency: .daily, interval: 3)
         let note = store.addItem(.sticky, to: task, at: (x: 0, y: 0))
 
-        store.complete(task, includingSubtasks: false, calendar: calendar)
+        store.complete(task, includingSubtasks: false, now: due, calendar: calendar)
         XCTAssertFalse(task.isCompleted)
         XCTAssertEqual(task.dueDate, calendar.date(byAdding: .day, value: 3, to: due))
         XCTAssertEqual(task.items?.first?.id, note.id)
@@ -154,5 +154,41 @@ final class BoardStoreTests: XCTestCase {
         try store.save()
         XCTAssertEqual(b.items?.map(\.id), [id])
         XCTAssertEqual(a.items?.count, 0)
+    }
+
+    func testRepairBreaksParentCycleFromSync() throws {
+        let x = try store.createRoot(title: "X", in: .projects)
+        let y = try store.createRoot(title: "Y", in: .projects)
+        let task = store.createChild(title: "t", in: x, role: .task)
+        // What two offline moves can leave behind once both sync.
+        x.categoryRaw = nil; y.categoryRaw = nil
+        x.parent = y; y.parent = x
+        XCTAssertNil(task.category) // terminates instead of looping
+
+        XCTAssertGreaterThan(try store.repairTree(), 0)
+        XCTAssertEqual(task.category, .inbox)
+        XCTAssertFalse(x.isInParentCycle || y.isInParentCycle)
+        XCTAssertEqual(try store.repairTree(), 0)
+    }
+
+    func testRepairGivesOrphanRootsACategory() throws {
+        let orphan = Board(title: "lost")
+        container.mainContext.insert(orphan)
+        XCTAssertEqual(try store.repairTree(), 1)
+        XCTAssertEqual(orphan.category, .inbox)
+    }
+
+    func testMovingBoardRemovesItsArrowsOnTheOldCanvas() throws {
+        let a = try store.createRoot(title: "A", in: .projects)
+        let b = store.createChild(title: "B", in: a, at: (x: 0, y: 0))
+        let c = store.createChild(title: "C", in: a, at: (x: 0, y: 0))
+        let arrow = store.addItem(.arrow, to: a, at: (x: 0, y: 0))
+        arrow.fromID = b.id; arrow.toID = c.id
+        try store.save()
+
+        try store.move(b, to: .category(.resources))
+        try store.save()
+        XCTAssertEqual(a.items?.count, 0)
+        XCTAssertFalse(try store.links().contains { $0.kind == .arrow })
     }
 }

@@ -2,6 +2,12 @@ import SwiftUI
 import BoardCore
 import BoardData
 import UniformTypeIdentifiers
+import ImageIO
+#if canImport(UIKit)
+import UIKit
+#else
+import AppKit
+#endif
 
 /// The inside of a card. Sizes are multiplied by the canvas zoom so text stays sharp.
 struct CardContent: View {
@@ -34,22 +40,33 @@ private struct CardSurface<Content: View>: View {
     @ViewBuilder let content: Content
     @Environment(\.canvasScale) private var s
     @Environment(\.metrics) private var metrics
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: metrics.cardCornerRadius * s, style: .continuous)
+        let dark = colorScheme == .dark
         content
             .padding(12 * s)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .background(fill, in: shape)
-            .overlay { if stroke { shape.strokeBorder(.separator, lineWidth: 0.5) } }
+            // Dark mode: shadows vanish on a black canvas, so cards are lifted with a lighter fill and a hairline.
+            .background(dark && isDefaultFill ? AnyShapeStyle(Color(white: 0.16)) : fill, in: shape)
+            .overlay {
+                if stroke {
+                    shape.strokeBorder(dark ? AnyShapeStyle(Color.white.opacity(0.1)) : AnyShapeStyle(.separator),
+                                       lineWidth: dark ? 1 : 0.5)
+                }
+            }
             .clipShape(shape)
     }
+
+    private var isDefaultFill: Bool { stroke }
 }
 
 private struct StickyContent: View {
     @Bindable var item: CanvasItem
     let isEditing: Bool
     @Environment(\.canvasScale) private var s
+    @Environment(\.colorScheme) private var colorScheme
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -69,6 +86,7 @@ private struct StickyContent: View {
             .font(.system(size: 17 * s, weight: .medium, design: .rounded))
             .foregroundStyle(.black.opacity(0.85))
         }
+        .brightness(colorScheme == .dark ? -0.08 : 0)
         .onChange(of: item.text) { item.updatedAt = .now }
     }
 }
@@ -156,7 +174,7 @@ private struct ImageContent: View {
 
     var body: some View {
         Group {
-            if let image = item.assetData.flatMap(PlatformImage.init(data:)) {
+            if let image = ThumbnailCache.shared.image(for: item) {
                 Image(platformImage: image)
                     .resizable()
                     .scaledToFill()
@@ -207,16 +225,18 @@ private struct ShortcutContent: View {
     }
 }
 
-/// A child board as a card. Task and event boards show their checkbox or time.
+/// A child board as a card. Task and event boards show their checkbox or time;
+/// plain boards show their category color, what's inside and the first open tasks.
 private struct BoardCardContent: View {
     let board: Board
     let toggle: (Board) -> Void
     @Environment(\.canvasScale) private var s
+    @Environment(\.metrics) private var metrics
 
     var body: some View {
         CardSurface {
             VStack(alignment: .leading, spacing: 6 * s) {
-                HStack(spacing: 6 * s) {
+                HStack(alignment: .firstTextBaseline, spacing: 6 * s) {
                     if board.role == .task {
                         Button { toggle(board) } label: {
                             Image(systemName: icon)
@@ -224,6 +244,9 @@ private struct BoardCardContent: View {
                                 .contentTransition(.symbolEffect(.replace))
                         }
                         .buttonStyle(.plain)
+                        // Stays easy to hit when zoomed out.
+                        .contentShape(Rectangle().inset(by: -max(0, (metrics.minHitTarget - 16 * s) / 2)))
+                        .accessibilityLabel(board.isCompleted ? "완료 취소" : "완료")
                     } else {
                         Image(systemName: icon)
                             .foregroundStyle(board.category?.tint ?? .secondary)
@@ -239,21 +262,54 @@ private struct BoardCardContent: View {
                 if let detail {
                     Text(detail)
                         .font(.system(size: 12 * s))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(TaskQuery.isOverdue(board) ? .red : .secondary)
+                }
+                if board.role == .board {
+                    ForEach(openTasks.prefix(3)) { task in
+                        Label(task.displayTitle, systemImage: "circle")
+                            .font(.system(size: 13 * s))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
                 }
                 Spacer(minLength: 0)
-                if board.role == .board, !board.subBoards.isEmpty {
-                    Label("\(board.subBoards.count)", systemImage: "square.on.square")
-                        .font(.system(size: 11 * s))
+                if board.role == .board, !summary.isEmpty {
+                    Text(summary)
+                        .font(.system(size: 11 * s, weight: .medium))
                         .foregroundStyle(.secondary)
+                        .lineLimit(1)
                 }
+            }
+        }
+        .overlay(alignment: .top) {
+            if board.role == .board {
+                Rectangle().fill(board.category?.tint ?? .secondary).frame(height: 4 * s)
+                    .clipShape(UnevenRoundedRectangle(topLeadingRadius: metrics.cardCornerRadius * s,
+                                                      topTrailingRadius: metrics.cardCornerRadius * s,
+                                                      style: .continuous))
             }
         }
     }
 
+    private var openTasks: [Board] {
+        board.treeChildren.filter { $0.role == .task && !$0.isCompleted }
+    }
+
+    /// e.g. "하위 보드 2 · 태스크 3 · 카드 5"
+    private var summary: String {
+        let children = board.children ?? []
+        let boards = children.filter { $0.role == .board }.count
+        let tasks = children.filter { $0.role == .task && !$0.isCompleted }.count
+        let cards = (board.items ?? []).filter { $0.kind != .arrow }.count
+        return [boards > 0 ? "하위 보드 \(boards)" : nil,
+                tasks > 0 ? "태스크 \(tasks)" : nil,
+                cards > 0 ? "카드 \(cards)" : nil]
+            .compactMap { $0 }.joined(separator: " · ")
+    }
+
     private var icon: String {
         switch board.role {
-        case .board: "square.on.square"
+        case .board: board.subBoards.isEmpty ? "square.on.square" : "square.on.square.fill"
         case .task: board.isCompleted ? "checkmark.circle.fill" : "circle"
         case .event: "calendar"
         }
@@ -268,6 +324,41 @@ private struct BoardCardContent: View {
             guard let start = board.startDate else { return nil }
             return start.formatted(date: .abbreviated, time: board.isAllDay ? .omitted : .shortened)
         }
+    }
+}
+
+/// Image cards decode a downsized copy once and reuse it, instead of decoding the full
+/// photo on every zoom step.
+@MainActor
+final class ThumbnailCache {
+    static let shared = ThumbnailCache()
+    private let cache = NSCache<NSString, PlatformImage>()
+
+    init() { cache.countLimit = 200 }
+
+    func image(for item: CanvasItem) -> PlatformImage? {
+        guard let data = item.assetData else { return nil }
+        let key = "\(item.id.uuidString)-\(data.count)" as NSString
+        if let hit = cache.object(forKey: key) { return hit }
+        guard let image = Self.downsample(data, maxPixel: 1600) else { return nil }
+        cache.setObject(image, forKey: key)
+        return image
+    }
+
+    private static func downsample(_ data: Data, maxPixel: Int) -> PlatformImage? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixel,
+        ]
+        guard let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        #if os(iOS)
+        return UIImage(cgImage: cg)
+        #else
+        return NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
+        #endif
     }
 }
 

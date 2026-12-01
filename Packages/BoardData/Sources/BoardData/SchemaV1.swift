@@ -57,6 +57,8 @@ public enum SchemaV1: VersionedSchema {
         public var startDate: Date? = nil
         public var endDate: Date? = nil
         public var isAllDay: Bool = false
+        /// Calendar item id of an event imported from an outside calendar, so it's imported once.
+        public var externalEventID: String? = nil
 
         // This board's own canvas
         /// PencilKit drawing of the whole canvas.

@@ -71,9 +71,19 @@ public enum TaskRules {
 
     /// For a repeating task: the due date of the next occurrence, or `nil` if the series is over
     /// (then the task is really completed).
+    /// Completing late skips the missed occurrences: the next date is never before today.
     public static func nextDueDate(current: Date?, recurrence: Recurrence?, now: Date = Date(), calendar: Calendar = .current) -> Date? {
         guard let recurrence else { return nil }
-        return recurrence.nextOccurrence(after: current ?? now, calendar: calendar)
+        let rule = recurrence.anchored(to: current ?? now, calendar: calendar)
+        let today = calendar.startOfDay(for: now)
+        guard var next = rule.nextOccurrence(after: current ?? now, calendar: calendar) else { return nil }
+        var steps = 0
+        while next < today, steps < 5000 {
+            guard let later = rule.nextOccurrence(after: next, calendar: calendar) else { return nil }
+            next = later
+            steps += 1
+        }
+        return next
     }
 
     /// Whether a board shows the 📝 mark: something was written inside it.

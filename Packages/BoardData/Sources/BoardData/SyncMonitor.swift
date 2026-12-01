@@ -15,6 +15,8 @@ public final class SyncMonitor {
     }
 
     public private(set) var state: State = .idle
+    /// Goes up each time changes from other devices finished arriving. The app repairs the tree then.
+    public private(set) var importCount = 0
     @ObservationIgnored private var observer: NSObjectProtocol?
 
     public init() {
@@ -28,11 +30,13 @@ public final class SyncMonitor {
             let name = Self.name(of: event.type)
             let failure = event.error?.localizedDescription
             let ended = event.endDate
+            let type = event.type
             MainActor.assumeIsolated {
                 if let failure {
                     self?.state = .failed("\(name): \(failure)")
                 } else if let ended {
                     self?.state = .succeeded(name, ended)
+                    if type == .import { self?.importCount += 1 }
                 } else {
                     self?.state = .syncing(name)
                 }

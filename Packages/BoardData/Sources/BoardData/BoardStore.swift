@@ -129,6 +129,7 @@ public struct BoardStore {
 
     /// Moves a board with everything under it.
     public func move(_ board: Board, to destination: Destination) throws {
+        removeArrows(touching: board, on: board.parent)
         switch destination {
         case .category(let category):
             board.parent = nil
@@ -175,7 +176,10 @@ public struct BoardStore {
     private func markCompleted(_ task: Board, now: Date, calendar: Calendar) {
         task.updatedAt = now
         task.completedAt = now
-        if let next = TaskRules.nextDueDate(current: task.dueDate, recurrence: task.recurrence, now: now, calendar: calendar) {
+        if let rule = task.recurrence,
+           let next = TaskRules.nextDueDate(current: task.dueDate, recurrence: rule, now: now, calendar: calendar) {
+            let anchored = rule.anchored(to: task.dueDate ?? now, calendar: calendar)
+            if anchored != rule { task.recurrence = anchored }
             task.dueDate = next
             task.isCompleted = false
         } else {
@@ -187,11 +191,65 @@ public struct BoardStore {
 
     /// Deletes the board and everything inside it.
     public func delete(_ board: Board) {
+        removeArrows(touching: board, on: board.parent)
         context.delete(board)
     }
 
     public func delete(_ item: CanvasItem) {
+        if let board = item.board {
+            for arrow in board.items ?? [] where arrow.kind == .arrow && (arrow.fromID == item.id || arrow.toID == item.id) {
+                context.delete(arrow)
+            }
+        }
         context.delete(item)
+    }
+
+    /// Arrows on `canvas` that end at `board`'s card leave with it.
+    private func removeArrows(touching board: Board, on canvas: Board?) {
+        guard let canvas else { return }
+        for arrow in canvas.items ?? [] where arrow.kind == .arrow && (arrow.fromID == board.id || arrow.toID == board.id) {
+            context.delete(arrow)
+        }
+    }
+
+    // MARK: Repair
+
+    /// Fixes tree shapes that per-device rules can't prevent once sync merges edits:
+    /// - a parent cycle (device A moved X under Y while device B moved Y under X)
+    /// - a top-level board with no category (e.g. its parent was deleted on another device)
+    /// Each affected board becomes a top-level board under 잡무, so nothing is lost or hidden.
+    /// Returns how many boards it changed. Cheap when nothing is wrong; run after each sync import.
+    @discardableResult
+    public func repairTree() throws -> Int {
+        var fixed = 0
+        for board in try allBoards() {
+            if board.isInParentCycle {
+                board.parent = nil
+                board.categoryRaw = BoardCategory.inbox.rawValue
+                board.sortIndex = try nextRootSortIndex(in: .inbox)
+                fixed += 1
+            } else if board.parent == nil, board.rootCategory == nil {
+                board.categoryRaw = BoardCategory.inbox.rawValue
+                board.sortIndex = try nextRootSortIndex(in: .inbox)
+                fixed += 1
+            }
+        }
+        if fixed > 0 { try save() }
+        return fixed
+    }
+
+    /// The event imported from an outside calendar, if it was imported before.
+    public func importedEvent(externalID: String) throws -> Board? {
+        let id: String? = externalID
+        var descriptor = FetchDescriptor<Board>(predicate: #Predicate { $0.externalEventID == id })
+        descriptor.fetchLimit = 1
+        return try context.fetch(descriptor).first
+    }
+
+    /// Ids of all imported outside events, to hide them from the gray outside list.
+    public func importedExternalIDs() throws -> Set<String> {
+        let descriptor = FetchDescriptor<Board>(predicate: #Predicate { $0.externalEventID != nil })
+        return Set(try context.fetch(descriptor).compactMap(\.externalEventID))
     }
 
     public func save() throws {

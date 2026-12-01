@@ -31,6 +31,8 @@ struct BoardCanvasScreen: View {
     @State private var localGraphOpen = false
     @State private var capturing: BoardRole?
     @State private var openedOnFocus = false
+    /// iPad: whether the Pencil tool palette is showing. Writing with the Pencil works either way.
+    @AppStorage("pen.palette") private var penPalette = false
     @Environment(CanvasFocus.self) private var focus
 
     private var store: BoardStore { BoardStore(context: context) }
@@ -44,10 +46,14 @@ struct BoardCanvasScreen: View {
     private var arrows: [CanvasItem] { (board.items ?? []).filter { $0.kind == .arrow } }
 
     var body: some View {
+        withDialogs(canvasWithChrome)
+    }
+
+    private var canvasWithChrome: some View {
         ZStack {
             Rectangle().fill(.background).ignoresSafeArea()
             DotGrid(viewport: viewport).ignoresSafeArea()
-            DrawingSurface(board: board, viewport: viewport, isActive: editing == nil && documentItem == nil) {
+            DrawingSurface(board: board, viewport: viewport, isActive: penPalette && editing == nil && documentItem == nil) {
                 selection = nil
                 editing = nil
                 connectingFrom = nil
@@ -81,6 +87,7 @@ struct BoardCanvasScreen: View {
         .toolbarBackground(.hidden, for: .navigationBar)
         #endif
         .toolbar { toolbar }
+        .focusedSceneValue(\.canvasCommands, canvasCommands)
         .onAppear {
             // Wait one layout pass so the sidebar and panel frames are known before fitting.
             viewport.userMoved = false
@@ -96,6 +103,10 @@ struct BoardCanvasScreen: View {
         // The floating sidebar and panel report their frames after the first layout: re-fit until the user moves.
         .onChange(of: ChromeLayout.shared.sidebar) { refitIfUntouched() }
         .onChange(of: viewport.panelFrame) { refitIfUntouched() }
+    }
+
+    private func withDialogs(_ content: some View) -> some View {
+        content
         .overlay {
             if let role = capturing {
                 CaptureOverlay(role: role) { rect in capture(rect, as: role) } cancel: { capturing = nil }
@@ -109,7 +120,7 @@ struct BoardCanvasScreen: View {
                 #endif
                 .presentationDetents([.large])
         }
-        .sheet(item: $documentItem, onDismiss: save) { item in
+        .sheet(item: $documentItem, onDismiss: { save() }) { item in
             DocumentEditor(item: item)
         }
         .alert("링크", isPresented: Binding(get: { linkItem != nil }, set: { if !$0 { linkItem = nil } })) {
@@ -135,6 +146,12 @@ struct BoardCanvasScreen: View {
         } message: { Text(problem ?? "") }
         #if os(macOS)
         .onDeleteCommand { deleteSelection() }
+        #else
+        .onKeyPress(.delete) {
+            guard editing == nil, selection != nil else { return .ignored }
+            deleteSelection()
+            return .handled
+        }
         #endif
         .onKeyPress(.escape) {
             guard selection != nil || editing != nil || connectingFrom != nil else { return .ignored }
@@ -145,10 +162,19 @@ struct BoardCanvasScreen: View {
 
     // MARK: Chrome
 
+    @ViewBuilder
     private var header: some View {
+        if DeviceClass.current != .phone || connectingFrom != nil {
+            headerPill
+        }
+    }
+
+    private var headerPill: some View {
         HStack(spacing: metrics.spacing.s) {
-            Breadcrumb(board: board, select: actions.select)
-                .fixedSize()
+            if DeviceClass.current != .phone {
+                Breadcrumb(board: board, select: actions.select)
+                    .fixedSize()
+            }
             if let from = connectingFrom, let card = allCards.first(where: { $0.id == from }) {
                 Divider().frame(height: 16)
                 Label("‘\(card.trayTitle)’에서 이을 카드를 누르세요", systemImage: "arrow.right")
@@ -192,9 +218,11 @@ struct BoardCanvasScreen: View {
                     withAnimation(.snappy) { trayOpen.toggle() }
                 } label: {
                     Label("미배치 \(tray.count)", systemImage: trayOpen ? "chevron.down" : "tray.full")
-                        .font(.subheadline.weight(.semibold))
+                        .font(.footnote.weight(.semibold))
                         .padding(.horizontal, metrics.spacing.m)
-                        .padding(.vertical, metrics.spacing.xs)
+                        .padding(.vertical, 6)
+                        .frame(minHeight: metrics.minHitTarget)
+                        .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
                 .background(.regularMaterial, in: Capsule())
@@ -211,48 +239,78 @@ struct BoardCanvasScreen: View {
     private var toolbar: some ToolbarContent {
         ToolbarItemGroup(placement: .primaryAction) {
             Menu {
-                Button("포스트잇", systemImage: "note.text") { add(.sticky) }
-                    .keyboardShortcut("1", modifiers: [.command, .option])
-                Button("텍스트", systemImage: "textformat") { add(.text) }
-                    .keyboardShortcut("2", modifiers: [.command, .option])
-                Button("문서", systemImage: "doc.richtext") { add(.document) }
-                    .keyboardShortcut("3", modifiers: [.command, .option])
-                Button("링크", systemImage: "link") { add(.link) }
-                Divider()
-                Button("하위 보드", systemImage: "square.on.square") { addChild(.board) }
-                Button("태스크", systemImage: "checkmark.circle") { addChild(.task) }
-                Button("일정", systemImage: "calendar") { addChild(.event) }
-                Divider()
-                #if os(iOS)
-                Divider()
-                Button("손글씨로 태스크", systemImage: "pencil.and.scribble") { capturing = .task }
-                Button("손글씨로 일정", systemImage: "calendar.badge.plus") { capturing = .event }
-                #endif
-                Divider()
-                Button("이미지…", systemImage: "photo") { importKind = .image }
-                Button("파일…", systemImage: "doc") { importKind = .file }
+                addMenuItems
             } label: {
                 Label("추가", systemImage: "plus")
             }
             .help("캔버스에 추가")
 
-            Button("가운데로", systemImage: "scope") { centerOnContent() }
-                .help("내용이 있는 곳으로 이동")
+            if DeviceClass.current == .pad {
+                Button {
+                    withAnimation(.snappy) { penPalette.toggle() }
+                } label: {
+                    Label("펜 도구", systemImage: penPalette ? "pencil.tip.crop.circle.fill" : "pencil.tip.crop.circle")
+                }
+                .help("펜 도구 막대 보기 (⇧⌘P). 펜슬로는 언제든 바로 쓸 수 있어요.")
+            }
 
-            Button("로컬 그래프", systemImage: "point.3.connected.trianglepath.dotted") { localGraphOpen = true }
-                .keyboardShortcut("g", modifiers: [.command, .shift])
-                .help("이 보드와 가까운 보드 (⇧⌘G)")
+            if DeviceClass.current != .phone {
+                Button("내용에 맞추기", systemImage: "scope") { centerOnContent() }
+                    .help("내용이 있는 곳으로 이동 (⌘0)")
+                Button("로컬 그래프", systemImage: "point.3.connected.trianglepath.dotted") { localGraphOpen = true }
+                    .help("이 보드와 가까운 보드 (⇧⌘G)")
+            }
 
             Button("패널", systemImage: "sidebar.trailing") { withAnimation { panelOpen.toggle() } }
-                .keyboardShortcut("i", modifiers: [.command, .option])
                 .help("태스크·일정 패널 (⌥⌘I)")
 
             Menu {
+                if DeviceClass.current == .phone {
+                    Button("내용에 맞추기", systemImage: "scope") { centerOnContent() }
+                    Button("로컬 그래프", systemImage: "point.3.connected.trianglepath.dotted") { localGraphOpen = true }
+                    Divider()
+                }
                 BoardMenuItems(board: board, actions: actions)
             } label: {
                 Label("더 보기", systemImage: "ellipsis.circle")
             }
         }
+    }
+
+    @ViewBuilder
+    private var addMenuItems: some View {
+        Button("포스트잇", systemImage: "note.text") { add(.sticky) }
+        Button("텍스트", systemImage: "textformat") { add(.text) }
+        Button("문서", systemImage: "doc.richtext") { add(.document) }
+        Button("링크", systemImage: "link") { add(.link) }
+        if let copied = focus.shortcutSource, copied.board != board.id {
+            Button("바로가기 붙여넣기: \(copied.title)", systemImage: "arrowshape.turn.up.right") { pasteShortcut(copied) }
+        }
+        Divider()
+        Button("하위 보드", systemImage: "square.on.square") { addChild(.board) }
+        Button("태스크", systemImage: "checkmark.circle") { addChild(.task) }
+        Button("일정", systemImage: "calendar") { addChild(.event) }
+        Divider()
+        #if os(iOS)
+        Button("손글씨로 태스크", systemImage: "pencil.and.scribble") { capturing = .task }
+        Button("손글씨로 일정", systemImage: "calendar.badge.plus") { capturing = .event }
+        Divider()
+        #endif
+        Button("이미지…", systemImage: "photo") { importKind = .image }
+        Button("파일…", systemImage: "doc") { importKind = .file }
+    }
+
+    private var canvasCommands: CanvasCommands {
+        CanvasCommands(
+            zoomIn: { viewport.zoomRequest = min(CanvasViewport.maxZoom, viewport.zoom * 1.25) },
+            zoomOut: { viewport.zoomRequest = max(CanvasViewport.minZoom, viewport.zoom / 1.25) },
+            fit: { centerOnContent() },
+            togglePanel: { withAnimation { panelOpen.toggle() } },
+            localGraph: { localGraphOpen = true },
+            togglePen: DeviceClass.current == .pad ? { withAnimation(.snappy) { penPalette.toggle() } } : nil,
+            add: { add($0) },
+            addChild: { addChild($0) }
+        )
     }
 
     // MARK: Card interaction
@@ -274,7 +332,7 @@ struct BoardCanvasScreen: View {
             moved: { card, frame in
                 card.frame = frame
                 bringToFront(card)
-                save()
+                save(touch: false)
             },
             menu: { AnyView(menu(for: $0)) }
         )
@@ -292,7 +350,7 @@ struct BoardCanvasScreen: View {
             case .link:
                 if let url = item.urlString.flatMap({ URL(string: $0) }) { openURL(url) } else { editLink(item) }
             case .shortcut:
-                if let id = item.targetBoardID { actions.select(id) }
+                openShortcut(item)
             case .image, .file, .arrow: break
             }
         }
@@ -320,6 +378,11 @@ struct BoardCanvasScreen: View {
             }
             if item.kind == .link {
                 Button("링크 편집", systemImage: "link") { editLink(item) }
+            }
+        }
+        if !(card.isShortcut) {
+            Button("바로가기로 복사", systemImage: "arrowshape.turn.up.right") {
+                focus.shortcutSource = ShortcutSource(board: board.id, card: card)
             }
         }
         Divider()
@@ -394,6 +457,41 @@ struct BoardCanvasScreen: View {
         if trayCards.isEmpty { trayOpen = false }
     }
 
+    /// A shortcut card here pointing to a board or a card on another board.
+    private func pasteShortcut(_ source: ShortcutSource) {
+        let size = CGSize(width: 220, height: 72)
+        let center = viewport.centerWorld
+        let item = store.addItem(.shortcut, to: board, at: (x: center.x - size.width / 2 + jitter(), y: center.y - size.height / 2 + jitter()))
+        item.width = size.width
+        item.height = size.height
+        item.z = nextZ()
+        item.text = source.title
+        item.targetBoardID = source.targetBoard
+        item.targetItemID = source.targetItem
+        save()
+        selection = item.id
+    }
+
+    /// Opens what a shortcut points at: the board, or the board holding the card, scrolled to it.
+    private func openShortcut(_ item: CanvasItem) {
+        if let cardID = item.targetItemID {
+            var descriptor = FetchDescriptor<CanvasItem>(predicate: #Predicate { $0.id == cardID })
+            descriptor.fetchLimit = 1
+            guard let target = try? context.fetch(descriptor).first, let home = target.board else {
+                problem = "바로가기가 가리키던 카드가 삭제됐어요."
+                return
+            }
+            focus.target = cardID
+            actions.select(home.id)
+        } else if let id = item.targetBoardID {
+            if (try? store.board(id: id)) == nil {
+                problem = "바로가기가 가리키던 보드가 삭제됐어요."
+            } else {
+                actions.select(id)
+            }
+        }
+    }
+
     private func connect(_ from: UUID, _ to: UUID) {
         guard !arrows.contains(where: { $0.fromID == from && $0.toID == to }) else { return }
         let arrow = store.addItem(.arrow, to: board, at: (x: 0, y: 0))
@@ -407,8 +505,7 @@ struct BoardCanvasScreen: View {
         case .board(let child):
             actions.delete(child)
         case .item(let item):
-            arrows.filter { $0.fromID == item.id || $0.toID == item.id }.forEach(store.delete)
-            store.delete(item)
+            store.delete(item) // its arrows go with it
             if selection == item.id { selection = nil }
             save()
         }
@@ -454,11 +551,29 @@ struct BoardCanvasScreen: View {
         save()
     }
 
+    /// Reads the file off the main thread so a large file doesn't freeze the canvas.
     private func importFile(_ url: URL, as kind: CanvasItemKind) {
-        let accessing = url.startAccessingSecurityScopedResource()
-        defer { if accessing { url.stopAccessingSecurityScopedResource() } }
+        Task {
+            let result: Result<Data, Error> = await Task.detached(priority: .userInitiated) {
+                let accessing = url.startAccessingSecurityScopedResource()
+                defer { if accessing { url.stopAccessingSecurityScopedResource() } }
+                if let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > 50_000_000 {
+                    return .failure(CocoaError(.fileReadTooLarge))
+                }
+                return Result { try Data(contentsOf: url, options: .mappedIfSafe) }
+            }.value
+            switch result {
+            case .success(let data): placeImported(data, from: url, as: kind)
+            case .failure(let error as CocoaError) where error.code == .fileReadTooLarge:
+                problem = "50MB가 넘는 파일은 아직 올릴 수 없어요."
+            case .failure(let error):
+                problem = "파일을 읽지 못했어요. \(error.localizedDescription)"
+            }
+        }
+    }
+
+    private func placeImported(_ data: Data, from url: URL, as kind: CanvasItemKind) {
         do {
-            let data = try Data(contentsOf: url)
             guard data.count <= 50_000_000 else {
                 problem = "50MB가 넘는 파일은 아직 올릴 수 없어요."
                 return
@@ -477,8 +592,6 @@ struct BoardCanvasScreen: View {
             item.contentType = UTType(filenameExtension: url.pathExtension)?.identifier
             selection = item.id
             save()
-        } catch {
-            problem = "파일을 읽지 못했어요. \(error.localizedDescription)"
         }
     }
 
@@ -532,13 +645,26 @@ struct BoardCanvasScreen: View {
             return
         }
         let bounds = frames.dropFirst().reduce(first) { $0.union($1) }
+        if viewport.size.width > 0, !viewport.fitsReadably(bounds.size), let recent = mostRecentCard() {
+            // Everything at once would be too small to read: open on the latest work instead.
+            let frame = recent.frame
+            viewport.fitRequest = CGSize(width: max(frame.width, 600), height: max(frame.height, 400))
+            viewport.centerRequest = CGPoint(x: frame.midX, y: frame.midY)
+            return
+        }
         viewport.fitRequest = bounds.size
         viewport.centerRequest = CGPoint(x: bounds.midX, y: bounds.midY)
     }
 
-    private func save() {
+    private func mostRecentCard() -> CanvasCard? {
+        placedCards.max { $0.updatedAt < $1.updatedAt }
+    }
+
+    /// `touch: false` for layout-only changes (moving or resizing a card), which shouldn't
+    /// count as editing the board or wake every list that sorts by it.
+    private func save(touch: Bool = true) {
         do {
-            board.updatedAt = .now
+            if touch { board.updatedAt = .now }
             try store.save()
         } catch {
             problem = error.localizedDescription

@@ -36,6 +36,7 @@ struct RootView: View {
     @State private var completing: Board?
     @State private var errorMessage: String?
     @State private var feedback = 0
+    @State private var windowWidth: CGFloat = 0
 
     private var store: BoardStore { BoardStore(context: context) }
     /// Any board, including task and event boards opened from a card or a list.
@@ -78,6 +79,13 @@ struct RootView: View {
             }
         }
         .navigationSplitViewStyle(.balanced)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { windowWidth = $0 }
+        .onChange(of: selection) { _, new in
+            // A portrait iPad can't fit sidebar, canvas and panel: give the board the room.
+            if new != nil, DeviceClass.current == .pad, windowWidth > 0, windowWidth < 1100, !DemoData.isEnabled {
+                columns = .detailOnly
+            }
+        }
         .focusedSceneValue(\.boardActions, actions)
         .environment(canvasFocus)
         .onAppear {
@@ -104,7 +112,14 @@ struct RootView: View {
             titleVisibility: .visible,
             presenting: deleting
         ) { board in
-            Button("삭제", role: .destructive) { perform { store.delete(board) }; if selection == board.id { selection = board.parent?.id } }
+            Button("삭제", role: .destructive) {
+                // Read everything needed before the delete; a deleted model must not be touched.
+                let id = board.id
+                let parentID = board.parent?.id
+                let openIsInside = selectedBoard.map { $0.id == id || $0.ancestors.contains { $0.id == id } } ?? false
+                if openIsInside { selection = parentID }
+                perform { store.delete(board) }
+            }
         } message: { board in
             Text(deleteMessage(for: board))
         }
@@ -181,7 +196,8 @@ struct RootView: View {
                 } else {
                     perform { store.complete(task, includingSubtasks: false) }
                 }
-            }
+            },
+            show: { destination = $0 }
         )
     }
 

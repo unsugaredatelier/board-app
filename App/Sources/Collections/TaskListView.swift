@@ -45,18 +45,25 @@ struct TaskListView: View {
                 }
             }
         }
+        // The filter sits above the list, not in the toolbar: a segmented control in the
+        // split view's toolbar could leave the whole screen blank on iPad.
+        .safeAreaInset(edge: .top, spacing: 0) {
+            Picker("기간", selection: $filter) {
+                Text("전체").tag(TaskDateFilter.all)
+                Text("오늘").tag(TaskDateFilter.today)
+                Text("이번 주").tag(TaskDateFilter.thisWeek)
+                Text("기한 지남").tag(TaskDateFilter.overdue)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(maxWidth: 480)
+            .padding(.horizontal, metrics.spacing.m)
+            .padding(.vertical, metrics.spacing.s)
+            .frame(maxWidth: .infinity)
+            .background(.bar)
+        }
         .navigationTitle("태스크")
         .toolbar {
-            ToolbarItem(placement: .principal) {
-                Picker("기간", selection: $filter) {
-                    Text("전체").tag(TaskDateFilter.all)
-                    Text("오늘").tag(TaskDateFilter.today)
-                    Text("이번 주").tag(TaskDateFilter.thisWeek)
-                    Text("기한 지남").tag(TaskDateFilter.overdue)
-                }
-                .pickerStyle(.segmented)
-                .fixedSize()
-            }
             ToolbarItem(placement: .primaryAction) {
                 Menu {
                     Toggle("완료 숨기기", isOn: $hideCompleted)
@@ -67,10 +74,14 @@ struct TaskListView: View {
             }
         }
         .inspector(isPresented: $inspectorOpen) {
-            if let id = selection, let task = boards.first(where: { $0.id == id }) {
-                Form { ScheduleInspector(board: task, actions: actions) }
-                    .inspectorColumnWidth(min: 280, ideal: max(metrics.panelWidth, 300), max: 420)
+            Group {
+                if let id = selection, let task = boards.first(where: { $0.id == id }) {
+                    Form { ScheduleInspector(board: task, actions: actions) }
+                } else {
+                    ContentUnavailableView("태스크를 선택하세요", systemImage: "checklist")
+                }
             }
+            .inspectorColumnWidth(min: 280, ideal: max(metrics.panelWidth, 300), max: 420)
         }
         .onChange(of: selection) { _, new in
             inspectorOpen = new.map { id in boards.contains { $0.id == id && $0.role.isSchedule } } ?? false
@@ -126,7 +137,7 @@ struct TaskListView: View {
             Label(row.board.displayTitle, systemImage: row.board.role == .event ? "calendar" : "square.on.square")
                 .font(.subheadline.weight(.medium))
                 .foregroundStyle(.secondary)
-                .padding(.leading, CGFloat(row.depth) * 18)
+                .padding(.leading, CGFloat(row.depth) * metrics.spacing.l)
                 .selectionDisabled()
                 .onTapGesture(count: 2) { actions.select(row.board.id) }
         }
