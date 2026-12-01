@@ -74,6 +74,8 @@ struct BoardCanvasScreen: View {
         #endif
         .toolbar { toolbar }
         .onAppear {
+            // iPhone shows the panel as a sheet; open it only on request.
+            if DeviceClass.current == .phone { panelOpen = false }
             if !applyFocus() { centerOnContent() }
         }
         .onChange(of: focus.target) { _ = applyFocus() }

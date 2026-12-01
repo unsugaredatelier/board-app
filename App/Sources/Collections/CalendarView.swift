@@ -15,6 +15,8 @@ struct CalendarView: View {
 
     @AppStorage("calendar.showTasks") private var showTasks = true
     @AppStorage("calendar.includeArchives") private var includeArchives = false
+    @AppStorage("calendar.showExternal") private var showExternal = false
+    @State private var external = ExternalCalendar()
     @State private var month = Calendar.current.dateInterval(of: .month, for: .now)!.start
     @State private var selectedDay = Calendar.current.startOfDay(for: .now)
     @State private var selection: UUID?
@@ -32,20 +34,21 @@ struct CalendarView: View {
     var body: some View {
         let grid = monthDays()
         let items = visibleItems()
+        let outside = externalEvents(grid)
         Group {
             if sizeClass == .compact {
                 ScrollView {
                     VStack(spacing: metrics.spacing.l) {
-                        MonthGrid(days: grid, month: month, selectedDay: $selectedDay, items: items, compact: true)
-                        agenda(items).padding(.horizontal, metrics.spacing.l)
+                        MonthGrid(days: grid, month: month, selectedDay: $selectedDay, items: items, external: outside, compact: true)
+                        agenda(items, outside).padding(.horizontal, metrics.spacing.l)
                     }
                 }
             } else {
                 HStack(spacing: 0) {
-                    MonthGrid(days: grid, month: month, selectedDay: $selectedDay, items: items, compact: false)
+                    MonthGrid(days: grid, month: month, selectedDay: $selectedDay, items: items, external: outside, compact: false)
                         .padding(metrics.spacing.m)
                     Divider()
-                    ScrollView { agenda(items).padding(metrics.spacing.l) }
+                    ScrollView { agenda(items, outside).padding(metrics.spacing.l) }
                         .frame(width: max(metrics.panelWidth, 300))
                 }
             }
@@ -76,6 +79,7 @@ struct CalendarView: View {
             Menu {
                 Toggle("마감일 있는 태스크 보기", isOn: $showTasks)
                 Toggle("Archives 포함", isOn: $includeArchives)
+                Toggle("다른 캘린더 보기 (구글·애플)", isOn: $showExternal)
             } label: {
                 Label("보기 옵션", systemImage: "line.3.horizontal.decrease.circle")
             }
@@ -86,13 +90,14 @@ struct CalendarView: View {
 
     // MARK: Agenda
 
-    private func agenda(_ items: [Board]) -> some View {
+    private func agenda(_ items: [Board], _ outside: [ExternalCalendar.Event]) -> some View {
         let dayItems = items.filter { occurs($0, on: selectedDay) }
             .sorted { sortDate($0) < sortDate($1) }
+        let dayOutside = outside.filter { ExternalCalendar.occurs($0, on: selectedDay) }.sorted { $0.start < $1.start }
         return VStack(alignment: .leading, spacing: metrics.spacing.m) {
             Text(selectedDay.formatted(.dateTime.month(.wide).day().weekday(.wide)))
                 .font(.title3.weight(.semibold))
-            if dayItems.isEmpty {
+            if dayItems.isEmpty && dayOutside.isEmpty {
                 Text("일정이 없어요")
                     .foregroundStyle(.tertiary)
                     .padding(.vertical, metrics.spacing.l)
@@ -116,8 +121,37 @@ struct CalendarView: View {
                     Button("삭제", systemImage: "trash", role: .destructive) { actions.delete(item) }
                 }
             }
+            ForEach(dayOutside) { event in
+                ExternalEventRow(event: event) { importEvent(event) }
+                    .padding(.horizontal, metrics.spacing.s)
+                    .onTapGesture(count: 2) { importEvent(event) }
+            }
+            if showExternal && external.access == .denied {
+                Text("설정 › 개인정보 보호 › 캘린더에서 접근을 허용하면 다른 캘린더 일정이 보여요.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .task(id: showExternal) {
+            if showExternal && external.access == .unknown { await external.requestAccess() }
+        }
+    }
+
+    /// Copies an outside event into this app as an event board under 잡무.
+    private func importEvent(_ event: ExternalCalendar.Event) {
+        guard let board = try? store.createFromCollection(title: event.title, role: .event) else { return }
+        board.startDate = event.start
+        board.endDate = event.end
+        board.isAllDay = event.isAllDay
+        try? store.save()
+        actions.select(board.id)
+    }
+
+    private func externalEvents(_ grid: [Date]) -> [ExternalCalendar.Event] {
+        guard showExternal, let first = grid.first, let last = grid.last,
+              let end = calendar.date(byAdding: .day, value: 1, to: last) else { return [] }
+        return external.events(in: DateInterval(start: first, end: end))
     }
 
     // MARK: Data
@@ -187,6 +221,7 @@ private struct MonthGrid: View {
     let month: Date
     @Binding var selectedDay: Date
     let items: [Board]
+    var external: [ExternalCalendar.Event] = []
     let compact: Bool
 
     private let calendar = Calendar.current
@@ -210,6 +245,7 @@ private struct MonthGrid: View {
                         inMonth: calendar.isDate(day, equalTo: month, toGranularity: .month),
                         isSelected: calendar.isDate(day, inSameDayAs: selectedDay),
                         items: items.filter { CalendarView.occurs($0, on: day, calendar: calendar) },
+                        external: external.filter { ExternalCalendar.occurs($0, on: day, calendar: calendar) },
                         compact: compact
                     )
                     .onTapGesture { selectedDay = calendar.startOfDay(for: day) }
@@ -230,6 +266,7 @@ private struct DayCell: View {
     let inMonth: Bool
     let isSelected: Bool
     let items: [Board]
+    let external: [ExternalCalendar.Event]
     let compact: Bool
 
     var body: some View {
@@ -245,6 +282,9 @@ private struct DayCell: View {
                     ForEach(items.prefix(3)) { item in
                         Circle().fill(item.category?.tint ?? .secondary).frame(width: 5, height: 5)
                     }
+                    if items.count < 3 && !external.isEmpty {
+                        Circle().fill(Color.gray.opacity(0.5)).frame(width: 5, height: 5)
+                    }
                 }
                 .frame(height: 6)
             } else {
@@ -258,8 +298,18 @@ private struct DayCell: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background((item.category?.tint ?? .gray).opacity(item.role == .event ? 0.22 : 0.1), in: RoundedRectangle(cornerRadius: 4))
                 }
-                if items.count > 3 {
-                    Text("+\(items.count - 3)").font(.caption2).foregroundStyle(.secondary)
+                ForEach(external.prefix(max(0, 3 - items.count))) { event in
+                    Text(event.title)
+                        .font(.caption2)
+                        .lineLimit(1)
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 1)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color.gray.opacity(0.12), in: RoundedRectangle(cornerRadius: 4))
+                }
+                if items.count + external.count > 3 {
+                    Text("+\(items.count + external.count - 3)").font(.caption2).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 0)
             }
@@ -270,5 +320,32 @@ private struct DayCell: View {
         .overlay(alignment: .top) { if !compact { Divider() } }
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// An event from another calendar: gray, read-only, with an import button.
+private struct ExternalEventRow: View {
+    let event: ExternalCalendar.Event
+    let importAction: () -> Void
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: "calendar").foregroundStyle(.gray).imageScale(.large)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(event.title).foregroundStyle(.secondary)
+                Text(time + " · " + event.calendarTitle).font(.caption).foregroundStyle(.tertiary)
+            }
+            Spacer(minLength: 0)
+            Button("가져오기", action: importAction)
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .help("이 앱의 일정 보드로 가져오기 (잡무에 저장)")
+        }
+        .padding(.vertical, 4)
+        .contentShape(Rectangle())
+    }
+
+    private var time: String {
+        event.isAllDay ? "종일" : event.start.formatted(date: .omitted, time: .shortened) + "–" + event.end.formatted(date: .omitted, time: .shortened)
     }
 }

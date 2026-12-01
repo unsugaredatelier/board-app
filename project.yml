@@ -39,6 +39,7 @@ targets:
         CFBundleDisplayName: 보드
         LSApplicationCategoryType: public.app-category.productivity
         ITSAppUsesNonExemptEncryption: false
+        NSCalendarsFullAccessUsageDescription: 구글·애플 캘린더의 일정을 이 앱 캘린더에 회색으로 보여주기 위해 읽어요. 수정하지 않아요.
         UIBackgroundModes: [remote-notification]
         UILaunchScreen: {}
         UIApplicationSceneManifest:
