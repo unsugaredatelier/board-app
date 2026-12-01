@@ -10,6 +10,8 @@ enum DemoData {
     static var isEnabled: Bool { UserDefaults.standard.bool(forKey: "demo") }
     /// Title of the board to open at launch (`-demoBoard 이사 준비`).
     static var initialBoardTitle: String? { UserDefaults.standard.string(forKey: "demoBoard") }
+    /// `-demoDestination tasks|calendar|graph`
+    static var initialDestination: String? { UserDefaults.standard.string(forKey: "demoDestination") }
 
     static func seed(_ context: ModelContext) {
         let store = BoardStore(context: context)

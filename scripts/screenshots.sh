@@ -22,7 +22,7 @@ shoot() { # udid name appearance [launch args...]
   local udid=$1 name=$2 look=$3; shift 3
   xcrun simctl ui "$udid" appearance "$look"
   xcrun simctl terminate "$udid" "$BUNDLE" 2>/dev/null || true
-  xcrun simctl launch "$udid" "$BUNDLE" -demo YES "$@" >/dev/null
+  xcrun simctl launch "$udid" "$BUNDLE" -demo YES -AppleLanguages "(ko)" -AppleLocale ko_KR "$@" >/dev/null
   sleep 9
   xcrun simctl io "$udid" screenshot "$OUT/$name.png"
   echo "saved $name"
@@ -39,9 +39,13 @@ for spec in "iPad Pro 13|ipad" "iPhone 1[0-9] Pro$|iphone"; do
   if [ "$label" = ipad ]; then
     shoot "$udid" "${label}-1-board-light" light -demoBoard "이사 준비"
     shoot "$udid" "${label}-2-board-dark" dark -demoBoard "이사 준비"
+    shoot "$udid" "${label}-3-tasks" light -demoDestination tasks
+    shoot "$udid" "${label}-4-calendar" light -demoDestination calendar
+    shoot "$udid" "${label}-5-graph" light -demoDestination graph
   else
     shoot "$udid" "${label}-1-sidebar" light
     shoot "$udid" "${label}-2-board" light -demoBoard "이사 준비"
+    shoot "$udid" "${label}-3-calendar" light -demoDestination calendar
   fi
   xcrun simctl shutdown "$udid" || true
 done

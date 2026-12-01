@@ -64,6 +64,7 @@ struct Sidebar: View {
             SyncStatusBadge(sync: sync)
                 .padding(.horizontal, metrics.spacing.l)
                 .padding(.vertical, metrics.spacing.s)
+                .background(.bar)
         }
     }
 }

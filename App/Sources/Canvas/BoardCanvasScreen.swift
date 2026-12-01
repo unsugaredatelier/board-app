@@ -131,7 +131,7 @@ struct BoardCanvasScreen: View {
     private var header: some View {
         HStack(spacing: metrics.spacing.s) {
             Breadcrumb(board: board, select: actions.select)
-                .fixedSize(horizontal: false, vertical: true)
+                .fixedSize()
             if let from = connectingFrom, let card = allCards.first(where: { $0.id == from }) {
                 Divider().frame(height: 16)
                 Label("‘\(card.trayTitle)’에서 이을 카드를 누르세요", systemImage: "arrow.right")
@@ -144,6 +144,7 @@ struct BoardCanvasScreen: View {
         .padding(.horizontal, metrics.spacing.m)
         .padding(.vertical, metrics.spacing.s)
         .background(.regularMaterial, in: Capsule())
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.top, metrics.spacing.s)
         .padding(.horizontal, metrics.spacing.l)
     }

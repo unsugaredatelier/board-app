@@ -77,9 +77,16 @@ struct RootView: View {
                 }
             }
         }
+        .navigationSplitViewStyle(.balanced)
         .focusedSceneValue(\.boardActions, actions)
         .environment(canvasFocus)
         .onAppear {
+            switch DemoData.initialDestination {
+            case "tasks": destination = .tasks
+            case "calendar": destination = .calendar
+            case "graph": destination = .graph
+            default: break
+            }
             if selection == nil, let title = DemoData.initialBoardTitle {
                 selection = boards.first { $0.title == title }?.id
                 expanded = Set(boards.filter { !$0.subBoards.isEmpty }.map(\.id))
