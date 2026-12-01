@@ -4,6 +4,13 @@ import BoardData
 
 /// Everything a board can do, shared by the sidebar, the board screen, context menus
 /// and the Mac / iPad keyboard menu so all of them behave the same.
+/// What the main area shows.
+enum Destination: Hashable {
+    case tasks
+    case calendar
+    case board(UUID)
+}
+
 struct BoardActions {
     var selected: Board?
     /// `nil` = the selected board's category, or Projects.

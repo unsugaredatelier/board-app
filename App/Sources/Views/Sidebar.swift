@@ -1,18 +1,36 @@
 import SwiftUI
+import SwiftData
 import BoardCore
 import BoardData
 
 struct Sidebar: View {
     let boards: [Board]
-    @Binding var selection: UUID?
+    @Binding var selection: Destination?
     @Binding var expanded: Set<UUID>
     let actions: BoardActions
 
     @Environment(SyncMonitor.self) private var sync
     @Environment(\.metrics) private var metrics
+    private static let openTaskFilter: Predicate<Board> = #Predicate<Board> { board in
+        board.roleRaw == "task" && board.isCompleted == false
+    }
+    @Query(filter: openTaskFilter) private var openTasks: [Board]
+
+    /// Tasks due today or overdue, outside Archives.
+    private var todayCount: Int {
+        let query = TaskQuery(dateFilter: .today)
+        return openTasks.filter { query.matches($0, category: $0.category) || TaskQuery.isOverdue($0) && $0.category != .archives }.count
+    }
 
     var body: some View {
         List(selection: $selection) {
+            Section {
+                Label("태스크", systemImage: "checklist")
+                    .badge(todayCount)
+                    .tag(Destination.tasks)
+                Label("캘린더", systemImage: "calendar")
+                    .tag(Destination.calendar)
+            }
             ForEach(BoardCategory.allCases) { category in
                 let roots = boards.filter { $0.parent == nil && $0.rootCategory == category }
                 Section {
@@ -110,7 +128,7 @@ struct SidebarNode: View {
             Image(systemName: "square.on.square")
                 .foregroundStyle(board.category?.tint ?? .secondary)
         }
-        .tag(board.id)
+        .tag(Destination.board(board.id))
         .contextMenu { BoardMenuItems(board: board, actions: actions) }
         .draggable(board.id.uuidString) {
             Label(board.displayTitle, systemImage: "square.on.square")

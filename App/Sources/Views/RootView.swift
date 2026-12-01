@@ -19,8 +19,13 @@ struct RootView: View {
 
     @Query(filter: plainBoards, sort: sidebarOrder) private var boards: [Board]
 
-    @State private var selection: UUID?
     @State private var columns: NavigationSplitViewVisibility = DemoData.isEnabled ? .all : .automatic
+    @State private var destination: Destination?
+    /// The open board, if a board is open.
+    private var selection: UUID? {
+        get { if case .board(let id) = destination { id } else { nil } }
+        nonmutating set { destination = newValue.map(Destination.board) }
+    }
     @State private var expanded: Set<UUID> = []
     @State private var renaming: Board?
     @State private var renameText = ""
@@ -39,10 +44,14 @@ struct RootView: View {
 
     var body: some View {
         NavigationSplitView(columnVisibility: $columns) {
-            Sidebar(boards: boards, selection: $selection, expanded: $expanded, actions: actions)
+            Sidebar(boards: boards, selection: $destination, expanded: $expanded, actions: actions)
                 .navigationSplitViewColumnWidth(min: 220, ideal: max(metrics.sidebarWidth, 220), max: 380)
         } detail: {
-            if let board = selectedBoard {
+            if destination == .tasks {
+                TaskListView(actions: actions)
+            } else if destination == .calendar {
+                CalendarView(actions: actions)
+            } else if let board = selectedBoard {
                 BoardCanvasScreen(board: board, actions: actions)
                     .id(board.id)
             } else {
