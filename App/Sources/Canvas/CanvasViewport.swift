@@ -37,6 +37,8 @@ final class CanvasViewport {
     var insets = EdgeInsets()
     /// Toolbar and home-indicator insets of the board screen (top and bottom only are used).
     var chromeInsets = EdgeInsets()
+    /// Set once the user scrolls or zooms, so late layout passes stop re-centering the opening view.
+    var userMoved = false
     /// Global frame of the inspector panel when it floats over the board (iPad, Mac); `.zero` when closed.
     var panelFrame: CGRect = .zero
     /// World size the surface should zoom to fit (never above 100%) with the next center request.

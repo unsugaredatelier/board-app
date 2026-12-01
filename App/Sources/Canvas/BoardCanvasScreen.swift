@@ -74,6 +74,12 @@ struct BoardCanvasScreen: View {
                 .onDisappear { viewport.panelFrame = .zero }
         }
         .overlay(alignment: .bottom) { bottomBar }
+        .overlay {
+            if UserDefaults.standard.bool(forKey: "demoDebug") {
+                Text(verbatim: "z \(String(format: "%.2f", viewport.zoom)) size \(Int(viewport.size.width))\nside \(ChromeLayout.shared.sidebar.debugDescription)\npanel \(viewport.panelFrame.debugDescription)\nins L\(Int(viewport.insets.leading)) R\(Int(viewport.insets.trailing)) T\(Int(viewport.insets.top))")
+                    .font(.caption.monospaced()).padding(6).background(.yellow)
+            }
+        }
         .navigationTitle(board.displayTitle)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
@@ -82,8 +88,14 @@ struct BoardCanvasScreen: View {
         .toolbar { toolbar }
         .onAppear {
             // Wait one layout pass so the sidebar and panel frames are known before fitting.
+            viewport.userMoved = false
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-                if !applyFocus() { centerOnContent() }
+                let focused = applyFocus()
+                if !focused { centerOnContent() }
+                // Split view columns finish animating later; settle once more unless the user already moved.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) {
+                    if !focused && !viewport.userMoved { centerOnContent() }
+                }
             }
         }
         .onChange(of: panelOpen) { _, open in

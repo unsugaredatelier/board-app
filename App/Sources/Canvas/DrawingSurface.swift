@@ -140,9 +140,9 @@ struct DrawingSurface: UIViewRepresentable {
             hasCentered = true
         }
 
-        func scrollViewWillBeginDragging(_ scrollView: UIScrollView) { settling = nil }
+        func scrollViewWillBeginDragging(_ scrollView: UIScrollView) { settling = nil; viewport.userMoved = true }
         func scrollViewWillBeginZooming(_ scrollView: UIScrollView, with view: UIView?) {
-            if !isApplying { settling = nil }
+            if !isApplying { settling = nil; viewport.userMoved = true }
         }
 
         func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
