@@ -27,6 +27,8 @@ struct RootView: View {
         nonmutating set { destination = newValue.map(Destination.board) }
     }
     @State private var expanded: Set<UUID> = []
+    @State private var searchText = ""
+    @State private var canvasFocus = CanvasFocus()
     @State private var renaming: Board?
     @State private var renameText = ""
     @State private var moving: Board?
@@ -44,7 +46,15 @@ struct RootView: View {
 
     var body: some View {
         NavigationSplitView(columnVisibility: $columns) {
-            Sidebar(boards: boards, selection: $destination, expanded: $expanded, actions: actions)
+            Group {
+                if searchText.trimmingCharacters(in: .whitespaces).isEmpty {
+                    Sidebar(boards: boards, selection: $destination, expanded: $expanded, actions: actions)
+                } else {
+                    SearchResultsView(text: searchText, actions: actions)
+                        .navigationTitle("검색")
+                }
+            }
+            .searchable(text: $searchText, placement: .sidebar, prompt: "전체 검색")
                 .navigationSplitViewColumnWidth(min: 220, ideal: max(metrics.sidebarWidth, 220), max: 380)
         } detail: {
             if destination == .tasks {
@@ -68,6 +78,7 @@ struct RootView: View {
             }
         }
         .focusedSceneValue(\.boardActions, actions)
+        .environment(canvasFocus)
         .onAppear {
             if selection == nil, let title = DemoData.initialBoardTitle {
                 selection = boards.first { $0.title == title }?.id

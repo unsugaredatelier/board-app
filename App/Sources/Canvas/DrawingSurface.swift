@@ -132,7 +132,14 @@ struct DrawingSurface: UIViewRepresentable {
             lastData = data
             board.drawingData = data
             board.updatedAt = .now
+            recognitionTask?.cancel()
+            recognitionTask = Task { [board] in
+                let text = await HandwritingRecognizer.recognize(drawing)
+                if !Task.isCancelled { board.drawingText = text }
+            }
         }
+
+        private var recognitionTask: Task<Void, Never>?
 
         func scrollViewDidScroll(_ scrollView: UIScrollView) { publish() }
         func scrollViewDidZoom(_ scrollView: UIScrollView) { publish() }

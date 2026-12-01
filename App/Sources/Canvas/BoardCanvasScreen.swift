@@ -3,6 +3,7 @@ import SwiftData
 import BoardCore
 import BoardData
 import UniformTypeIdentifiers
+import PencilKit
 
 /// A board: infinite canvas with ink, cards and arrows, plus the "미배치" tray.
 struct BoardCanvasScreen: View {
@@ -26,6 +27,8 @@ struct BoardCanvasScreen: View {
     @State private var problem: String?
     @AppStorage("panel.open") private var panelOpen = true
     @State private var localGraphOpen = false
+    @State private var capturing: BoardRole?
+    @Environment(CanvasFocus.self) private var focus
 
     private var store: BoardStore { BoardStore(context: context) }
 
@@ -70,7 +73,15 @@ struct BoardCanvasScreen: View {
         .toolbarBackground(.hidden, for: .navigationBar)
         #endif
         .toolbar { toolbar }
-        .onAppear(perform: centerOnContent)
+        .onAppear {
+            if !applyFocus() { centerOnContent() }
+        }
+        .onChange(of: focus.target) { _ = applyFocus() }
+        .overlay {
+            if let role = capturing {
+                CaptureOverlay(role: role) { rect in capture(rect, as: role) } cancel: { capturing = nil }
+            }
+        }
         .onChange(of: editing) { oldValue, _ in if oldValue != nil { save() } }
         .sheet(isPresented: $localGraphOpen) {
             NavigationStack { GraphView(actions: actions, focus: board.id) }
@@ -191,6 +202,12 @@ struct BoardCanvasScreen: View {
                 Button("하위 보드", systemImage: "square.on.square") { addChild(.board) }
                 Button("태스크", systemImage: "checkmark.circle") { addChild(.task) }
                 Button("일정", systemImage: "calendar") { addChild(.event) }
+                Divider()
+                #if os(iOS)
+                Divider()
+                Button("손글씨로 태스크", systemImage: "pencil.and.scribble") { capturing = .task }
+                Button("손글씨로 일정", systemImage: "calendar.badge.plus") { capturing = .event }
+                #endif
                 Divider()
                 Button("이미지…", systemImage: "photo") { importKind = .image }
                 Button("파일…", systemImage: "doc") { importKind = .file }
@@ -442,6 +459,45 @@ struct BoardCanvasScreen: View {
             save()
         } catch {
             problem = "파일을 읽지 못했어요. \(error.localizedDescription)"
+        }
+    }
+
+    /// Scrolls to and selects a card asked for by search. Returns whether it did.
+    private func applyFocus() -> Bool {
+        guard let id = focus.target, let card = allCards.first(where: { $0.id == id }) else { return false }
+        focus.target = nil
+        if !card.isPlaced { place(card) }
+        let frame = card.frame
+        viewport.centerRequest = CGPoint(x: frame.midX, y: frame.midY)
+        selection = id
+        return true
+    }
+
+    /// Reads handwriting inside the dragged rectangle and makes a task or event titled with it.
+    private func capture(_ screenRect: CGRect, as role: BoardRole) {
+        capturing = nil
+        let topLeft = viewport.world(screenRect.origin)
+        let bottomRight = viewport.world(CGPoint(x: screenRect.maxX, y: screenRect.maxY))
+        let world = CGRect(x: topLeft.x, y: topLeft.y, width: bottomRight.x - topLeft.x, height: bottomRight.y - topLeft.y)
+        let content = world.offsetBy(dx: CanvasViewport.half, dy: CanvasViewport.half)
+        let drawing = board.drawingData.flatMap { try? PKDrawing(data: $0) } ?? PKDrawing()
+        Task {
+            let text = await HandwritingRecognizer.recognize(drawing, in: content)
+            let title = text.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespaces)
+            let child = store.createChild(title: title, in: board, role: role,
+                                          at: (x: world.maxX + 24, y: world.minY))
+            child.canvasWidth = max(220, min(360, world.width))
+            child.canvasHeight = 72
+            child.canvasZ = nextZ()
+            if role == .event {
+                let start = Calendar.current.nextDate(after: .now, matching: DateComponents(minute: 0), matchingPolicy: .nextTime) ?? .now
+                child.startDate = start
+                child.endDate = start.addingTimeInterval(3600)
+            }
+            save()
+            selection = child.id
+            panelOpen = true
+            if title.isEmpty { problem = "글자를 읽지 못했어요. 제목을 직접 입력해 주세요." }
         }
     }
 
