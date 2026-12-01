@@ -46,6 +46,10 @@ struct BoardCanvasScreen: View {
     private var arrows: [CanvasItem] { (board.items ?? []).filter { $0.kind == .arrow } }
 
     var body: some View {
+        withDialogs(canvasWithChrome)
+    }
+
+    private var canvasWithChrome: some View {
         ZStack {
             Rectangle().fill(.background).ignoresSafeArea()
             DotGrid(viewport: viewport).ignoresSafeArea()
@@ -99,6 +103,10 @@ struct BoardCanvasScreen: View {
         // The floating sidebar and panel report their frames after the first layout: re-fit until the user moves.
         .onChange(of: ChromeLayout.shared.sidebar) { refitIfUntouched() }
         .onChange(of: viewport.panelFrame) { refitIfUntouched() }
+    }
+
+    private func withDialogs(_ content: some View) -> some View {
+        content
         .overlay {
             if let role = capturing {
                 CaptureOverlay(role: role) { rect in capture(rect, as: role) } cancel: { capturing = nil }
