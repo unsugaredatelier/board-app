@@ -47,6 +47,7 @@ struct CalendarView: View {
                 HStack(spacing: 0) {
                     MonthGrid(days: grid, month: month, selectedDay: $selectedDay, items: items, external: outside, compact: false)
                         .padding(metrics.spacing.m)
+                        .frame(maxHeight: .infinity, alignment: .top)
                     Divider()
                     ScrollView { agenda(items, outside).padding(metrics.spacing.l) }
                         .frame(width: max(metrics.panelWidth, 300))
@@ -272,7 +273,7 @@ private struct DayCell: View {
     var body: some View {
         let isToday = Calendar.current.isDateInToday(day)
         VStack(alignment: compact ? .center : .leading, spacing: 3) {
-            Text(day.formatted(.dateTime.day()))
+            Text(verbatim: "\(Calendar.current.component(.day, from: day))")
                 .font(.callout.weight(isToday ? .bold : .regular))
                 .foregroundStyle(isToday ? Color.white : (inMonth ? Color.primary : Color.secondary.opacity(0.5)))
                 .frame(width: 28, height: 28)

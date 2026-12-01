@@ -25,6 +25,8 @@ final class CanvasViewport {
     var size: CGSize = .zero
     /// A world point the surface should scroll to the middle of the screen, then clear.
     var centerRequest: CGPoint?
+    /// Edges covered by floating chrome (iPad sidebar, toolbar, inspector). Centering uses the uncovered area.
+    var insets = EdgeInsets()
 
     func screen(_ world: CGPoint) -> CGPoint {
         CGPoint(x: (world.x + Self.half) * zoom - offset.x,
@@ -45,8 +47,10 @@ final class CanvasViewport {
 
     /// Content offset that puts `world` in the middle of the screen at the current zoom.
     func offset(centering world: CGPoint) -> CGPoint {
-        CGPoint(x: (world.x + Self.half) * zoom - size.width / 2,
-                y: (world.y + Self.half) * zoom - size.height / 2)
+        let visibleMidX = insets.leading + (size.width - insets.leading - insets.trailing) / 2
+        let visibleMidY = insets.top + (size.height - insets.top - insets.bottom) / 2
+        return CGPoint(x: (world.x + Self.half) * zoom - visibleMidX,
+                       y: (world.y + Self.half) * zoom - visibleMidY)
     }
 }
 

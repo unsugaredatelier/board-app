@@ -25,7 +25,9 @@ struct BoardCanvasScreen: View {
     @State private var importKind: CanvasItemKind?
     @State private var trayOpen = false
     @State private var problem: String?
-    @AppStorage("panel.open") private var panelOpen = true
+    /// iPhone shows the panel as a sheet, so it starts closed there; other devices remember the last state.
+    @State private var panelOpen = DeviceClass.current != .phone
+        && (UserDefaults.standard.object(forKey: "panel.open") as? Bool ?? true)
     @State private var localGraphOpen = false
     @State private var capturing: BoardRole?
     @Environment(CanvasFocus.self) private var focus
@@ -61,6 +63,7 @@ struct BoardCanvasScreen: View {
             )
             .ignoresSafeArea()
         }
+        .onGeometryChange(for: EdgeInsets.self) { $0.safeAreaInsets } action: { viewport.insets = $0 }
         .overlay(alignment: .top) { header }
         .inspector(isPresented: $panelOpen) {
             BoardPanel(board: board, actions: actions, selection: $selection)
@@ -74,9 +77,10 @@ struct BoardCanvasScreen: View {
         #endif
         .toolbar { toolbar }
         .onAppear {
-            // iPhone shows the panel as a sheet; open it only on request.
-            if DeviceClass.current == .phone { panelOpen = false }
             if !applyFocus() { centerOnContent() }
+        }
+        .onChange(of: panelOpen) { _, open in
+            if DeviceClass.current != .phone { UserDefaults.standard.set(open, forKey: "panel.open") }
         }
         .onChange(of: focus.target) { _ = applyFocus() }
         .overlay {

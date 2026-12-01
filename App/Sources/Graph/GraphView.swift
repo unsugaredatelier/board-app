@@ -57,9 +57,12 @@ struct GraphView: View {
                             }
                     }
                 } force: {
-                    .manyBody(strength: -80)
-                    .link(originalLength: .constant(70))
+                    .manyBody(strength: -140)
+                    .link(originalLength: .constant(80))
+                    .collide(strength: 0.8, radius: .constant(34))
                     .center()
+                    .position(direction: .x, targetOnDirection: .constant(0), strength: .constant(0.04))
+                    .position(direction: .y, targetOnDirection: .constant(0), strength: .constant(0.04))
                 }
                 .graphOverlay { proxy in
                     Rectangle()
