@@ -75,7 +75,6 @@ struct BoardCanvasScreen: View {
                 .onDisappear { viewport.panelFrame = .zero }
         }
         .overlay(alignment: .bottom) { bottomBar }
-        }
         .navigationTitle(board.displayTitle)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
