@@ -9,11 +9,15 @@ struct RootView: View {
     @Environment(\.modelContext) private var context
     @Environment(\.metrics) private var metrics
 
-    @Query(
-        filter: #Predicate<Board> { $0.roleRaw == "board" },
-        sort: [SortDescriptor(\Board.sortIndex), SortDescriptor(\Board.createdAt)]
-    )
-    private var boards: [Board]
+    private static let plainBoards: Predicate<Board> = #Predicate<Board> { board in
+        board.roleRaw == "board"
+    }
+    private static let sidebarOrder: [SortDescriptor<Board>] = [
+        SortDescriptor(\Board.sortIndex),
+        SortDescriptor(\Board.createdAt),
+    ]
+
+    @Query(filter: plainBoards, sort: sidebarOrder) private var boards: [Board]
 
     @State private var selection: UUID?
     @State private var expanded: Set<UUID> = []
