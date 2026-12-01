@@ -53,7 +53,8 @@ struct DrawingSurface: UIViewRepresentable {
         coordinator.reloadIfChangedRemotely()
 
         _ = viewport.centerRequest // observe it
-        _ = viewport.safeFrame
+        _ = viewport.chromeInsets
+        _ = ChromeLayout.shared.sidebar
         _ = viewport.panelFrame
         coordinator.applyCenterRequest()
 

@@ -60,6 +60,10 @@ struct Sidebar: View {
                     .help("새 보드 (⌘N)")
             }
         }
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
+            if DeviceClass.current != .phone { ChromeLayout.shared.sidebar = frame }
+        }
+        .onDisappear { ChromeLayout.shared.sidebar = .zero }
         .safeAreaInset(edge: .bottom) {
             SyncStatusBadge(sync: sync)
                 .padding(.horizontal, metrics.spacing.l)

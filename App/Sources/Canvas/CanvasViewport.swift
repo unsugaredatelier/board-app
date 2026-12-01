@@ -9,6 +9,14 @@ import BoardData
 /// - content: the scrollable area, `contentSide` × `contentSide`, at zoom 1. Drawings are stored in it.
 /// - world: content shifted so (0, 0) is the middle. Cards are stored in it.
 /// - screen: what the user sees.
+/// Where the floating sidebar sits (iPad, Mac), so a board can keep its opening view clear of it.
+@MainActor
+@Observable
+final class ChromeLayout {
+    static let shared = ChromeLayout()
+    var sidebar: CGRect = .zero
+}
+
 @MainActor
 @Observable
 final class CanvasViewport {
@@ -27,25 +35,24 @@ final class CanvasViewport {
     var centerRequest: CGPoint?
     /// Edges covered by floating chrome (iPad sidebar, toolbar, inspector). Centering uses the uncovered area.
     var insets = EdgeInsets()
-    /// The uncovered part of the board screen in global coordinates; the surface turns it into `insets`.
-    var safeFrame: CGRect = .zero
+    /// Toolbar and home-indicator insets of the board screen (top and bottom only are used).
+    var chromeInsets = EdgeInsets()
     /// Global frame of the inspector panel when it floats over the board (iPad, Mac); `.zero` when closed.
     var panelFrame: CGRect = .zero
     /// World size the surface should zoom to fit (never above 100%) with the next center request.
     var fitRequest: CGSize?
 
-    /// Insets of `safeFrame` inside a surface whose global frame is `surface`.
+    /// Covered edges of a surface whose global frame is `surface`: the floating sidebar, the panel, the toolbar.
     func updateInsets(surface: CGRect, horizontalOnly: Bool = false) {
-        guard safeFrame.width > 0, safeFrame.height > 0, !surface.isEmpty else { return }
-        var safeFrame = safeFrame
-        if !panelFrame.isEmpty, panelFrame.minX > safeFrame.minX, panelFrame.minX < safeFrame.maxX {
-            safeFrame.size.width = panelFrame.minX - safeFrame.minX
-        }
+        guard !surface.isEmpty else { return }
+        let sidebar = ChromeLayout.shared.sidebar
+        let leading = !sidebar.isEmpty && sidebar.minX < surface.midX ? max(0, sidebar.maxX - surface.minX) : 0
+        let trailing = !panelFrame.isEmpty && panelFrame.minX > surface.midX ? max(0, surface.maxX - panelFrame.minX) : 0
         insets = EdgeInsets(
-            top: horizontalOnly ? 0 : max(0, safeFrame.minY - surface.minY),
-            leading: max(0, safeFrame.minX - surface.minX),
-            bottom: horizontalOnly ? 0 : max(0, surface.maxY - safeFrame.maxY),
-            trailing: max(0, surface.maxX - safeFrame.maxX))
+            top: horizontalOnly ? 0 : chromeInsets.top,
+            leading: min(leading, surface.width / 2),
+            bottom: horizontalOnly ? 0 : chromeInsets.bottom,
+            trailing: min(trailing, surface.width / 2))
     }
 
     /// Zoom that fits `fit` in the uncovered area with some margin.

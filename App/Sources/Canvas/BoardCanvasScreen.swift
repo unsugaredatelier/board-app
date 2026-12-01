@@ -63,8 +63,7 @@ struct BoardCanvasScreen: View {
             )
             .ignoresSafeArea()
         }
-        // This view's own frame already excludes the floating sidebar and toolbar (its layers ignore the safe area).
-        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { viewport.safeFrame = $0 }
+        .onGeometryChange(for: EdgeInsets.self) { $0.safeAreaInsets } action: { viewport.chromeInsets = $0 }
         .overlay(alignment: .top) { header }
         .inspector(isPresented: $panelOpen) {
             BoardPanel(board: board, actions: actions, selection: $selection)
