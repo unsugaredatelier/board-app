@@ -1,0 +1,158 @@
+import XCTest
+import SwiftData
+import BoardCore
+@testable import BoardData
+
+@MainActor
+final class BoardStoreTests: XCTestCase {
+    var container: ModelContainer!
+    var store: BoardStore!
+
+    override func setUp() async throws {
+        container = try Persistence.makeInMemoryContainer()
+        store = BoardStore(context: container.mainContext)
+    }
+
+    override func tearDown() async throws {
+        store = nil
+        container = nil
+    }
+
+    func testTreeAndCategoryInheritance() throws {
+        let move = try store.createRoot(title: "이사 준비", in: .projects)
+        let compare = store.createChild(title: "업체 비교", in: move, at: (x: 10, y: 20))
+        let call = store.createChild(title: "전화하기", in: compare, role: .task)
+        try store.save()
+
+        XCTAssertEqual(call.category, .projects)
+        XCTAssertNil(call.categoryRaw)
+        XCTAssertEqual(call.breadcrumb, "Projects › 이사 준비 › 업체 비교 › 전화하기")
+        XCTAssertTrue(compare.isPlaced)
+        XCTAssertFalse(call.isPlaced, "quick input waits in the tray")
+        XCTAssertEqual(try store.roots(in: .projects).map(\.title), ["이사 준비"])
+        XCTAssertEqual(try store.roots(in: .areas), [])
+    }
+
+    func testMoveToArchivesCarriesSubtree() throws {
+        let project = try store.createRoot(title: "P", in: .projects)
+        let sub = store.createChild(title: "sub", in: project)
+        let task = store.createChild(title: "t", in: sub, role: .task)
+        try store.move(project, to: .category(.archives))
+        try store.save()
+
+        XCTAssertEqual(task.category, .archives)
+        XCTAssertEqual(try store.roots(in: .projects), [])
+        XCTAssertEqual(try store.tasks(matching: TaskQuery()), [])
+        XCTAssertEqual(try store.tasks(matching: TaskQuery(includeArchives: true)).map(\.title), ["t"])
+    }
+
+    func testMoveBetweenBoardsAndCycleGuard() throws {
+        let a = try store.createRoot(title: "A", in: .areas)
+        let b = store.createChild(title: "B", in: a)
+        let c = try store.createRoot(title: "C", in: .resources)
+
+        XCTAssertThrowsError(try store.move(a, to: .board(b)))
+        try store.move(c, to: .board(b))
+        try store.save()
+        XCTAssertNil(c.categoryRaw)
+        XCTAssertEqual(c.category, .areas)
+        XCTAssertEqual(try store.roots(in: .resources), [])
+
+        try store.move(b, to: .category(.worries))
+        XCTAssertEqual(c.category, .worries)
+        XCTAssertNil(b.parent)
+        XCTAssertEqual(a.children?.count, 0)
+    }
+
+    func testCollectionItemsLandInChores() throws {
+        let task = try store.createFromCollection(title: "우유 사기", role: .task)
+        XCTAssertEqual(task.category, .chores)
+        XCTAssertEqual(try store.roots(in: .chores).map(\.title), ["우유 사기"])
+    }
+
+    func testCompletionWithSubtasks() throws {
+        let parent = try store.createRoot(title: "parent", in: .projects, role: .task)
+        let sub1 = store.createChild(title: "s1", in: parent, role: .task)
+        let sub2 = store.createChild(title: "s2", in: parent, role: .task)
+        XCTAssertEqual(store.completionPlan(for: parent), .askAboutSubtasks(count: 2))
+
+        store.complete(parent, includingSubtasks: false)
+        XCTAssertTrue(parent.isCompleted)
+        XCTAssertFalse(sub1.isCompleted)
+
+        store.reopen(parent)
+        store.complete(parent, includingSubtasks: true)
+        XCTAssertTrue(parent.isCompleted && sub1.isCompleted && sub2.isCompleted)
+    }
+
+    func testRepeatingTaskKeepsItsBoard() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Asia/Seoul")!
+        let due = calendar.date(from: DateComponents(year: 2026, month: 12, day: 1))!
+        let task = try store.createRoot(title: "물 주기", in: .areas, role: .task)
+        task.dueDate = due
+        task.recurrence = Recurrence(frequency: .daily, interval: 3)
+        let note = store.addItem(.sticky, to: task, at: (x: 0, y: 0))
+
+        store.complete(task, includingSubtasks: false, calendar: calendar)
+        XCTAssertFalse(task.isCompleted)
+        XCTAssertEqual(task.dueDate, calendar.date(byAdding: .day, value: 3, to: due))
+        XCTAssertEqual(task.items?.first?.id, note.id)
+        XCTAssertEqual(task.recurrence?.interval, 3)
+        XCTAssertTrue(task.hasNotes)
+    }
+
+    func testEventsInRange() throws {
+        let board = try store.createRoot(title: "B", in: .projects)
+        let meeting = store.createChild(title: "회의", in: board, role: .event)
+        let now = Date()
+        meeting.startDate = now
+        meeting.endDate = now.addingTimeInterval(3600)
+        let archived = try store.createRoot(title: "old", in: .archives, role: .event)
+        archived.startDate = now
+        try store.save()
+
+        let today = DateInterval(start: now.addingTimeInterval(-60), duration: 7200)
+        XCTAssertEqual(try store.events(in: today).map(\.title), ["회의"])
+        XCTAssertEqual(try store.events(in: today, includeArchives: true).count, 2)
+        XCTAssertEqual(try store.events(in: DateInterval(start: now.addingTimeInterval(7200), duration: 60)), [])
+    }
+
+    func testLinksAndBacklinks() throws {
+        let a = try store.createRoot(title: "A", in: .projects)
+        let b = store.createChild(title: "B", in: a)
+        let target = try store.createRoot(title: "목표", in: .resources)
+        let doc = store.addItem(.document, to: b, at: (x: 0, y: 0))
+        doc.markdown = "관련: [[목표]]"
+        let shortcut = store.addItem(.shortcut, to: a, at: (x: 0, y: 0))
+        shortcut.targetBoardID = target.id
+        try store.save()
+
+        let backlinks = try store.backlinks(to: target)
+        XCTAssertEqual(Set(backlinks.map(\.title)), ["A", "B"])
+        XCTAssertTrue(try store.links().contains(BoardLink(from: a.id, to: b.id, kind: .hierarchy)))
+    }
+
+    func testDeletingBoardDeletesEverythingInside() throws {
+        let root = try store.createRoot(title: "R", in: .projects)
+        let child = store.createChild(title: "C", in: root, role: .task)
+        store.addItem(.sticky, to: child)
+        try store.save()
+
+        store.delete(root)
+        try store.save()
+        XCTAssertEqual(try container.mainContext.fetchCount(FetchDescriptor<Board>()), 0)
+        XCTAssertEqual(try container.mainContext.fetchCount(FetchDescriptor<CanvasItem>()), 0)
+    }
+
+    func testMovingCardKeepsIdentity() throws {
+        let a = try store.createRoot(title: "A", in: .projects)
+        let b = try store.createRoot(title: "B", in: .projects)
+        let card = store.addItem(.sticky, to: a, at: (x: 1, y: 1))
+        let id = card.id
+        store.move(card, to: b)
+        try store.save()
+        XCTAssertEqual(b.items?.map(\.id), [id])
+        XCTAssertEqual(a.items?.count, 0)
+    }
+}

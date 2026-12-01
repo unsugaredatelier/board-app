@@ -1,0 +1,42 @@
+# 보드 (Board App)
+
+혼자 쓰는 무한 캔버스 보드 앱. iPadOS · macOS · iOS, SwiftUI 네이티브, iCloud(CloudKit 개인 DB) 동기화, TestFlight 배포.
+
+## 구조
+
+| 경로 | 내용 |
+|---|---|
+| `Packages/BoardCore` | 순수 Swift 규칙: 카테고리, 보드 트리, 반복 규칙, `[[링크]]`, 필터, 패널, 그래프 연결선. 리눅스에서도 테스트됨 |
+| `Packages/BoardData` | SwiftData 모델(`Board`, `CanvasItem`), `BoardStore`(모든 쓰기), CloudKit 설정, 동기화 상태 |
+| `App/` | SwiftUI 앱 (iPhone · iPad · Mac 한 타깃) |
+| `project.yml` | XcodeGen 설정. `.xcodeproj`는 커밋하지 않음 |
+
+### 데이터 모델 요점
+
+- **모든 것은 보드.** 태스크·일정도 `Board`이고 `role`(board/task/event)에 따라 체크박스·마감일 또는 시간 속성이 붙을 뿐 캔버스·패널·하위 보드는 똑같다.
+- **카테고리는 맨 위 보드에만** 저장한다. 하위는 부모를 따라 올라가 계산하므로 보드를 Archives로 옮기면 하위 전체가 따라간다.
+- **카드는 한 보드에만** 있다(`CanvasItem.board`). 다른 곳에 보이려면 바로가기(`shortcut`) 카드.
+- 태스크 모아보기·캘린더에서 만든 항목은 **잡무** 맨 위 보드로 저장된다.
+- 반복 태스크는 완료하면 같은 보드에서 마감일만 다음 회차로 넘어간다.
+- CloudKit 규칙: 모든 필드 기본값/옵셔널, unique 없음, 관계는 옵셔널+역관계. **운영 스키마 배포 후에는 필드 추가만** 하고 이름 변경·삭제는 하지 않는다.
+
+## Mac에서 처음 여는 법
+
+```sh
+brew install xcodegen
+xcodegen generate
+open BoardApp.xcodeproj
+```
+
+1. BoardApp 타깃 → Signing & Capabilities → Team 선택
+2. iCloud 컨테이너 `iCloud.com.unsugaredatelier.boardapp`가 체크돼 있는지 확인 (없으면 + 로 생성)
+3. 번들 ID가 이미 쓰이고 있다면 `project.yml`의 `PRODUCT_BUNDLE_IDENTIFIER`와 두 entitlements 파일, `Persistence.cloudKitContainerID`를 함께 바꾼다
+
+## 테스트
+
+```sh
+swift test --package-path Packages/BoardCore
+swift test --package-path Packages/BoardData   # macOS
+```
+
+GitHub Actions가 푸시마다 두 패키지 테스트와 iOS·macOS 빌드를 돌린다 (서명 없이).

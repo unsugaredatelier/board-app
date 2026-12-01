@@ -1,0 +1,48 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  core-linux:
+    name: BoardCore tests (Linux)
+    runs-on: ubuntu-latest
+    container: swift:6.1
+    steps:
+      - uses: actions/checkout@v4
+      - run: swift test --package-path Packages/BoardCore
+
+  apple:
+    name: Packages tests + app build (macOS)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select newest stable Xcode
+        run: |
+          XCODE=$(ls -d /Applications/Xcode_*.app | grep -vi beta | sort -V | tail -1)
+          sudo xcode-select -s "$XCODE"
+          xcodebuild -version
+      - name: BoardCore tests
+        run: swift test --package-path Packages/BoardCore
+      - name: BoardData tests (SwiftData, in memory)
+        run: swift test --package-path Packages/BoardData
+      - name: Generate Xcode project
+        run: |
+          brew install xcodegen
+          xcodegen generate
+      - name: Build iOS / iPadOS (simulator)
+        run: |
+          xcodebuild build -project BoardApp.xcodeproj -scheme BoardApp \
+            -destination 'generic/platform=iOS Simulator' \
+            -quiet CODE_SIGNING_ALLOWED=NO
+      - name: Build macOS
+        run: |
+          xcodebuild build -project BoardApp.xcodeproj -scheme BoardApp \
+            -destination 'generic/platform=macOS' \
+            -quiet CODE_SIGNING_ALLOWED=NO
