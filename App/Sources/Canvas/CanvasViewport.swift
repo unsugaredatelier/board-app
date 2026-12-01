@@ -1,0 +1,213 @@
+import SwiftUI
+import BoardCore
+import BoardData
+
+/// Where the camera is. Shared by the drawing surface (which owns scrolling and zoom)
+/// and the card layer drawn on top of it.
+///
+/// Coordinates:
+/// - content: the scrollable area, `contentSide` × `contentSide`, at zoom 1. Drawings are stored in it.
+/// - world: content shifted so (0, 0) is the middle. Cards are stored in it.
+/// - screen: what the user sees.
+@MainActor
+@Observable
+final class CanvasViewport {
+    /// Never change: stored drawings use content coordinates.
+    static let contentSide: CGFloat = 40_000
+    static let minZoom: CGFloat = 0.2
+    static let maxZoom: CGFloat = 4
+    static var half: CGFloat { contentSide / 2 }
+
+    /// Scroll position in zoomed points.
+    var offset: CGPoint = .zero
+    var zoom: CGFloat = 1
+    /// Size of the visible area.
+    var size: CGSize = .zero
+    /// A world point the surface should scroll to the middle of the screen, then clear.
+    var centerRequest: CGPoint?
+
+    func screen(_ world: CGPoint) -> CGPoint {
+        CGPoint(x: (world.x + Self.half) * zoom - offset.x,
+                y: (world.y + Self.half) * zoom - offset.y)
+    }
+
+    func world(_ screen: CGPoint) -> CGPoint {
+        CGPoint(x: (screen.x + offset.x) / zoom - Self.half,
+                y: (screen.y + offset.y) / zoom - Self.half)
+    }
+
+    var visibleWorldRect: CGRect {
+        let origin = world(.zero)
+        return CGRect(x: origin.x, y: origin.y, width: size.width / zoom, height: size.height / zoom)
+    }
+
+    var centerWorld: CGPoint { world(CGPoint(x: size.width / 2, y: size.height / 2)) }
+
+    /// Content offset that puts `world` in the middle of the screen at the current zoom.
+    func offset(centering world: CGPoint) -> CGPoint {
+        CGPoint(x: (world.x + Self.half) * zoom - size.width / 2,
+                y: (world.y + Self.half) * zoom - size.height / 2)
+    }
+}
+
+/// Card scale for crisp text: cards lay out at zoomed size and multiply fonts and padding by this.
+private struct CanvasScaleKey: EnvironmentKey {
+    static let defaultValue: CGFloat = 1
+}
+
+extension EnvironmentValues {
+    var canvasScale: CGFloat {
+        get { self[CanvasScaleKey.self] }
+        set { self[CanvasScaleKey.self] = newValue }
+    }
+}
+
+/// Something placed on a canvas: a child board (incl. task/event) or a canvas item.
+enum CanvasCard: Identifiable {
+    case board(Board)
+    case item(CanvasItem)
+
+    var id: UUID {
+        switch self {
+        case .board(let board): board.id
+        case .item(let item): item.id
+        }
+    }
+
+    var frame: CGRect {
+        get {
+            switch self {
+            case .board(let b): CGRect(x: b.canvasX, y: b.canvasY, width: b.canvasWidth, height: b.canvasHeight)
+            case .item(let i): CGRect(x: i.x, y: i.y, width: i.width, height: i.height)
+            }
+        }
+        nonmutating set {
+            switch self {
+            case .board(let b):
+                b.canvasX = newValue.minX; b.canvasY = newValue.minY
+                b.canvasWidth = newValue.width; b.canvasHeight = newValue.height
+                b.updatedAt = .now
+            case .item(let i):
+                i.x = newValue.minX; i.y = newValue.minY
+                i.width = newValue.width; i.height = newValue.height
+                i.updatedAt = .now
+            }
+        }
+    }
+
+    var z: Double {
+        get {
+            switch self {
+            case .board(let b): b.canvasZ
+            case .item(let i): i.z
+            }
+        }
+        nonmutating set {
+            switch self {
+            case .board(let b): b.canvasZ = newValue
+            case .item(let i): i.z = newValue
+            }
+        }
+    }
+
+    var isPlaced: Bool {
+        get {
+            switch self {
+            case .board(let b): b.isPlaced
+            case .item(let i): i.isPlaced
+            }
+        }
+        nonmutating set {
+            switch self {
+            case .board(let b): b.isPlaced = newValue
+            case .item(let i): i.isPlaced = newValue
+            }
+        }
+    }
+
+    var trayTitle: String {
+        switch self {
+        case .board(let b): b.displayTitle
+        case .item(let i):
+            switch i.kind {
+            case .document: i.markdown.firstLine ?? "문서"
+            case .link: i.text.isEmpty ? (i.urlString ?? "링크") : i.text
+            case .image: "이미지"
+            case .file: i.fileName ?? "파일"
+            default: i.text.firstLine ?? "포스트잇"
+            }
+        }
+    }
+
+    var trayIcon: String {
+        switch self {
+        case .board(let b):
+            switch b.role {
+            case .board: "square.on.square"
+            case .task: "checkmark.circle"
+            case .event: "calendar"
+            }
+        case .item(let i): i.kind.symbol
+        }
+    }
+}
+
+extension CanvasItemKind {
+    var symbol: String {
+        switch self {
+        case .sticky: "note.text"
+        case .text: "textformat"
+        case .image: "photo"
+        case .file: "doc"
+        case .link: "link"
+        case .document: "doc.richtext"
+        case .shortcut: "arrow.turn.up.right"
+        case .arrow: "arrow.right"
+        }
+    }
+
+    var defaultSize: CGSize {
+        switch self {
+        case .sticky: CGSize(width: 200, height: 200)
+        case .text: CGSize(width: 260, height: 60)
+        case .document: CGSize(width: 320, height: 380)
+        case .link, .file, .shortcut: CGSize(width: 260, height: 84)
+        case .image: CGSize(width: 320, height: 240)
+        case .arrow: .zero
+        }
+    }
+}
+
+extension String {
+    var firstLine: String? {
+        let line = split(separator: "\n", omittingEmptySubsequences: true).first
+            .map { $0.trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: "#>*- ")) }
+        return (line?.isEmpty ?? true) ? nil : line
+    }
+}
+
+/// Sticky note colors. Light enough for dark text in both appearances.
+enum StickyColor: String, CaseIterable, Identifiable {
+    case yellow = "FFE58A", pink = "FFB8CB", blue = "AFD8FF", green = "BDEBB6", purple = "D9C7FF", orange = "FFCB8E"
+    var id: String { rawValue }
+    var color: Color { Color(hex: rawValue) }
+    var name: String {
+        switch self {
+        case .yellow: "노랑"
+        case .pink: "분홍"
+        case .blue: "파랑"
+        case .green: "초록"
+        case .purple: "보라"
+        case .orange: "주황"
+        }
+    }
+}
+
+extension Color {
+    init(hex: String) {
+        let value = UInt64(hex.trimmingCharacters(in: CharacterSet(charactersIn: "#")), radix: 16) ?? 0xFFE58A
+        self.init(red: Double((value >> 16) & 0xFF) / 255,
+                  green: Double((value >> 8) & 0xFF) / 255,
+                  blue: Double(value & 0xFF) / 255)
+    }
+}

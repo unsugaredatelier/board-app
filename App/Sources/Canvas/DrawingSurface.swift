@@ -1,0 +1,264 @@
+import SwiftUI
+import PencilKit
+import BoardData
+
+#if os(iOS)
+import UIKit
+
+/// The scrolling, zooming base of the canvas, with PencilKit ink.
+/// Pencil writes; fingers scroll and zoom. Both work at the same time.
+struct DrawingSurface: UIViewRepresentable {
+    let board: Board
+    let viewport: CanvasViewport
+    /// False while a text field on a card is being edited, so the tool picker steps aside.
+    let isActive: Bool
+    /// A finger tap on empty canvas.
+    var onBackgroundTap: () -> Void = {}
+
+    func makeCoordinator() -> Coordinator { Coordinator(board: board, viewport: viewport) }
+
+    func makeUIView(context: Context) -> PKCanvasView {
+        let canvas = LayoutReportingCanvas()
+        canvas.drawingPolicy = .pencilOnly
+        canvas.backgroundColor = .clear
+        canvas.isOpaque = false
+        canvas.contentSize = CGSize(width: CanvasViewport.contentSide, height: CanvasViewport.contentSide)
+        canvas.minimumZoomScale = CanvasViewport.minZoom
+        canvas.maximumZoomScale = CanvasViewport.maxZoom
+        canvas.showsHorizontalScrollIndicator = false
+        canvas.showsVerticalScrollIndicator = false
+        canvas.contentInsetAdjustmentBehavior = .never
+        context.coordinator.canvas = canvas
+        context.coordinator.showDrawing(context.coordinator.loadDrawing())
+        canvas.delegate = context.coordinator
+        canvas.onLayout = { [weak coordinator = context.coordinator] in
+            coordinator?.publish()
+            coordinator?.applyCenterRequest()
+        }
+
+        let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.tapped))
+        tap.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+        tap.cancelsTouchesInView = false
+        canvas.addGestureRecognizer(tap)
+
+        let picker = PKToolPicker()
+        picker.addObserver(canvas)
+        context.coordinator.toolPicker = picker
+        return canvas
+    }
+
+    func updateUIView(_ canvas: PKCanvasView, context: Context) {
+        let coordinator = context.coordinator
+        coordinator.onBackgroundTap = onBackgroundTap
+        coordinator.reloadIfChangedRemotely()
+
+        _ = viewport.centerRequest // observe it
+        coordinator.applyCenterRequest()
+
+        let showPicker = isActive && UIDevice.current.userInterfaceIdiom == .pad
+        coordinator.toolPicker?.setVisible(showPicker, forFirstResponder: canvas)
+        if showPicker, !canvas.isFirstResponder {
+            DispatchQueue.main.async { canvas.becomeFirstResponder() }
+        }
+    }
+
+    static func dismantleUIView(_ canvas: PKCanvasView, coordinator: Coordinator) {
+        coordinator.saveNow()
+        coordinator.toolPicker?.setVisible(false, forFirstResponder: canvas)
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, PKCanvasViewDelegate {
+        let board: Board
+        let viewport: CanvasViewport
+        weak var canvas: PKCanvasView?
+        var toolPicker: PKToolPicker?
+        var hasCentered = false
+        var onBackgroundTap: () -> Void = {}
+        private var lastData: Data?
+
+        @objc func tapped() { onBackgroundTap() }
+        private var pendingSave: DispatchWorkItem?
+
+        init(board: Board, viewport: CanvasViewport) {
+            self.board = board
+            self.viewport = viewport
+        }
+
+        func loadDrawing() -> PKDrawing {
+            lastData = board.drawingData
+            return board.drawingData.flatMap { try? PKDrawing(data: $0) } ?? PKDrawing()
+        }
+
+        private var isLoading = false
+
+        /// Shows a drawing without treating it as a local edit.
+        func showDrawing(_ drawing: PKDrawing) {
+            isLoading = true
+            canvas?.drawing = drawing
+            isLoading = false
+        }
+
+        /// Another device synced new ink: show it, unless there is unsaved local ink.
+        func reloadIfChangedRemotely() {
+            guard pendingSave == nil, board.drawingData != lastData else { return }
+            showDrawing(loadDrawing())
+        }
+
+        func applyCenterRequest() {
+            guard let canvas, let target = viewport.centerRequest, canvas.bounds.width > 0 else { return }
+            viewport.size = canvas.bounds.size
+            viewport.zoom = canvas.zoomScale
+            canvas.setContentOffset(viewport.offset(centering: target), animated: hasCentered)
+            hasCentered = true
+            DispatchQueue.main.async { [viewport] in viewport.centerRequest = nil }
+        }
+
+        func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
+            guard !isLoading else { return }
+            pendingSave?.cancel()
+            let work = DispatchWorkItem { [weak self] in self?.saveNow() }
+            pendingSave = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8, execute: work)
+        }
+
+        func saveNow() {
+            pendingSave?.cancel()
+            pendingSave = nil
+            guard let canvas else { return }
+            let drawing = canvas.drawing
+            let data: Data? = drawing.strokes.isEmpty ? nil : drawing.dataRepresentation()
+            guard data != lastData else { return }
+            lastData = data
+            board.drawingData = data
+            board.updatedAt = .now
+        }
+
+        func scrollViewDidScroll(_ scrollView: UIScrollView) { publish() }
+        func scrollViewDidZoom(_ scrollView: UIScrollView) { publish() }
+
+        func publish() {
+            guard let canvas else { return }
+            if viewport.offset != canvas.contentOffset { viewport.offset = canvas.contentOffset }
+            if viewport.zoom != canvas.zoomScale { viewport.zoom = canvas.zoomScale }
+            if viewport.size != canvas.bounds.size { viewport.size = canvas.bounds.size }
+        }
+    }
+}
+
+final class LayoutReportingCanvas: PKCanvasView {
+    var onLayout: (() -> Void)?
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        onLayout?()
+    }
+}
+
+#elseif os(macOS)
+import AppKit
+
+/// Mac: scroll and pinch-zoom with the trackpad. Ink from iPad is shown, not edited.
+struct DrawingSurface: NSViewRepresentable {
+    let board: Board
+    let viewport: CanvasViewport
+    let isActive: Bool
+    var onBackgroundTap: () -> Void = {}
+
+    func makeCoordinator() -> Coordinator { Coordinator(viewport: viewport) }
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let scroll = NSScrollView()
+        scroll.drawsBackground = false
+        scroll.hasVerticalScroller = true
+        scroll.hasHorizontalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.scrollerStyle = .overlay
+        scroll.allowsMagnification = true
+        scroll.minMagnification = CanvasViewport.minZoom
+        scroll.maxMagnification = CanvasViewport.maxZoom
+
+        let document = InkDocumentView(frame: CGRect(x: 0, y: 0, width: CanvasViewport.contentSide, height: CanvasViewport.contentSide))
+        document.drawing = board.drawingData.flatMap { try? PKDrawing(data: $0) }
+        scroll.documentView = document
+        let click = NSClickGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.clicked))
+        click.delaysPrimaryMouseButtonEvents = false
+        document.addGestureRecognizer(click)
+
+        scroll.contentView.postsBoundsChangedNotifications = true
+        context.coordinator.observe(scroll)
+        DispatchQueue.main.async { context.coordinator.sync(scroll) }
+        return scroll
+    }
+
+    func updateNSView(_ scroll: NSScrollView, context: Context) {
+        context.coordinator.onBackgroundTap = onBackgroundTap
+        if let document = scroll.documentView as? InkDocumentView, document.sourceData != board.drawingData {
+            document.sourceData = board.drawingData
+            document.drawing = board.drawingData.flatMap { try? PKDrawing(data: $0) }
+        }
+        _ = viewport.centerRequest // observe it
+        DispatchQueue.main.async { context.coordinator.sync(scroll) }
+    }
+
+    @MainActor
+    final class Coordinator: NSObject {
+        let viewport: CanvasViewport
+        var onBackgroundTap: () -> Void = {}
+        private var observers: [NSObjectProtocol] = []
+
+        @objc func clicked() { onBackgroundTap() }
+
+        init(viewport: CanvasViewport) { self.viewport = viewport }
+
+        /// Applies a pending center request, then publishes the camera.
+        func sync(_ scroll: NSScrollView) {
+            let z = scroll.magnification
+            if let target = viewport.centerRequest, scroll.contentView.frame.width > 0 {
+                viewport.size = scroll.contentView.frame.size
+                viewport.zoom = z
+                let zoomed = viewport.offset(centering: target)
+                scroll.contentView.scroll(to: CGPoint(x: zoomed.x / z, y: zoomed.y / z))
+                scroll.reflectScrolledClipView(scroll.contentView)
+                viewport.centerRequest = nil
+            }
+            let origin = scroll.contentView.bounds.origin
+            let offset = CGPoint(x: origin.x * z, y: origin.y * z)
+            if viewport.zoom != z { viewport.zoom = z }
+            if viewport.offset != offset { viewport.offset = offset }
+            if viewport.size != scroll.contentView.frame.size { viewport.size = scroll.contentView.frame.size }
+        }
+
+        func observe(_ scroll: NSScrollView) {
+            let center = NotificationCenter.default
+            let update: (Notification) -> Void = { [weak self, weak scroll] _ in
+                MainActor.assumeIsolated {
+                    guard let self, let scroll else { return }
+                    self.sync(scroll)
+                }
+            }
+            observers.append(center.addObserver(forName: NSView.boundsDidChangeNotification, object: scroll.contentView, queue: .main, using: update))
+            observers.append(center.addObserver(forName: NSView.frameDidChangeNotification, object: scroll, queue: .main, using: update))
+            observers.append(center.addObserver(forName: NSScrollView.didEndLiveMagnifyNotification, object: scroll, queue: .main, using: update))
+            scroll.postsFrameChangedNotifications = true
+        }
+    }
+}
+
+/// Draws the board's PencilKit ink at the current zoom.
+final class InkDocumentView: NSView {
+    var sourceData: Data?
+    var drawing: PKDrawing? { didSet { needsDisplay = true } }
+
+    override var isFlipped: Bool { true }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let drawing, !drawing.strokes.isEmpty else { return }
+        let visible = dirtyRect.intersection(drawing.bounds)
+        guard !visible.isEmpty else { return }
+        let scale = (window?.backingScaleFactor ?? 2) * (enclosingScrollView?.magnification ?? 1)
+        let image = drawing.image(from: visible, scale: scale)
+        image.draw(in: visible, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+    }
+}
+#endif

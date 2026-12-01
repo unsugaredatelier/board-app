@@ -37,7 +37,7 @@ struct RootView: View {
                 .navigationSplitViewColumnWidth(min: 220, ideal: max(metrics.sidebarWidth, 220), max: 380)
         } detail: {
             if let board = selectedBoard {
-                BoardScreen(board: board, actions: actions)
+                BoardCanvasScreen(board: board, actions: actions)
                     .id(board.id)
             } else {
                 ContentUnavailableView {
