@@ -25,6 +25,7 @@ struct BoardCanvasScreen: View {
     @State private var trayOpen = false
     @State private var problem: String?
     @AppStorage("panel.open") private var panelOpen = true
+    @State private var localGraphOpen = false
 
     private var store: BoardStore { BoardStore(context: context) }
 
@@ -71,6 +72,13 @@ struct BoardCanvasScreen: View {
         .toolbar { toolbar }
         .onAppear(perform: centerOnContent)
         .onChange(of: editing) { oldValue, _ in if oldValue != nil { save() } }
+        .sheet(isPresented: $localGraphOpen) {
+            NavigationStack { GraphView(actions: actions, focus: board.id) }
+                #if os(macOS)
+                .frame(minWidth: 640, minHeight: 520)
+                #endif
+                .presentationDetents([.large])
+        }
         .sheet(item: $documentItem, onDismiss: save) { item in
             DocumentEditor(item: item)
         }
@@ -193,6 +201,10 @@ struct BoardCanvasScreen: View {
 
             Button("가운데로", systemImage: "scope") { centerOnContent() }
                 .help("내용이 있는 곳으로 이동")
+
+            Button("로컬 그래프", systemImage: "point.3.connected.trianglepath.dotted") { localGraphOpen = true }
+                .keyboardShortcut("g", modifiers: [.command, .shift])
+                .help("이 보드와 가까운 보드 (⇧⌘G)")
 
             Button("패널", systemImage: "sidebar.trailing") { withAnimation { panelOpen.toggle() } }
                 .keyboardShortcut("i", modifiers: [.command, .option])

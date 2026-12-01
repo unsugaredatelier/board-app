@@ -51,6 +51,8 @@ struct RootView: View {
                 TaskListView(actions: actions)
             } else if destination == .calendar {
                 CalendarView(actions: actions)
+            } else if destination == .graph {
+                GraphView(actions: actions)
             } else if let board = selectedBoard {
                 BoardCanvasScreen(board: board, actions: actions)
                     .id(board.id)

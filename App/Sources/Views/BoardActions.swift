@@ -8,6 +8,7 @@ import BoardData
 enum Destination: Hashable {
     case tasks
     case calendar
+    case graph
     case board(UUID)
 }
 

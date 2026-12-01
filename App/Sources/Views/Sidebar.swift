@@ -30,6 +30,8 @@ struct Sidebar: View {
                     .tag(Destination.tasks)
                 Label("캘린더", systemImage: "calendar")
                     .tag(Destination.calendar)
+                Label("그래프", systemImage: "point.3.connected.trianglepath.dotted")
+                    .tag(Destination.graph)
             }
             ForEach(BoardCategory.allCases) { category in
                 let roots = boards.filter { $0.parent == nil && $0.rootCategory == category }

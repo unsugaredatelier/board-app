@@ -14,6 +14,9 @@ settings:
     # Set your team in Xcode (Signing & Capabilities) or here.
     DEVELOPMENT_TEAM: ""
 packages:
+  Grape:
+    url: https://github.com/SwiftGraphs/Grape
+    from: 1.1.0
   BoardCore:
     path: Packages/BoardCore
   BoardData:
@@ -29,6 +32,7 @@ targets:
     dependencies:
       - package: BoardCore
       - package: BoardData
+      - package: Grape
     info:
       path: App/Info.plist
       properties:
