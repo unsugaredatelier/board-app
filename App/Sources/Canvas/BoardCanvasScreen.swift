@@ -205,6 +205,9 @@ struct BoardCanvasScreen: View {
         .padding(.leading, metrics.margin + viewport.insets.leading)
         .padding(.top, metrics.spacing.m)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+            if !viewport.userMoved { viewport.titleHeight = height }
+        }
         .onChange(of: titleFocused) { _, focused in
             if !focused && renamingTitle { endRename() }
         }

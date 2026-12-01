@@ -60,6 +60,7 @@ struct DrawingSurface: UIViewRepresentable {
 
         _ = viewport.centerRequest // observe it
         _ = viewport.chromeInsets
+        _ = viewport.titleHeight
         _ = viewport.chrome?.sidebar
         _ = viewport.panelFrame
         coordinator.applyCenterRequest()

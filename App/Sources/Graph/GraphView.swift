@@ -77,9 +77,9 @@ struct GraphView: View {
                                 }
                         }
                     } force: {
-                        .manyBody(strength: -140)
-                        .link(originalLength: .constant(80))
-                        .collide(strength: 0.8, radius: .constant(34))
+                        .manyBody(strength: -220)
+                        .link(originalLength: .constant(110))
+                        .collide(strength: 0.8, radius: .constant(44))
                         .center()
                         .position(direction: .x, targetOnDirection: .constant(0), strength: .constant(0.04))
                         .position(direction: .y, targetOnDirection: .constant(0), strength: .constant(0.04))

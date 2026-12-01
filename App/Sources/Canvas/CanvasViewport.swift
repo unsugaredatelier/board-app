@@ -40,6 +40,8 @@ final class CanvasViewport {
     var insets = EdgeInsets()
     /// Toolbar and home-indicator insets of the board screen (top and bottom only are used).
     var chromeInsets = EdgeInsets()
+    /// Height of the board title block drawn over the top of the canvas; the opening view keeps cards below it.
+    var titleHeight: CGFloat = 0
     /// Set once the user scrolls or zooms, so late layout passes stop re-centering the opening view.
     var userMoved = false
     /// Global frame of the inspector panel when it floats over the board (iPad, Mac); `.zero` when closed.
@@ -70,7 +72,7 @@ final class CanvasViewport {
         let leading = !sidebar.isEmpty && sidebar.minX < surface.midX ? max(0, sidebar.maxX - surface.minX) : 0
         let trailing = !panelFrame.isEmpty && panelFrame.minX > surface.midX ? max(0, surface.maxX - panelFrame.minX) : 0
         insets = EdgeInsets(
-            top: horizontalOnly ? 0 : chromeInsets.top,
+            top: horizontalOnly ? 0 : chromeInsets.top + titleHeight,
             leading: min(leading, surface.width / 2),
             bottom: horizontalOnly ? 0 : chromeInsets.bottom,
             trailing: min(trailing, surface.width / 2))
