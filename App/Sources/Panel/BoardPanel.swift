@@ -37,88 +37,157 @@ struct BoardPanel: View {
         let panel = Panel.contents(for: board, hideCompleted: !showCompleted)
         List {
             if let selected = selectedSchedule {
-                Section("미리보기") {
+                Section {
+                    sectionHeader("미리보기", rule: false)
                     ScheduleInspector(board: selected, actions: actions)
                         .padding(.vertical, metrics.spacing.xs)
+                        .listRowInsets(rowInsets)
+                        .listRowSeparator(.hidden)
+                        .listRowBackground(Color.clear)
                 }
+                .listSectionSeparator(.hidden)
             } else if let preview = selectedPreview {
-                Section("미리보기") {
+                Section {
+                    sectionHeader("미리보기", rule: false)
                     CardPreview(card: preview, actions: actions)
-                        .padding(.vertical, metrics.spacing.xs)
+                        .padding(.bottom, metrics.spacing.l)
+                        .listRowInsets(rowInsets)
+                        .listRowSeparator(.hidden)
+                        .listRowBackground(Color.clear)
                 }
+                .listSectionSeparator(.hidden)
             }
 
             Section {
                 quickInput
+                    .listRowInsets(EdgeInsets())
+                    .listRowSeparator(.hidden)
             }
+            .listSectionSeparator(.hidden)
 
             Section {
+                sectionHeader("이 보드") {
+                    Button {
+                        withAnimation(Motion.standard) { showCompleted.toggle() }
+                    } label: {
+                        Text(showCompleted ? "완료 숨기기" : "완료 보기")
+                            .typed(.meta)
+                            .foregroundStyle(Palette.ink2)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
                 if panel.own.isEmpty {
                     Text("이 보드에 태스크나 일정이 없어요")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
+                        .typed(.meta)
+                        .foregroundStyle(Palette.ink3)
+                        .padding(.vertical, metrics.spacing.s)
+                        .listRowInsets(rowInsets)
+                        .listRowSeparator(.hidden)
+                        .listRowBackground(Color.clear)
                 }
                 ForEach(panel.own) { item in
                     row(item)
                 }
-            } header: {
-                HStack {
-                    Text("이 보드")
-                    Spacer()
-                    Button(showCompleted ? "완료 숨기기" : "완료 보기") {
-                        withAnimation { showCompleted.toggle() }
-                    }
-                    .font(.caption)
-                    .buttonStyle(.borderless)
-                }
             }
+            .listSectionSeparator(.hidden)
 
             let subs = board.subBoards
             if !subs.isEmpty {
                 // One list of sub-boards. A row opens the board; its count expands the tasks inside.
-                Section("하위 보드") {
+                Section {
+                    sectionHeader("하위 보드")
                     ForEach(subs) { sub in
                         let items = panel.groups.first { $0.board.id == sub.id }?.items ?? []
-                        if items.isEmpty {
-                            subBoardLabel(sub, count: nil)
-                        } else {
-                            DisclosureGroup(isExpanded: groupBinding(sub.id)) {
-                                ForEach(items) { item in row(item, relativeTo: sub) }
-                            } label: {
-                                subBoardLabel(sub, count: items.count)
-                            }
+                        subBoardLabel(sub, count: items.isEmpty ? nil : items.count)
+                        if !items.isEmpty && openGroups.contains(sub.id) {
+                            ForEach(items) { item in row(item, relativeTo: sub, extraIndent: 1) }
                         }
                     }
                 }
+                .listSectionSeparator(.hidden)
             }
 
             let backlinks = LinkCache.shared.backlinks(to: board, in: context)
             if !backlinks.isEmpty {
-                Section("이 보드를 링크한 곳") {
+                Section {
+                    sectionHeader("연결됨")
                     ForEach(backlinks) { source in
                         Button { actions.select(source.id) } label: {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Label(source.displayTitle, systemImage: "link")
-                                Text(source.breadcrumb).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                            VStack(alignment: .leading, spacing: metrics.spacing.xxs) {
+                                Text(source.displayTitle)
+                                    .typed(.row)
+                                    .foregroundStyle(Palette.ink)
+                                    .lineLimit(1)
+                                Text(source.breadcrumb.replacingOccurrences(of: " › ", with: " / "))
+                                    .typed(.meta)
+                                    .foregroundStyle(Palette.ink3)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
                             }
+                            .padding(.vertical, metrics.rowVerticalPadding)
+                            .frame(maxWidth: .infinity, minHeight: metrics.listRowHeight, alignment: .leading)
+                            .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .listRowInsets(rowInsets)
+                        .listRowSeparatorTint(Palette.hairline)
+                        .listRowBackground(Color.clear)
                     }
                 }
+                .listSectionSeparator(.hidden)
             }
         }
-        #if os(macOS)
-        .listStyle(.sidebar)
-        #else
-        .listStyle(.insetGrouped)
-        #endif
-        .animation(.snappy, value: showCompleted)
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .background(Palette.surface)
+        .environment(\.defaultMinListRowHeight, 1)
+        .tint(Palette.ink)
+        .animation(Motion.standard, value: showCompleted)
+        .animation(Motion.standard, value: openGroups)
     }
 
-    private func row(_ item: Board, relativeTo base: Board? = nil) -> some View {
-        let indent = max(0, item.depth - (base ?? board).depth - 1)
+    /// Horizontal inset of every row: `s4` from the panel edge.
+    private var rowInsets: EdgeInsets {
+        EdgeInsets(top: 0, leading: metrics.spacing.l, bottom: 0, trailing: metrics.spacing.l)
+    }
+
+    /// Swiss section rule (1pt, full panel width) above a tracked label, with an optional trailing control.
+    private func sectionHeader<Trailing: View>(_ title: String, rule: Bool = true, @ViewBuilder trailing: () -> Trailing) -> some View {
+        VStack(alignment: .leading, spacing: metrics.spacing.s) {
+            if rule {
+                Rectangle().fill(Palette.hairlineStrong).frame(height: 1)
+            }
+            HStack(alignment: .firstTextBaseline, spacing: metrics.spacing.s) {
+                Text(title)
+                    .typed(.label)
+                    .tracking(title.isHangul ? 0.3 : 0)
+                    .foregroundStyle(Palette.ink3)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 0)
+                trailing()
+            }
+            .padding(.horizontal, metrics.spacing.l)
+        }
+        .padding(.top, rule ? metrics.spacing.xl : metrics.spacing.l)
+        .padding(.bottom, metrics.spacing.s)
+        .listRowInsets(EdgeInsets())
+        .listRowSeparator(.hidden)
+        .listRowBackground(Color.clear)
+    }
+
+    private func sectionHeader(_ title: String, rule: Bool = true) -> some View {
+        sectionHeader(title, rule: rule) { EmptyView() }
+    }
+
+    private func row(_ item: Board, relativeTo base: Board? = nil, extraIndent: Int = 0) -> some View {
+        let indent = max(0, item.depth - (base ?? board).depth - 1) + extraIndent
+        let markColumn = max(metrics.checkbox, metrics.minHitTarget * 0.6)
         return ScheduleRow(board: item, indent: indent, toggle: actions.toggleTask)
-            .listRowBackground(selection == item.id ? Color.accentColor.opacity(0.12) : nil)
+            .alignmentGuide(.listRowSeparatorLeading) { _ in CGFloat(indent) * 16 + markColumn + metrics.spacing.m }
+            .listRowInsets(rowInsets)
+            .listRowSeparatorTint(Palette.hairline)
+            .listRowBackground(selection == item.id ? Palette.fill : Color.clear)
             .onTapGesture(count: 2) { actions.select(item.id) }
             .simultaneousGesture(TapGesture().onEnded { selection = item.id })
             .contextMenu {
@@ -130,55 +199,94 @@ struct BoardPanel: View {
             }
     }
 
+    /// Board title opens the board; the trailing count + chevron expands its tasks and events.
     private func subBoardLabel(_ sub: Board, count: Int?) -> some View {
-        Button { actions.select(sub.id) } label: {
-            HStack {
-                Label {
-                    Text(sub.displayTitle).foregroundStyle(.primary)
-                } icon: {
-                    Image(systemName: sub.subBoards.isEmpty ? "square.on.square" : "square.on.square.fill")
-                        .foregroundStyle(board.category?.tint ?? .secondary)
-                }
-                Spacer()
-                if let count {
-                    Text("\(count)").font(.callout).foregroundStyle(.secondary).monospacedDigit()
-                }
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityHint(count.map { "태스크·일정 \($0)개" } ?? "")
-    }
-
-    private var quickInput: some View {
-        HStack(spacing: metrics.spacing.s) {
-            Menu {
-                Picker("종류", selection: $quickRole) {
-                    Label("태스크", systemImage: "checkmark.circle").tag(BoardRole.task)
-                    Label("일정", systemImage: "calendar").tag(BoardRole.event)
-                }
-            } label: {
-                Image(systemName: quickRole == .task ? "checkmark.circle" : "calendar")
-                    .imageScale(.large)
-                    .frame(width: 28, height: 28)
+        let open = openGroups.contains(sub.id)
+        return HStack(spacing: metrics.spacing.s) {
+            Button { actions.select(sub.id) } label: {
+                Text(sub.displayTitle)
+                    .typed(.row)
+                    .foregroundStyle(sub.title.isEmpty ? Palette.ink3 : Palette.ink)
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, minHeight: metrics.listRowHeight, alignment: .leading)
                     .contentShape(Rectangle())
             }
-            .menuStyle(.button)
-            .buttonStyle(.borderless)
+            .buttonStyle(.plain)
+            .accessibilityHint(count.map { "태스크·일정 \($0)개" } ?? "")
+            if let count {
+                Button {
+                    withAnimation(Motion.standard) {
+                        if open { openGroups.remove(sub.id) } else { openGroups.insert(sub.id) }
+                    }
+                } label: {
+                    HStack(spacing: metrics.spacing.xs) {
+                        Text("\(count)").typed(.index).foregroundStyle(Palette.ink3)
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(Palette.ink4)
+                            .rotationEffect(.degrees(open ? 90 : 0))
+                    }
+                    .frame(minWidth: metrics.minHitTarget, minHeight: metrics.listRowHeight, alignment: .trailing)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("\(sub.displayTitle) 태스크·일정 \(count)개")
+                .accessibilityValue(open ? "펼침" : "접힘")
+                .accessibilityHint(open ? "접기" : "펼치기")
+            } else {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(Palette.ink4)
+                    .accessibilityHidden(true)
+            }
+        }
+        .listRowInsets(rowInsets)
+        .listRowSeparatorTint(Palette.hairline)
+        .listRowBackground(Color.clear)
+    }
+
+    /// One line, no box: `태스크 | 일정` toggle, then the field, with a pixel rule beneath.
+    private var quickInput: some View {
+        HStack(spacing: metrics.spacing.m) {
+            HStack(spacing: metrics.spacing.xs) {
+                roleToggle("태스크", .task)
+                Text("|").typed(.meta).foregroundStyle(Palette.ink4).accessibilityHidden(true)
+                roleToggle("일정", .event)
+            }
             .fixedSize()
+            .accessibilityElement(children: .contain)
             .accessibilityLabel(quickRole == .task ? "태스크로 추가 중, 바꾸기" : "일정으로 추가 중, 바꾸기")
             TextField(quickRole == .task ? "태스크 추가" : "일정 추가", text: $quickText)
                 .textFieldStyle(.plain)
+                .typed(.row)
+                .foregroundStyle(Palette.ink)
                 .focused($quickFocused)
                 .onSubmit(addQuick)
                 .submitLabel(.done)
             if !quickText.isEmpty {
-                Button("추가", systemImage: "arrow.up.circle.fill", action: addQuick)
-                    .labelStyle(.iconOnly)
-                    .buttonStyle(.borderless)
-                    .imageScale(.large)
+                Button("추가", action: addQuick)
+                    .buttonStyle(.text(Palette.accent))
             }
         }
+        .padding(.horizontal, metrics.spacing.l)
+        .frame(minHeight: metrics.listRowHeight)
+        .overlay(alignment: .bottom) { Hairline(color: quickFocused ? Palette.ink : Palette.hairline) }
+        .listRowBackground(Color.clear)
+    }
+
+    private func roleToggle(_ title: String, _ role: BoardRole) -> some View {
+        let active = quickRole == role
+        return Button {
+            withAnimation(Motion.quick) { quickRole = role }
+        } label: {
+            Text(title)
+                .typed(.meta)
+                .foregroundStyle(active ? Palette.ink : Palette.ink3)
+                .padding(.vertical, metrics.spacing.xs)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(active ? .isSelected : [])
     }
 
     /// Goes to the board's "미배치" tray; drag it onto the canvas whenever.
@@ -195,10 +303,6 @@ struct BoardPanel: View {
         quickText = ""
         quickFocused = true
     }
-
-    private func groupBinding(_ id: UUID) -> Binding<Bool> {
-        Binding(get: { openGroups.contains(id) }, set: { if $0 { openGroups.insert(id) } else { openGroups.remove(id) } })
-    }
 }
 
 /// Preview of a sub-board or document card selected on the canvas, with a way in.
@@ -211,29 +315,39 @@ private struct CardPreview: View {
         VStack(alignment: .leading, spacing: metrics.spacing.s) {
             switch card {
             case .board(let board):
-                Label(board.displayTitle, systemImage: "square.on.square")
-                    .font(.headline)
+                Text(board.displayTitle)
+                    .typed(.title)
+                    .foregroundStyle(Palette.ink)
+                    .lineLimit(2)
                 let open = board.treeChildren.filter { $0.role == .task && !$0.isCompleted }
                 if open.isEmpty && (board.items ?? []).isEmpty && (board.children ?? []).isEmpty {
-                    Text("아직 비어 있어요").font(.callout).foregroundStyle(.secondary)
+                    Text("아직 비어 있어요").typed(.meta).foregroundStyle(Palette.ink3)
                 }
                 ForEach(open.prefix(5)) { task in
-                    Label(task.displayTitle, systemImage: "circle").font(.callout).foregroundStyle(.secondary)
+                    HStack(alignment: .firstTextBaseline, spacing: metrics.spacing.s) {
+                        Checkbox(done: false, overdue: TaskQuery.isOverdue(task), size: 12)
+                            .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 }
+                        Text(task.displayTitle).typed(.row).foregroundStyle(Palette.ink2).lineLimit(1)
+                    }
+                    .accessibilityElement(children: .combine)
                 }
-                Button("보드 열기", systemImage: "arrow.up.forward.square") { actions.select(board.id) }
-                    .buttonStyle(.bordered)
+                Button("보드 열기") { actions.select(board.id) }
+                    .buttonStyle(.text(Palette.accent))
+                    .padding(.top, metrics.spacing.xs)
             case .item(let item):
-                Label(item.markdown.firstLine ?? "문서", systemImage: "doc.richtext")
-                    .font(.headline)
+                Text(item.markdown.firstLine ?? "문서")
+                    .typed(.title)
+                    .foregroundStyle(Palette.ink)
                     .lineLimit(2)
                 if item.markdown.isEmpty {
-                    Text("아직 비어 있어요").font(.callout).foregroundStyle(.secondary)
+                    Text("아직 비어 있어요").typed(.meta).foregroundStyle(Palette.ink3)
                 } else {
                     MarkdownText(markdown: String(item.markdown.prefix(600)), baseSize: 14)
                         .lineLimit(12)
                 }
-                Text("두 번 눌러 문서 열기").font(.caption).foregroundStyle(.secondary)
+                Text("두 번 눌러 문서 열기").typed(.caption).foregroundStyle(Palette.ink3)
             }
+            Rectangle().fill(Palette.hairlineStrong).frame(height: 1).padding(.top, metrics.spacing.s)
         }
     }
 }

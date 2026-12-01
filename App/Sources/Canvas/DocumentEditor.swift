@@ -18,10 +18,11 @@ struct DocumentEditor: View {
                 let sideBySide = sizeClass != .compact && proxy.size.width > 760
                 HStack(spacing: 0) {
                     if sideBySide || mode == .write { editor }
-                    if sideBySide { Divider() }
+                    if sideBySide { Hairline(vertical: true) }
                     if sideBySide || mode == .preview { preview }
                 }
             }
+            .background(Palette.surface)
             .navigationTitle(item.markdown.firstLine ?? "문서")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
@@ -54,15 +55,19 @@ struct DocumentEditor: View {
 
     private var editor: some View {
         TextEditor(text: $item.markdown)
-            .font(.body)
+            .typed(.row)
             .lineSpacing(4)
+            .foregroundStyle(Palette.ink)
+            .tint(Palette.accent)
             .scrollContentBackground(.hidden)
             .padding()
             .focused($focused)
             .overlay(alignment: .topLeading) {
                 if item.markdown.isEmpty {
                     Text("# 제목\n내용을 마크다운으로 쓰세요. [[보드 이름]]으로 다른 보드를 이을 수 있어요.\n- [ ] 체크리스트")
-                        .foregroundStyle(.tertiary)
+                        .typed(.row)
+                        .lineSpacing(4)
+                        .foregroundStyle(Palette.ink3)
                         .padding(.horizontal, 21)
                         .padding(.vertical, 24)
                         .allowsHitTesting(false)
@@ -78,6 +83,6 @@ struct DocumentEditor: View {
                 .frame(maxWidth: 720, alignment: .leading)
                 .frame(maxWidth: .infinity)
         }
-        .background(.background.secondary)
+        .background(Palette.surface)
     }
 }

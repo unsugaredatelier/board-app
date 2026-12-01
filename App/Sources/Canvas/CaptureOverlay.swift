@@ -7,6 +7,8 @@ struct CaptureOverlay: View {
     let done: (CGRect) -> Void
     let cancel: () -> Void
 
+    @Environment(\.metrics) private var metrics
+    @Environment(\.displayScale) private var displayScale
     @State private var start: CGPoint?
     @State private var current: CGPoint?
 
@@ -18,7 +20,7 @@ struct CaptureOverlay: View {
 
     var body: some View {
         ZStack(alignment: .top) {
-            Color.black.opacity(0.12)
+            Palette.fill
                 .contentShape(Rectangle())
                 .gesture(
                     DragGesture(minimumDistance: 2)
@@ -33,22 +35,26 @@ struct CaptureOverlay: View {
                         }
                 )
             if let rect {
-                RoundedRectangle(cornerRadius: 8)
-                    .strokeBorder(Color.accentColor, style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
-                    .background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+                RoundedRectangle(cornerRadius: 2, style: .continuous)
+                    .strokeBorder(Palette.accent, style: StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
+                    .background(Palette.accentWash, in: RoundedRectangle(cornerRadius: 2, style: .continuous))
                     .frame(width: rect.width, height: rect.height)
                     .position(x: rect.midX, y: rect.midY)
                     .allowsHitTesting(false)
             }
-            HStack {
-                Label(role == .task ? "태스크로 만들 손글씨를 감싸세요" : "일정으로 만들 손글씨를 감싸세요",
-                      systemImage: "pencil.and.scribble")
-                Button("취소", action: cancel).buttonStyle(.bordered)
+            HStack(alignment: .firstTextBaseline, spacing: metrics.spacing.m) {
+                Text(role == .task ? "태스크로 만들 손글씨를 감싸세요" : "일정으로 만들 손글씨를 감싸세요")
+                    .typed(.meta)
+                    .foregroundStyle(Palette.ink)
+                Button("취소", action: cancel).buttonStyle(.text(Palette.accent))
             }
-            .font(.subheadline.weight(.medium))
-            .padding(.horizontal, 14)
-            .padding(.vertical, 8)
-            .background(.regularMaterial, in: Capsule())
+            .padding(.horizontal, metrics.spacing.l)
+            .padding(.vertical, metrics.spacing.s)
+            .background(Palette.raised, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(Palette.hairline, lineWidth: 1 / displayScale)
+            }
             .padding(.top, 60)
         }
         .ignoresSafeArea()

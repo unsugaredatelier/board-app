@@ -13,6 +13,7 @@ struct BoardCanvasScreen: View {
     @Environment(\.modelContext) private var context
     @Environment(\.metrics) private var metrics
     @Environment(\.openURL) private var openURL
+    @Environment(\.displayScale) private var displayScale
 
     @State private var viewport = CanvasViewport()
     @State private var selection: UUID?
@@ -31,6 +32,9 @@ struct BoardCanvasScreen: View {
     @State private var localGraphOpen = false
     @State private var capturing: BoardRole?
     @State private var openedOnFocus = false
+    /// The canvas title is being renamed in place.
+    @State private var renamingTitle = false
+    @FocusState private var titleFocused: Bool
     /// iPad: whether the Pencil tool palette is showing. Writing with the Pencil works either way.
     @AppStorage("pen.palette") private var penPalette = false
     @Environment(CanvasFocus.self) private var focus
@@ -52,7 +56,7 @@ struct BoardCanvasScreen: View {
 
     private var canvasWithChrome: some View {
         ZStack {
-            Rectangle().fill(.background).ignoresSafeArea()
+            Rectangle().fill(Palette.paper).ignoresSafeArea()
             DotGrid(viewport: viewport).ignoresSafeArea()
             DrawingSurface(board: board, viewport: viewport, isActive: penPalette && editing == nil && documentItem == nil) {
                 selection = nil
@@ -83,6 +87,9 @@ struct BoardCanvasScreen: View {
         }
         .overlay(alignment: .bottom) { bottomBar }
         .navigationTitle(board.displayTitle)
+        #if os(macOS)
+        .navigationSubtitle(board.locationPath ?? "")
+        #endif
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.hidden, for: .navigationBar)
@@ -150,7 +157,7 @@ struct BoardCanvasScreen: View {
         .onDeleteCommand { deleteSelection() }
         #else
         .onKeyPress(.delete) {
-            guard editing == nil, selection != nil else { return .ignored }
+            guard editing == nil, !renamingTitle, selection != nil else { return .ignored }
             deleteSelection()
             return .handled
         }
@@ -164,119 +171,267 @@ struct BoardCanvasScreen: View {
 
     // MARK: Chrome
 
-    @ViewBuilder
+    /// Board title block, top-left on the canvas: path, title (tap to rename), meta, and the connecting banner.
     private var header: some View {
-        if DeviceClass.current != .phone || connectingFrom != nil {
-            headerPill
-        }
-    }
-
-    private var headerPill: some View {
-        HStack(spacing: metrics.spacing.s) {
-            if DeviceClass.current != .phone {
-                Breadcrumb(board: board, select: actions.select)
-                    .fixedSize()
+        VStack(alignment: .leading, spacing: metrics.spacing.xs) {
+            Breadcrumb(board: board, select: actions.select, includeSelf: true)
+                .fixedSize(horizontal: DeviceClass.current != .phone, vertical: true)
+            titleView
+            if let meta = headerMeta {
+                Text(meta)
+                    .typed(.meta)
+                    .foregroundStyle(TaskQuery.isOverdue(board) ? Palette.accent : Palette.ink2)
+                    .lineLimit(1)
             }
             if let from = connectingFrom, let card = allCards.first(where: { $0.id == from }) {
-                Divider().frame(height: 16)
-                Label("‘\(card.trayTitle)’에서 이을 카드를 누르세요", systemImage: "arrow.right")
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(Color.accentColor)
-                Button("취소") { connectingFrom = nil }
-                    .buttonStyle(.borderless)
+                connectBanner(from: card)
             }
         }
-        .padding(.horizontal, metrics.spacing.m)
-        .padding(.vertical, metrics.spacing.s)
-        .background(.regularMaterial, in: Capsule())
+        .padding(.trailing, 12)
+        .padding(.bottom, metrics.spacing.xs)
+        // Paper behind the block with a soft bottom edge, so cards scrolled under it stay out of the way.
+        .background(alignment: .top) {
+            VStack(spacing: 0) {
+                Palette.paper
+                LinearGradient(colors: [Palette.paper, Palette.paper.opacity(0)], startPoint: .top, endPoint: .bottom)
+                    .frame(height: 24)
+            }
+            .padding(.leading, -12)
+            .padding(.top, -metrics.spacing.m)
+            .padding(.bottom, -24)
+            .ignoresSafeArea(edges: .top)
+            .allowsHitTesting(false)
+        }
+        .padding(.leading, metrics.margin + viewport.insets.leading)
+        .padding(.top, metrics.spacing.m)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.top, metrics.spacing.s)
-        .padding(.horizontal, metrics.spacing.l)
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+            if !viewport.userMoved { viewport.titleHeight = height }
+        }
+        .onChange(of: titleFocused) { _, focused in
+            if !focused && renamingTitle { endRename() }
+        }
     }
 
+    @ViewBuilder
+    private var titleView: some View {
+        if renamingTitle {
+            TextField("제목 없음", text: $board.title)
+                .textFieldStyle(.plain)
+                .typed(.display)
+                .foregroundStyle(Palette.ink)
+                .tint(Palette.accent)
+                .focused($titleFocused)
+                .onSubmit { endRename() }
+                .onAppear { titleFocused = true }
+                .padding(.bottom, metrics.spacing.xxs)
+                .overlay(alignment: .bottom) { Rectangle().fill(Palette.ink).frame(height: 1) }
+                .frame(minWidth: 200, maxWidth: 520, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
+        } else {
+            Button { renamingTitle = true } label: {
+                Text(board.displayTitle)
+                    .typed(.display)
+                    .foregroundStyle(board.title.isEmpty ? Palette.ink3 : Palette.ink)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+            }
+            .buttonStyle(.plain)
+            .help("이름 변경")
+            .accessibilityAddTraits(.isHeader)
+            .accessibilityHint("이름 변경")
+        }
+    }
+
+    private func endRename() {
+        renamingTitle = false
+        let trimmed = board.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed != board.title { board.title = trimmed }
+        save()
+    }
+
+    /// "마감 12월 13일 (토) · 태스크 3 · 하위 보드 2"
+    private var headerMeta: String? {
+        var parts: [String] = []
+        if let detail = ScheduleFormat.detail(for: board) {
+            parts.append(board.role == .task ? "마감 " + detail : detail)
+        }
+        let tasks = (board.children ?? []).filter { $0.role == .task && !$0.isCompleted }.count
+        let subs = board.subBoards.count
+        if tasks > 0 { parts.append("태스크 \(tasks)") }
+        if subs > 0 { parts.append("하위 보드 \(subs)") }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    /// Open tasks and events on this board, for the iPhone "일정" button.
+    private var scheduleCount: Int {
+        (board.children ?? []).filter { $0.role != .board && !$0.isCompleted }.count
+    }
+
+    private var scheduleButtonTitle: String {
+        scheduleCount > 0 ? "일정 \(scheduleCount)" : "일정"
+    }
+
+    private func connectBanner(from card: CanvasCard) -> some View {
+        VStack(alignment: .leading, spacing: metrics.spacing.xs) {
+            HStack(alignment: .firstTextBaseline, spacing: metrics.spacing.m) {
+                Text("‘\(card.trayTitle)’에서 이을 카드를 누르세요")
+                    .typed(.meta)
+                    .foregroundStyle(Palette.accent)
+                    .lineLimit(1)
+                Button("취소") { connectingFrom = nil }
+                    .buttonStyle(.text(Palette.ink2))
+            }
+            Rectangle().fill(Palette.accent).frame(height: 1)
+        }
+        .fixedSize(horizontal: DeviceClass.current != .phone, vertical: true)
+        .padding(.top, metrics.spacing.s)
+    }
+
+    /// The "미배치" tray: a text button over a short rule; open, a strip of mini-rows.
     @ViewBuilder
     private var bottomBar: some View {
         let tray = trayCards
         if !tray.isEmpty {
             VStack(spacing: metrics.spacing.s) {
-                if trayOpen {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: metrics.spacing.s) {
-                            ForEach(tray) { card in
-                                Button { place(card) } label: {
-                                    Label(card.trayTitle, systemImage: card.trayIcon)
-                                        .lineLimit(1)
-                                        .frame(maxWidth: 200)
-                                }
-                                .buttonStyle(.bordered)
-                                .help("캔버스 가운데에 놓기")
-                            }
+                if trayOpen { trayStrip(tray) }
+                // iPhone: the toggle lives in the bottom toolbar.
+                if DeviceClass.current != .phone {
+                    Button {
+                        withAnimation(Motion.standard) { trayOpen.toggle() }
+                    } label: {
+                        VStack(spacing: metrics.spacing.s) {
+                            Hairline().frame(width: 160)
+                            Text("미배치 \(tray.count)")
+                                .typed(.meta)
+                                .foregroundStyle(Palette.ink2)
                         }
-                        .padding(.horizontal, metrics.spacing.m)
-                    }
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-                }
-                Button {
-                    withAnimation(.snappy) { trayOpen.toggle() }
-                } label: {
-                    Label("미배치 \(tray.count)", systemImage: trayOpen ? "chevron.down" : "tray.full")
-                        .font(.footnote.weight(.semibold))
-                        .padding(.horizontal, metrics.spacing.m)
-                        .padding(.vertical, 6)
                         .frame(minHeight: metrics.minHitTarget)
-                        .contentShape(Capsule())
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint(trayOpen ? "미배치 카드 닫기" : "미배치 카드 보기")
                 }
-                .buttonStyle(.plain)
-                .background(.regularMaterial, in: Capsule())
             }
-            .padding(.vertical, metrics.spacing.s)
             .frame(maxWidth: 720)
-            .background(trayOpen ? AnyShapeStyle(.regularMaterial) : AnyShapeStyle(.clear), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
             .padding(.bottom, metrics.spacing.m)
-            .padding(.horizontal, metrics.spacing.l)
+            .padding(.horizontal, metrics.margin)
         }
+    }
+
+    private func trayStrip(_ tray: [CanvasCard]) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+        return ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 0) {
+                ForEach(Array(tray.enumerated()), id: \.element.id) { index, card in
+                    if index > 0 { Hairline(vertical: true).padding(.vertical, metrics.spacing.s) }
+                    Button { place(card) } label: {
+                        VStack(alignment: .leading, spacing: metrics.spacing.xxs) {
+                            Text(card.kindName)
+                                .typed(.label)
+                                .foregroundStyle(Palette.ink3)
+                            Text(card.trayTitle)
+                                .typed(.meta)
+                                .foregroundStyle(Palette.ink)
+                        }
+                        .lineLimit(1)
+                        .padding(.horizontal, metrics.spacing.m)
+                        .frame(width: 160, alignment: .leading)
+                        .frame(minHeight: 40)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("캔버스 가운데에 놓기")
+                }
+            }
+            .padding(.vertical, metrics.spacing.xs)
+        }
+        .background(Palette.surface, in: shape)
+        .overlay { shape.strokeBorder(Palette.hairline, lineWidth: 1 / displayScale) }
+        .transition(.move(edge: .bottom).combined(with: .opacity))
     }
 
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
+        #if os(iOS)
+        // The title lives on the canvas.
+        ToolbarItem(placement: .principal) {
+            Color.clear.frame(width: 1, height: 1).accessibilityHidden(true)
+        }
+        #endif
+
         ToolbarItemGroup(placement: .primaryAction) {
-            Menu {
-                addMenuItems
-            } label: {
-                Label("추가", systemImage: "plus")
-            }
-            .help("캔버스에 추가")
-
-            if DeviceClass.current == .pad {
-                Button {
-                    withAnimation(.snappy) { penPalette.toggle() }
-                } label: {
-                    Label("펜 도구", systemImage: penPalette ? "pencil.tip.crop.circle.fill" : "pencil.tip.crop.circle")
-                }
-                .help("펜 도구 막대 보기 (⇧⌘P). 펜슬로는 언제든 바로 쓸 수 있어요.")
-            }
-
             if DeviceClass.current != .phone {
-                Button("내용에 맞추기", systemImage: "scope") { centerOnContent() }
-                    .help("내용이 있는 곳으로 이동 (⌘0)")
-                Button("로컬 그래프", systemImage: "point.3.connected.trianglepath.dotted") { localGraphOpen = true }
-                    .help("이 보드와 가까운 보드 (⇧⌘G)")
+                Menu {
+                    addMenuItems
+                } label: {
+                    Label("추가", systemImage: "plus")
+                }
+                .help("캔버스에 추가")
+
+                Button("패널", systemImage: "sidebar.right") { withAnimation(Motion.standard) { panelOpen.toggle() } }
+                    .help("태스크·일정 패널 (⌥⌘I)")
             }
 
-            Button("패널", systemImage: "sidebar.trailing") { withAnimation { panelOpen.toggle() } }
-                .help("태스크·일정 패널 (⌥⌘I)")
-
             Menu {
-                if DeviceClass.current == .phone {
-                    Button("내용에 맞추기", systemImage: "scope") { centerOnContent() }
-                    Button("로컬 그래프", systemImage: "point.3.connected.trianglepath.dotted") { localGraphOpen = true }
-                    Divider()
-                }
-                BoardMenuItems(board: board, actions: actions)
+                moreMenuItems
             } label: {
-                Label("더 보기", systemImage: "ellipsis.circle")
+                Label("더 보기", systemImage: "ellipsis")
             }
         }
+
+        #if os(iOS)
+        // iPhone: actions in the thumb zone.
+        if DeviceClass.current == .phone {
+            ToolbarItemGroup(placement: .bottomBar) {
+                Button {
+                    withAnimation(Motion.standard) { panelOpen.toggle() }
+                } label: {
+                    Text(scheduleButtonTitle).fixedSize()
+                }
+                .buttonStyle(.text(Palette.ink))
+                .accessibilityHint("태스크·일정 패널")
+                Spacer()
+                if !trayCards.isEmpty {
+                    Button {
+                        withAnimation(Motion.standard) { trayOpen.toggle() }
+                    } label: {
+                        Text("미배치 \(trayCards.count)").fixedSize()
+                    }
+                    .buttonStyle(.text(Palette.ink2))
+                    .accessibilityHint(trayOpen ? "미배치 카드 닫기" : "미배치 카드 보기")
+                    Spacer()
+                }
+                Menu {
+                    addMenuItems
+                } label: {
+                    Label("추가", systemImage: "plus")
+                }
+                .help("캔버스에 추가")
+            }
+        }
+        #endif
+    }
+
+    /// The ellipsis menu: view commands, then the board's own menu.
+    @ViewBuilder
+    private var moreMenuItems: some View {
+        Button("내용에 맞추기", systemImage: "scope") { centerOnContent() }
+            .help("내용이 있는 곳으로 이동 (⌘0)")
+        Button("로컬 그래프", systemImage: "point.3.connected.trianglepath.dotted") { localGraphOpen = true }
+            .help("이 보드와 가까운 보드 (⇧⌘G)")
+        if DeviceClass.current == .pad {
+            Button(penPalette ? "펜 도구 막대 숨기기" : "펜 도구 막대 보기",
+                   systemImage: penPalette ? "pencil.tip.crop.circle.fill" : "pencil.tip.crop.circle") {
+                withAnimation(Motion.standard) { penPalette.toggle() }
+            }
+            .help("펜 도구 막대 (⇧⌘P). 펜슬로는 언제든 바로 쓸 수 있어요.")
+        }
+        if DeviceClass.current == .phone {
+            Button("태스크·일정 패널", systemImage: "sidebar.right") { withAnimation(Motion.standard) { panelOpen.toggle() } }
+        }
+        Divider()
+        BoardMenuItems(board: board, actions: actions)
     }
 
     @ViewBuilder
@@ -307,9 +462,9 @@ struct BoardCanvasScreen: View {
             zoomIn: { viewport.zoomRequest = min(CanvasViewport.maxZoom, viewport.zoom * 1.25) },
             zoomOut: { viewport.zoomRequest = max(CanvasViewport.minZoom, viewport.zoom / 1.25) },
             fit: { centerOnContent() },
-            togglePanel: { withAnimation { panelOpen.toggle() } },
+            togglePanel: { withAnimation(Motion.standard) { panelOpen.toggle() } },
             localGraph: { localGraphOpen = true },
-            togglePen: DeviceClass.current == .pad ? { withAnimation(.snappy) { penPalette.toggle() } } : nil,
+            togglePen: DeviceClass.current == .pad ? { withAnimation(Motion.standard) { penPalette.toggle() } } : nil,
             add: { add($0) },
             addChild: { addChild($0) }
         )
@@ -514,7 +669,7 @@ struct BoardCanvasScreen: View {
     }
 
     private func deleteSelection() {
-        guard editing == nil, let id = selection, let card = allCards.first(where: { $0.id == id }) else { return }
+        guard editing == nil, !renamingTitle, let id = selection, let card = allCards.first(where: { $0.id == id }) else { return }
         delete(card)
     }
 

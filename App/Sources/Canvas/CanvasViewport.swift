@@ -1,6 +1,9 @@
 import SwiftUI
 import BoardCore
 import BoardData
+#if canImport(UIKit)
+import UIKit
+#endif
 
 /// Where the camera is. Shared by the drawing surface (which owns scrolling and zoom)
 /// and the card layer drawn on top of it.
@@ -37,6 +40,8 @@ final class CanvasViewport {
     var insets = EdgeInsets()
     /// Toolbar and home-indicator insets of the board screen (top and bottom only are used).
     var chromeInsets = EdgeInsets()
+    /// Height of the board title block drawn over the top of the canvas; the opening view keeps cards below it.
+    var titleHeight: CGFloat = 0
     /// Set once the user scrolls or zooms, so late layout passes stop re-centering the opening view.
     var userMoved = false
     /// Global frame of the inspector panel when it floats over the board (iPad, Mac); `.zero` when closed.
@@ -48,8 +53,16 @@ final class CanvasViewport {
     /// A zoom the surface should animate to, keeping the middle of the screen in place, then clear.
     var zoomRequest: CGFloat?
 
-    /// Smallest zoom the opening view uses: below it card text is too small to read.
-    static var readableZoom: CGFloat { DeviceClass.current == .phone ? 0.6 : 0.75 }
+    /// Smallest zoom the opening view uses: below it card text is too small to read
+    /// (card titles stay ≥ 12pt on screen). Grows with Dynamic Type.
+    static var readableZoom: CGFloat {
+        let base = Metrics.for(DeviceClass.current).minFitZoom
+        #if canImport(UIKit)
+        return base * UIFontMetrics.default.scaledValue(for: 1)
+        #else
+        return base
+        #endif
+    }
     private static let fitMargin: CGFloat = 96
 
     /// Covered edges of a surface whose global frame is `surface`: the floating sidebar, the panel, the toolbar.
@@ -59,7 +72,7 @@ final class CanvasViewport {
         let leading = !sidebar.isEmpty && sidebar.minX < surface.midX ? max(0, sidebar.maxX - surface.minX) : 0
         let trailing = !panelFrame.isEmpty && panelFrame.minX > surface.midX ? max(0, surface.maxX - panelFrame.minX) : 0
         insets = EdgeInsets(
-            top: horizontalOnly ? 0 : chromeInsets.top,
+            top: horizontalOnly ? 0 : chromeInsets.top + titleHeight,
             leading: min(leading, surface.width / 2),
             bottom: horizontalOnly ? 0 : chromeInsets.bottom,
             trailing: min(trailing, surface.width / 2))
@@ -189,26 +202,35 @@ enum CanvasCard: Identifiable {
     /// "<종류>, <제목>" for VoiceOver.
     var accessibilityDescription: String {
         let kind: String
+        if case .board(let b) = self, b.role == .task, b.isCompleted {
+            kind = "완료한 태스크"
+        } else {
+            kind = kindName
+        }
+        return "\(kind), \(trayTitle)"
+    }
+
+    /// Short kind name, used as the label on tray rows and for VoiceOver.
+    var kindName: String {
         switch self {
         case .board(let b):
             switch b.role {
-            case .board: kind = "보드"
-            case .task: kind = b.isCompleted ? "완료한 태스크" : "태스크"
-            case .event: kind = "일정"
+            case .board: "보드"
+            case .task: "태스크"
+            case .event: "일정"
             }
         case .item(let i):
             switch i.kind {
-            case .sticky: kind = "포스트잇"
-            case .text: kind = "텍스트"
-            case .document: kind = "문서"
-            case .link: kind = "링크"
-            case .image: kind = "이미지"
-            case .file: kind = "파일"
-            case .shortcut: kind = "바로가기"
-            case .arrow: kind = "화살표"
+            case .sticky: "포스트잇"
+            case .text: "텍스트"
+            case .document: "문서"
+            case .link: "링크"
+            case .image: "이미지"
+            case .file: "파일"
+            case .shortcut: "바로가기"
+            case .arrow: "화살표"
             }
         }
-        return "\(kind), \(trayTitle)"
     }
 
     var isShortcut: Bool {
@@ -283,7 +305,8 @@ extension String {
     }
 }
 
-/// Sticky note colors. Light enough for dark text in both appearances.
+/// Sticky note colors. The raw values are stored (CloudKit) and never change;
+/// what is drawn is the muted Graphite paper tint from `fill`.
 enum StickyColor: String, CaseIterable, Identifiable {
     case yellow = "FFE58A", pink = "FFB8CB", blue = "AFD8FF", green = "BDEBB6", purple = "D9C7FF", orange = "FFCB8E"
     var id: String { rawValue }
@@ -297,6 +320,39 @@ enum StickyColor: String, CaseIterable, Identifiable {
         case .purple: "보라"
         case .orange: "주황"
         }
+    }
+
+    /// Muted paper tint shown on the canvas, light and dark.
+    var fill: Color {
+        switch self {
+        case .yellow: .dynamic(0xF3E7B8, 0x3A3422)
+        case .pink: .dynamic(0xF0D9D6, 0x3A2828)
+        case .blue: .dynamic(0xD9E2EA, 0x232C34)
+        case .green: .dynamic(0xDCE5D5, 0x26302A)
+        case .purple: .dynamic(0xE2DCE8, 0x2C2833)
+        case .orange: .dynamic(0xF1DDC6, 0x3A2E22)
+        }
+    }
+
+    /// Text on a sticky: ink in light, warm paper white in dark.
+    static let text = Color.dynamic(0x161616, 0xEDE3C8)
+
+    /// The stored color for a hex, if it is one of ours ("#ffe58a" and "FFE58A" both match).
+    init?(hex: String?) {
+        guard let hex else { return nil }
+        let raw = hex.trimmingCharacters(in: CharacterSet(charactersIn: "# ")).uppercased()
+        self.init(rawValue: raw)
+    }
+
+    /// What to draw for a stored hex. Unknown colors render as stored (older or future data).
+    static func displayFill(forHex hex: String?) -> Color {
+        if let known = StickyColor(hex: hex ?? StickyColor.yellow.rawValue) { return known.fill }
+        return Color(hex: hex ?? StickyColor.yellow.rawValue)
+    }
+
+    /// Text color for a stored hex: unknown (bright) colors keep dark text.
+    static func displayText(forHex hex: String?) -> Color {
+        StickyColor(hex: hex ?? StickyColor.yellow.rawValue) != nil ? text : Color.black.opacity(0.85)
     }
 }
 

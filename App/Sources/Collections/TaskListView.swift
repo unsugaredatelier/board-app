@@ -17,6 +17,7 @@ struct TaskListView: View {
     @State private var selection: UUID?
     @State private var quickText = ""
     @State private var inspectorOpen = false
+    @FocusState private var quickFocused: Bool
 
     private var store: BoardStore { BoardStore(context: context) }
     private var query: TaskQuery { TaskQuery(dateFilter: filter, hideCompleted: hideCompleted, includeArchives: includeArchives) }
@@ -24,45 +25,51 @@ struct TaskListView: View {
     var body: some View {
         let rows = flattenedRows()
         List(selection: $selection) {
-            Section {
-                quickAdd
-            }
+            quickAdd
+                .listRowInsets(EdgeInsets())
+                .listRowSeparator(.hidden)
+                .listRowBackground(Color.clear)
             if rows.isEmpty {
-                ContentUnavailableView(emptyTitle, systemImage: "checkmark.circle", description: Text("태스크는 보드 캔버스나 위 칸에서 만들 수 있어요."))
+                EmptyNote(title: emptyTitle, message: "보드 캔버스나 위 칸에서 태스크를 만들 수 있어요.")
+                    .listRowInsets(EdgeInsets())
+                    .listRowSeparator(.hidden)
                     .listRowBackground(Color.clear)
             }
             ForEach(BoardCategory.allCases) { category in
                 let categoryRows = rows.filter { $0.category == category }
                 if !categoryRows.isEmpty {
                     Section {
-                        ForEach(categoryRows) { row in
-                            rowView(row)
+                        SectionLabel(text: category.displayName, index: category.index,
+                                     trailing: "\(categoryRows.filter { $0.board.role == .task }.count)")
+                            .padding(.top, metrics.spacing.xl)
+                            .padding(.bottom, metrics.spacing.xs)
+                            .listRowInsets(rowInsets)
+                            .listRowSeparator(.hidden)
+                            .listRowBackground(Color.clear)
+                        ForEach(lines(categoryRows)) { line in
+                            lineView(line)
                         }
-                    } header: {
-                        Label(category.displayName, systemImage: category.symbol)
-                            .foregroundStyle(category.tint)
                     }
+                    .listSectionSeparator(.hidden)
                 }
             }
         }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .environment(\.defaultMinListRowHeight, 1)
+        .tint(Palette.ink)
         // The filter sits above the list, not in the toolbar: a segmented control in the
         // split view's toolbar could leave the whole screen blank on iPad.
         .safeAreaInset(edge: .top, spacing: 0) {
-            Picker("기간", selection: $filter) {
-                Text("전체").tag(TaskDateFilter.all)
-                Text("오늘").tag(TaskDateFilter.today)
-                Text("이번 주").tag(TaskDateFilter.thisWeek)
-                Text("기한 지남").tag(TaskDateFilter.overdue)
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .frame(maxWidth: 480)
-            .padding(.horizontal, metrics.spacing.m)
-            .padding(.vertical, metrics.spacing.s)
-            .frame(maxWidth: .infinity)
-            .background(.bar)
+            header
         }
+        .frame(maxWidth: metrics.column)
+        .frame(maxWidth: .infinity)
+        .background(Palette.paper)
         .navigationTitle("태스크")
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Menu {
@@ -77,8 +84,15 @@ struct TaskListView: View {
             Group {
                 if let id = selection, let task = boards.first(where: { $0.id == id }) {
                     Form { ScheduleInspector(board: task, actions: actions) }
+                        .scrollContentBackground(.hidden)
+                        .background(Palette.surface)
                 } else {
-                    ContentUnavailableView("태스크를 선택하세요", systemImage: "checklist")
+                    VStack(alignment: .leading, spacing: 0) {
+                        EmptyNote(title: "태스크를 선택하세요")
+                        Spacer(minLength: 0)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .background(Palette.surface)
                 }
             }
             .inspectorColumnWidth(min: 280, ideal: max(metrics.panelWidth, 300), max: 420)
@@ -86,8 +100,67 @@ struct TaskListView: View {
         .onChange(of: selection) { _, new in
             inspectorOpen = new.map { id in boards.contains { $0.id == id && $0.role.isSchedule } } ?? false
         }
-        .animation(.snappy, value: filter)
-        .animation(.snappy, value: hideCompleted)
+        .animation(Motion.standard, value: filter)
+        .animation(Motion.standard, value: hideCompleted)
+    }
+
+    private var rowInsets: EdgeInsets {
+        EdgeInsets(top: 0, leading: metrics.margin, bottom: 0, trailing: metrics.margin)
+    }
+
+    // MARK: Header
+
+    /// `display` title with today/overdue summary on its baseline, then the date filter.
+    private var header: some View {
+        VStack(alignment: .leading, spacing: metrics.spacing.m) {
+            HStack(alignment: .firstTextBaseline, spacing: metrics.spacing.m) {
+                Text("태스크")
+                    .typed(.display)
+                    .foregroundStyle(Palette.ink)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 0)
+                summary
+            }
+            Picker("기간", selection: $filter) {
+                Text("전체").tag(TaskDateFilter.all)
+                Text("오늘").tag(TaskDateFilter.today)
+                Text("이번 주").tag(TaskDateFilter.thisWeek)
+                Text("기한 지남").tag(TaskDateFilter.overdue)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(maxWidth: 480, alignment: .leading)
+        }
+        .padding(.horizontal, metrics.margin)
+        .padding(.top, metrics.spacing.l)
+        .padding(.bottom, metrics.spacing.s)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Palette.paper)
+    }
+
+    /// "오늘 3 · 지남 1", the overdue number in accent. Archives are left out unless shown.
+    private var summary: some View {
+        let now = Date()
+        let open = boards.filter { board in
+            board.role == .task && !board.isCompleted
+                && (includeArchives || board.category?.isHiddenByDefault != true)
+        }
+        let overdue = open.filter { TaskQuery.isOverdue($0, now: now) }.count
+        let today = open.filter { task in
+            guard let due = task.dueDate else { return false }
+            return Calendar.current.isDate(due, inSameDayAs: now) && !TaskQuery.isOverdue(task, now: now)
+        }.count
+        let spoken: String = overdue > 0 ? "오늘 \(today)개, 기한 지남 \(overdue)개" : "오늘 \(today)개"
+        return HStack(alignment: .firstTextBaseline, spacing: 0) {
+            Text("오늘 \(today)").foregroundStyle(Palette.ink2)
+            if overdue > 0 {
+                Text(" · 지남 ").foregroundStyle(Palette.ink2)
+                Text("\(overdue)").foregroundStyle(Palette.accent)
+            }
+        }
+        .typed(.meta)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(spoken)
     }
 
     private var emptyTitle: String {
@@ -124,23 +197,76 @@ struct TaskListView: View {
         return rows
     }
 
-    @ViewBuilder
-    private func rowView(_ row: Row) -> some View {
-        if row.board.role == .task {
-            ScheduleRow(board: row.board, indent: row.depth, toggle: actions.toggleTask)
-                .tag(row.board.id)
-                .contextMenu { menu(row.board) }
-                .onTapGesture(count: 2) { actions.select(row.board.id) }
-                .simultaneousGesture(TapGesture().onEnded { selection = row.board.id })
-        } else {
-            // A board on the way to a task: shows where the task lives.
-            Label(row.board.displayTitle, systemImage: row.board.role == .event ? "calendar" : "square.on.square")
-                .font(.subheadline.weight(.medium))
-                .foregroundStyle(.secondary)
-                .padding(.leading, CGFloat(row.depth) * metrics.spacing.l)
-                .selectionDisabled()
-                .onTapGesture(count: 2) { actions.select(row.board.id) }
+    /// One line of the list: a task, or the boards on the way to it collapsed into one slash path.
+    struct Line: Identifiable {
+        enum Kind {
+            case path(Board)
+            case task(Board)
         }
+        let id: UUID
+        let kind: Kind
+        let indent: Int
+    }
+
+    /// Consecutive board rows become one path line ("이사 준비 / 업체 비교") naming the deepest
+    /// board; tasks sit under it, nested only by task depth below that board.
+    private func lines(_ rows: [Row]) -> [Line] {
+        var result: [Line] = []
+        var pendingPath: Row?
+        var base = -1
+        for row in rows {
+            if row.board.role == .task {
+                if let path = pendingPath {
+                    result.append(Line(id: path.board.id, kind: .path(path.board), indent: 0))
+                    base = path.depth
+                    pendingPath = nil
+                }
+                result.append(Line(id: row.board.id, kind: .task(row.board), indent: max(0, row.depth - base - 1)))
+            } else {
+                pendingPath = row
+            }
+        }
+        if let path = pendingPath {
+            result.append(Line(id: path.board.id, kind: .path(path.board), indent: 0))
+        }
+        return result
+    }
+
+    @ViewBuilder
+    private func lineView(_ line: Line) -> some View {
+        switch line.kind {
+        case .task(let task):
+            TaskLine(task: task, indent: line.indent, toggle: actions.toggleTask)
+                .listRowInsets(rowInsets)
+                .listRowSeparatorTint(Palette.hairline)
+                .listRowBackground(Color.clear)
+                .tag(task.id)
+                .contextMenu { menu(task) }
+                .onTapGesture(count: 2) { actions.select(task.id) }
+                .simultaneousGesture(TapGesture().onEnded { selection = task.id })
+        case .path(let board):
+            // The boards on the way to a task: shows where the task lives.
+            Text(pathText(board))
+                .typed(.meta)
+                .foregroundStyle(Palette.ink3)
+                .lineLimit(1)
+                .truncationMode(.head)
+                .padding(.top, metrics.spacing.m)
+                .padding(.bottom, metrics.spacing.xxs)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+                .listRowInsets(rowInsets)
+                .listRowSeparator(.hidden)
+                .listRowBackground(Color.clear)
+                .selectionDisabled()
+                .onTapGesture(count: 2) { actions.select(board.id) }
+                .accessibilityAddTraits(.isHeader)
+        }
+    }
+
+    /// "이사 준비 / 업체 비교": from the top of the category down to this board.
+    private func pathText(_ board: Board) -> String {
+        (board.ancestors.reversed() + [board]).map(\.displayTitle).joined(separator: " / ")
     }
 
     @ViewBuilder
@@ -153,11 +279,24 @@ struct TaskListView: View {
 
     /// New tasks from here go to 잡무 (every record lives in some board).
     private var quickAdd: some View {
-        HStack {
-            Image(systemName: "plus.circle.fill").foregroundStyle(Color.accentColor).imageScale(.large)
+        HStack(spacing: metrics.spacing.m) {
+            Image(systemName: "plus")
+                .imageScale(.small)
+                .foregroundStyle(Palette.ink3)
+                .frame(width: max(metrics.checkbox, metrics.minHitTarget * 0.6))
+                .accessibilityHidden(true)
             TextField("잡무에 태스크 추가", text: $quickText)
                 .textFieldStyle(.plain)
+                .typed(.row)
+                .foregroundStyle(Palette.ink)
+                .focused($quickFocused)
                 .onSubmit(addQuick)
+        }
+        .padding(.horizontal, metrics.margin)
+        .frame(minHeight: metrics.listRowHeight)
+        .overlay(alignment: .bottom) {
+            Hairline(color: quickFocused ? Palette.ink : Palette.hairline)
+                .padding(.horizontal, metrics.margin)
         }
     }
 
@@ -175,3 +314,87 @@ struct TaskListView: View {
     }
 }
 
+
+/// A task in the list: checkbox, title, and a right-aligned date column. Overdue tasks get an
+/// accent dot in the gutter, so titles stay aligned.
+private struct TaskLine: View {
+    let task: Board
+    var indent: Int = 0
+    let toggle: (Board) -> Void
+
+    @Environment(\.metrics) private var metrics
+
+    var body: some View {
+        let overdue = TaskQuery.isOverdue(task)
+        let date = Self.dateLabel(for: task)
+        HStack(alignment: .firstTextBaseline, spacing: metrics.spacing.m) {
+            Button { toggle(task) } label: {
+                Checkbox(done: task.isCompleted, overdue: overdue)
+                    .frame(minWidth: metrics.minHitTarget * 0.6)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 5 }
+            .overlay(alignment: .leading) {
+                if overdue {
+                    Circle()
+                        .fill(Palette.accent)
+                        .frame(width: 4, height: 4)
+                        .offset(x: -metrics.spacing.s)
+                        .accessibilityHidden(true)
+                }
+            }
+            .accessibilityLabel(task.isCompleted ? "완료 취소" : "완료")
+
+            HStack(alignment: .firstTextBaseline, spacing: metrics.spacing.xs) {
+                Text(task.displayTitle)
+                    .typed(.row)
+                    .strikethrough(task.isCompleted, color: Palette.ink4)
+                    .foregroundStyle(task.isCompleted || task.title.isEmpty ? Palette.ink3 : Palette.ink)
+                    .lineLimit(2)
+                    .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
+                if task.recurrence != nil {
+                    Image(systemName: "repeat").font(.system(size: 10)).foregroundStyle(Palette.ink3)
+                        .accessibilityLabel("반복")
+                }
+                if task.hasNotes {
+                    Image(systemName: "text.alignleft").font(.system(size: 10)).foregroundStyle(Palette.ink3)
+                        .accessibilityLabel("메모 있음")
+                }
+            }
+            Spacer(minLength: metrics.spacing.s)
+            if let date {
+                Text(date)
+                    .typed(.meta)
+                    .foregroundStyle(overdue || date.hasPrefix("오늘") ? Palette.accent : Palette.ink2)
+                    .lineLimit(1)
+                    .fixedSize()
+                    .frame(minWidth: DeviceClass.current == .mac ? 56 : 72, alignment: .trailing)
+            }
+        }
+        .padding(.leading, CGFloat(indent) * 16)
+        .padding(.vertical, metrics.rowVerticalPadding)
+        .frame(minHeight: metrics.listRowHeight)
+        .contentShape(Rectangle())
+    }
+
+    /// "오늘", "내일", "어제", "3일 지남", or "12.02 수" ("25.12.02 수" in another year).
+    static func dateLabel(for task: Board, now: Date = .now, calendar: Calendar = .current) -> String? {
+        guard let due = task.dueDate else { return nil }
+        let time = task.hasDueTime ? " " + due.formatted(date: .omitted, time: .shortened) : ""
+        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: now), to: calendar.startOfDay(for: due)).day ?? 0
+        switch days {
+        case 0: return "오늘" + time
+        case 1: return "내일" + time
+        case -1: return "어제"
+        case ..<(-1): return "\(-days)일 지남"
+        default:
+            let c = calendar.dateComponents([.year, .month, .day, .weekday], from: due)
+            let symbols = calendar.shortWeekdaySymbols
+            let weekday = c.weekday.flatMap { symbols.indices.contains($0 - 1) ? symbols[$0 - 1] : nil } ?? ""
+            let sameYear = c.year == calendar.component(.year, from: now)
+            let year = sameYear ? "" : String(format: "%02d.", (c.year ?? 0) % 100)
+            return year + String(format: "%02d.%02d", c.month ?? 0, c.day ?? 0) + " " + weekday
+        }
+    }
+}

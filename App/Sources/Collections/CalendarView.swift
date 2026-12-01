@@ -22,6 +22,7 @@ struct CalendarView: View {
     @State private var selection: UUID?
     @State private var inspectorOpen = false
     @State private var importedIDs: Set<String> = []
+    @State private var hovered: UUID?
 
     private let calendar = Calendar.current
     private var store: BoardStore { BoardStore(context: context) }
@@ -39,26 +40,34 @@ struct CalendarView: View {
         Group {
             if sizeClass == .compact {
                 ScrollView {
-                    VStack(spacing: metrics.spacing.m) {
+                    VStack(alignment: .leading, spacing: metrics.spacing.l) {
                         monthHeader(compact: true)
                         MonthGrid(days: grid, month: month, selectedDay: $selectedDay, items: items, external: outside, compact: true)
-                        agenda(items, outside).padding(.horizontal, metrics.spacing.l)
+                            .padding(.horizontal, metrics.spacing.s)
+                        agenda(items, outside, compact: true).padding(.horizontal, metrics.margin)
                     }
+                    .padding(.bottom, metrics.spacing.xl)
                 }
             } else {
                 HStack(spacing: 0) {
                     VStack(spacing: 0) {
                         monthHeader(compact: false)
                         MonthGrid(days: grid, month: month, selectedDay: $selectedDay, items: items, external: outside, compact: false)
-                            .padding([.horizontal, .bottom], metrics.spacing.m)
+                            .padding(.horizontal, metrics.margin)
+                            .padding(.bottom, metrics.spacing.l)
                     }
                     .frame(maxHeight: .infinity, alignment: .top)
-                    Divider()
-                    ScrollView { agenda(items, outside).padding(metrics.spacing.l) }
-                        .frame(width: max(metrics.panelWidth, 300))
+                    Hairline(vertical: true)
+                    ScrollView {
+                        agenda(items, outside, compact: false)
+                            .padding(.horizontal, metrics.spacing.l)
+                            .padding(.vertical, metrics.spacing.xl)
+                    }
+                    .frame(width: max(metrics.panelWidth, 300))
                 }
             }
         }
+        .background(Palette.paper)
         .navigationTitle("캘린더")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
@@ -68,8 +77,15 @@ struct CalendarView: View {
             Group {
                 if let id = selection, let item = schedule.first(where: { $0.id == id }) {
                     Form { ScheduleInspector(board: item, actions: actions) }
+                        .scrollContentBackground(.hidden)
+                        .background(Palette.surface)
                 } else {
-                    ContentUnavailableView("일정을 선택하세요", systemImage: "calendar")
+                    VStack(alignment: .leading, spacing: 0) {
+                        EmptyNote(title: "일정을 선택하세요")
+                        Spacer(minLength: 0)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .background(Palette.surface)
                 }
             }
             .inspectorColumnWidth(min: 280, ideal: 320, max: 420)
@@ -102,68 +118,101 @@ struct CalendarView: View {
         }
     }
 
+    /// "12월" in `display` with the year in `title` `ink3` on the same baseline.
     private func monthHeader(compact: Bool) -> some View {
-        Text(month, format: .dateTime.year().month(.wide))
-            .font((compact ? Font.title3 : .title2).bold())
-            .contentTransition(.numericText())
-            .animation(.snappy, value: month)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, metrics.spacing.l)
-            .padding(.top, metrics.spacing.s)
-            .accessibilityAddTraits(.isHeader)
+        HStack(alignment: .firstTextBaseline, spacing: metrics.spacing.s) {
+            Text(month, format: .dateTime.month(.wide))
+                .typed(.display)
+                .foregroundStyle(Palette.ink)
+                .contentTransition(.numericText())
+            Text(verbatim: String(calendar.component(.year, from: month)))
+                .typed(.title)
+                .foregroundStyle(Palette.ink3)
+                .contentTransition(.numericText())
+        }
+        .animation(Motion.standard, value: month)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, metrics.margin)
+        .padding(.top, compact ? metrics.spacing.s : metrics.spacing.l)
+        .padding(.bottom, compact ? 0 : metrics.spacing.m)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(month.formatted(.dateTime.year().month(.wide)))
+        .accessibilityAddTraits(.isHeader)
     }
 
     // MARK: Agenda
 
-    private func agenda(_ items: [Board], _ outside: [ExternalCalendar.Event]) -> some View {
+    private func agenda(_ items: [Board], _ outside: [ExternalCalendar.Event], compact: Bool) -> some View {
         let dayItems = items.filter { occurs($0, on: selectedDay) }
             .sorted { sortDate($0) < sortDate($1) }
         let dayOutside = outside.filter { ExternalCalendar.occurs($0, on: selectedDay) }.sorted { $0.start < $1.start }
-        return VStack(alignment: .leading, spacing: metrics.spacing.m) {
-            Text(selectedDay.formatted(.dateTime.month(.wide).day().weekday(.wide)))
-                .font(.title3.weight(.semibold))
-                .accessibilityAddTraits(.isHeader)
+        return VStack(alignment: .leading, spacing: 0) {
+            agendaHeader
+                .padding(.bottom, metrics.spacing.m)
+            Rectangle().fill(Palette.hairlineStrong).frame(height: 1)
             if dayItems.isEmpty && dayOutside.isEmpty {
                 Text("일정이 없어요")
-                    .foregroundStyle(.secondary)
+                    .typed(.meta)
+                    .foregroundStyle(Palette.ink3)
                     .padding(.vertical, metrics.spacing.l)
             }
             ForEach(dayItems) { item in
-                VStack(alignment: .leading, spacing: 2) {
-                    ScheduleRow(board: item, toggle: actions.toggleTask)
-                    if let place = item.locationPath {
-                        Text(place)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .padding(.leading, 30)
+                AgendaLine(item: item, day: selectedDay,
+                           showPath: compact || selection == item.id || hovered == item.id,
+                           toggle: actions.toggleTask)
+                    .padding(.horizontal, metrics.spacing.s)
+                    .background(selection == item.id ? Palette.fill : Color.clear,
+                                in: RoundedRectangle(cornerRadius: metrics.rowRadius, style: .continuous))
+                    .overlay(alignment: .bottom) { Hairline().padding(.leading, metrics.spacing.s) }
+                    .onHover { inside in
+                        if inside { hovered = item.id } else if hovered == item.id { hovered = nil }
                     }
-                }
-                .padding(.horizontal, metrics.spacing.s)
-                .background(selection == item.id ? Color.accentColor.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 8))
-                .onTapGesture(count: 2) { actions.select(item.id) }
-                .simultaneousGesture(TapGesture().onEnded { selection = item.id })
-                .contextMenu {
-                    Button("보드 열기", systemImage: "arrow.up.forward.square") { actions.select(item.id) }
-                    Button("이동…", systemImage: "folder") { actions.move(item) }
-                    Button("삭제", systemImage: "trash", role: .destructive) { actions.delete(item) }
-                }
+                    .onTapGesture(count: 2) { actions.select(item.id) }
+                    .simultaneousGesture(TapGesture().onEnded { selection = item.id })
+                    .contextMenu {
+                        Button("보드 열기", systemImage: "arrow.up.forward.square") { actions.select(item.id) }
+                        Button("이동…", systemImage: "folder") { actions.move(item) }
+                        Button("삭제", systemImage: "trash", role: .destructive) { actions.delete(item) }
+                    }
             }
             ForEach(dayOutside) { event in
-                ExternalEventRow(event: event) { importEvent(event) }
+                ExternalEventRow(event: event, day: selectedDay) { importEvent(event) }
                     .padding(.horizontal, metrics.spacing.s)
+                    .overlay(alignment: .bottom) { Hairline().padding(.leading, metrics.spacing.s) }
                     .onTapGesture(count: 2) { importEvent(event) }
             }
             if showExternal && external.access == .denied {
                 Text("설정 › 개인정보 보호 › 캘린더에서 접근을 허용하면 다른 캘린더 일정이 보여요.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .typed(.caption)
+                    .foregroundStyle(Palette.ink3)
+                    .padding(.top, metrics.spacing.m)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .task(id: showExternal) {
             if showExternal && external.access == .unknown { await external.requestAccess() }
         }
+    }
+
+    /// Big day numeral with the month label and weekday stacked beside it.
+    private var agendaHeader: some View {
+        HStack(alignment: .center, spacing: metrics.spacing.m) {
+            Text(verbatim: "\(calendar.component(.day, from: selectedDay))")
+                .typed(.numeralDisplay)
+                .foregroundStyle(calendar.isDateInToday(selectedDay) ? Palette.accent : Palette.ink)
+            VStack(alignment: .leading, spacing: metrics.spacing.xxs) {
+                Text(selectedDay, format: .dateTime.month(.abbreviated))
+                    .typed(.label)
+                    .foregroundStyle(Palette.ink3)
+                Text(selectedDay, format: .dateTime.weekday(.wide))
+                    .typed(.title)
+                    .foregroundStyle(Palette.ink)
+            }
+            Spacer(minLength: 0)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(selectedDay.formatted(.dateTime.month(.wide).day().weekday(.wide)))
+        .accessibilityAddTraits(.isHeader)
     }
 
     /// Copies an outside event into this app as an event board under 잡무. Importing the
@@ -243,7 +292,7 @@ struct CalendarView: View {
 
     private func shift(_ months: Int) {
         if let next = calendar.date(byAdding: .month, value: months, to: month) {
-            withAnimation(.snappy) { month = next }
+            withAnimation(Motion.standard) { month = next }
             selectedDay = next
         }
     }
@@ -267,20 +316,22 @@ private struct MonthGrid: View {
     var external: [ExternalCalendar.Event] = []
     let compact: Bool
 
+    @Environment(\.metrics) private var metrics
     private let calendar = Calendar.current
     private let columns = Array(repeating: GridItem(.flexible(), spacing: 0), count: 7)
 
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 0) {
-                ForEach(weekdaySymbols, id: \.self) { symbol in
-                    Text(symbol)
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity)
+                ForEach(0..<7, id: \.self) { column in
+                    Text(weekdaySymbol(column))
+                        .typed(.label)
+                        .foregroundStyle(isSunday(column) ? Palette.ink2 : Palette.ink3)
+                        .padding(.horizontal, compact ? 0 : 6)
+                        .frame(maxWidth: .infinity, alignment: compact ? .center : .leading)
                 }
             }
-            .padding(.vertical, 6)
+            .padding(.vertical, metrics.spacing.s)
             .accessibilityHidden(true)
             if compact {
                 grid(rowHeight: nil)
@@ -295,7 +346,7 @@ private struct MonthGrid: View {
 
     private func grid(rowHeight: CGFloat?) -> some View {
         LazyVGrid(columns: columns, spacing: 0) {
-            ForEach(days, id: \.self) { day in
+            ForEach(Array(days.enumerated()), id: \.element) { index, day in
                 DayCell(
                     day: day,
                     inMonth: calendar.isDate(day, equalTo: month, toGranularity: .month),
@@ -303,7 +354,9 @@ private struct MonthGrid: View {
                     items: items.filter { CalendarView.occurs($0, on: day, calendar: calendar) },
                     external: external.filter { ExternalCalendar.occurs($0, on: day, calendar: calendar) },
                     compact: compact,
-                    height: rowHeight
+                    height: rowHeight,
+                    firstColumn: index % 7 == 0,
+                    lastRow: index >= days.count - 7
                 )
                 .onTapGesture { selectedDay = calendar.startOfDay(for: day) }
                 .accessibilityAddTraits(.isButton)
@@ -311,13 +364,21 @@ private struct MonthGrid: View {
         }
     }
 
-    private var weekdaySymbols: [String] {
-        let symbols = calendar.veryShortWeekdaySymbols
-        let first = calendar.firstWeekday - 1
-        return Array(symbols[first...] + symbols[..<first])
+    /// Column `i` counted from the locale's first weekday.
+    private func weekday(_ column: Int) -> Int {
+        (calendar.firstWeekday - 1 + column) % 7
     }
+
+    private func weekdaySymbol(_ column: Int) -> String {
+        let symbols = calendar.veryShortWeekdaySymbols
+        let i = weekday(column)
+        return symbols.indices.contains(i) ? symbols[i] : ""
+    }
+
+    private func isSunday(_ column: Int) -> Bool { weekday(column) == 0 }
 }
 
+/// One day of the Swiss grid: pixel vertical rules, 1pt week rules, numeral top-left.
 private struct DayCell: View {
     let day: Date
     let inMonth: Bool
@@ -326,101 +387,118 @@ private struct DayCell: View {
     let external: [ExternalCalendar.Event]
     let compact: Bool
     var height: CGFloat? = nil
+    var firstColumn = false
+    var lastRow = false
 
-    @ScaledMetric(relativeTo: .callout) private var dayDiameter: CGFloat = 30
+    @Environment(\.metrics) private var metrics
+    @ScaledMetric(relativeTo: .callout) private var numeralHeight: CGFloat = 22
+    @ScaledMetric(relativeTo: .caption) private var chipHeight: CGFloat = 32
 
-    /// Chips that fit in the cell's height; the rest become "+N".
+    /// Lines that fit in the cell's height; the rest become "+N".
     private var chipLimit: Int {
         guard let height else { return 3 }
-        return max(1, Int((height - dayDiameter - 14) / 20))
+        return max(1, min(3, Int((height - numeralHeight - 16) / chipHeight)))
     }
 
     var body: some View {
         let isToday = Calendar.current.isDateInToday(day)
-        VStack(alignment: compact ? .center : .leading, spacing: 3) {
+        VStack(alignment: compact ? .center : .leading, spacing: compact ? metrics.spacing.xs : 3) {
             Text(verbatim: "\(Calendar.current.component(.day, from: day))")
-                .font(.callout.weight(isToday || (compact && isSelected) ? .semibold : .regular))
-                .monospacedDigit()
-                .foregroundStyle(isToday ? Color.white : (inMonth ? Color.primary : Color.secondary.opacity(0.6)))
-                .frame(width: compact ? 36 : dayDiameter, height: compact ? 36 : dayDiameter)
-                .background {
-                    if isToday {
-                        Circle().fill(Color.accentColor)
-                    } else if compact && isSelected {
-                        Circle().fill(Color.accentColor.opacity(0.15))
-                    }
-                }
+                .fontWeight(isToday ? .semibold : nil)
+                .typed(.numeral)
+                .foregroundStyle(isToday ? Palette.accent : (inMonth ? Palette.ink : Palette.ink4))
+                .frame(minHeight: numeralHeight)
+                .padding(.horizontal, compact ? 0 : 2)
             if compact {
-                HStack(spacing: 3) {
-                    ForEach(items.prefix(3)) { item in
-                        Circle().fill(item.category?.tint ?? .secondary).frame(width: 6, height: 6)
-                    }
-                    if items.count < 3 && !external.isEmpty {
-                        Circle().fill(Color.gray.opacity(0.5)).frame(width: 6, height: 6)
-                    }
-                }
-                .frame(height: 6)
+                bars
             } else {
                 let limit = chipLimit
-                ForEach(items.prefix(limit)) { item in chip(item) }
-                ForEach(external.prefix(max(0, limit - items.count))) { event in
-                    Text(event.title)
-                        .font(.caption2.weight(.medium))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 2)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Color.gray.opacity(0.12), in: RoundedRectangle(cornerRadius: 4))
-                }
-                if items.count + external.count > limit {
-                    Text("+\(items.count + external.count - limit)").font(.caption2.weight(.medium)).foregroundStyle(.secondary)
+                let overflow = items.count + external.count - limit
+                let shownItems = overflow > 0 ? max(0, limit - 1) : limit
+                ForEach(items.prefix(shownItems)) { item in chip(item) }
+                ForEach(external.prefix(max(0, shownItems - items.count))) { event in externalChip(event) }
+                if overflow > 0 {
+                    Text(verbatim: "+\(items.count + external.count - shownItems)")
+                        .typed(.index)
+                        .foregroundStyle(Palette.ink3)
+                        .padding(.leading, 2)
                 }
                 Spacer(minLength: 0)
             }
         }
-        .padding(compact ? 2 : 4)
-        .frame(maxWidth: .infinity, minHeight: compact ? 50 : 72, alignment: .top)
+        .padding(.horizontal, compact ? 2 : 4)
+        .padding(.top, compact ? metrics.spacing.xs : 6)
+        .padding(.bottom, compact ? metrics.spacing.s : 4)
+        .frame(maxWidth: .infinity, minHeight: compact ? 52 : 72, alignment: compact ? .top : .topLeading)
         .frame(height: height, alignment: .top)
-        .background(!compact && isSelected ? Color.accentColor.opacity(0.08) : .clear)
-        .overlay(alignment: .top) { if !compact { Divider() } }
+        .background(isSelected ? Palette.fill : Color.clear)
+        .overlay(alignment: .top) {
+            Rectangle().fill(Palette.hairlineStrong).frame(height: 1)
+        }
+        .overlay(alignment: .top) {
+            if isToday { Rectangle().fill(Palette.accent).frame(height: 2) }
+        }
+        .overlay(alignment: .leading) {
+            if !firstColumn { Hairline(vertical: true) }
+        }
+        .overlay(alignment: .bottom) {
+            if lastRow { Rectangle().fill(Palette.hairlineStrong).frame(height: 1) }
+        }
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityText)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
-    /// Events: tinted fill with a bar on the left. Tasks: a circle, no fill. Easy to tell apart.
+    /// iPhone: up to three 2pt bars under the numeral. Own items `ink` (overdue `accent`), outside `ink4`.
+    private var bars: some View {
+        let own = items.prefix(3).map { TaskQuery.isOverdue($0) ? Palette.accent : Palette.ink }
+        let outside = Array(repeating: Palette.ink4, count: min(external.count, max(0, 3 - own.count)))
+        let colors = Array(own) + outside
+        return HStack(spacing: 2) {
+            ForEach(colors.indices, id: \.self) { i in
+                Rectangle().fill(colors[i]).frame(width: 6, height: 2)
+            }
+        }
+        .frame(height: 2)
+    }
+
+    /// One line, no fill. Events: 2pt `ink` bar. Tasks: 6pt circle (accent when overdue).
     @ViewBuilder
     private func chip(_ item: Board) -> some View {
-        let tint = item.category?.tint ?? .gray
-        if item.role == .event {
-            Text(item.displayTitle)
-                .font(.caption2.weight(.medium))
-                .lineLimit(1)
-                .padding(.leading, 6)
-                .padding(.trailing, 4)
-                .padding(.vertical, 2)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(tint.opacity(0.18), in: RoundedRectangle(cornerRadius: 4))
-                .overlay(alignment: .leading) {
-                    UnevenRoundedRectangle(topLeadingRadius: 4, bottomLeadingRadius: 4).fill(tint).frame(width: 3)
-                }
-        } else {
-            HStack(spacing: 3) {
-                Image(systemName: item.isCompleted ? "checkmark.circle.fill" : "circle")
-                    .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(tint)
-                Text(item.displayTitle)
-                    .font(.caption2.weight(.medium))
-                    .strikethrough(item.isCompleted)
-                    .foregroundStyle(item.isCompleted ? .secondary : .primary)
-                    .lineLimit(1)
+        HStack(spacing: 4) {
+            if item.role == .event {
+                Rectangle().fill(Palette.ink).frame(width: 2).frame(maxHeight: .infinity)
+            } else {
+                Circle()
+                    .strokeBorder(TaskQuery.isOverdue(item) ? Palette.accent : (item.isCompleted ? Palette.ink4 : Palette.ink3),
+                                  lineWidth: 1)
+                    .frame(width: 6, height: 6)
             }
-            .padding(.horizontal, 4)
-            .padding(.vertical, 2)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            Text(item.displayTitle)
+                .typed(.caption)
+                .strikethrough(item.isCompleted, color: Palette.ink4)
+                .foregroundStyle(item.isCompleted ? Palette.ink3 : Palette.ink)
+                .lineLimit(2)
+                .truncationMode(.tail)
         }
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.horizontal, 2)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func externalChip(_ event: ExternalCalendar.Event) -> some View {
+        HStack(spacing: 4) {
+            Rectangle().fill(Palette.ink4).frame(width: 2).frame(maxHeight: .infinity)
+            Text(event.title)
+                .typed(.caption)
+                .foregroundStyle(Palette.ink3)
+                .lineLimit(2)
+                .truncationMode(.tail)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.horizontal, 2)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var accessibilityText: String {
@@ -430,29 +508,161 @@ private struct DayCell: View {
     }
 }
 
-/// An event from another calendar: gray, read-only, with an import button.
-private struct ExternalEventRow: View {
-    let event: ExternalCalendar.Event
-    let importAction: () -> Void
+/// "19:00" or "종일" for the agenda's time column.
+private enum AgendaTime {
+    static func clock(_ date: Date, calendar: Calendar = .current) -> String {
+        let c = calendar.dateComponents([.hour, .minute], from: date)
+        return String(format: "%02d:%02d", c.hour ?? 0, c.minute ?? 0)
+    }
+}
+
+/// An agenda row: task row layout (4.7) with a time column in place of the date.
+private struct AgendaLine: View {
+    let item: Board
+    let day: Date
+    let showPath: Bool
+    let toggle: (Board) -> Void
+
+    @Environment(\.metrics) private var metrics
+    private let calendar = Calendar.current
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Image(systemName: "calendar").foregroundStyle(.gray).imageScale(.large)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(event.title).foregroundStyle(.secondary)
-                Text(time + " · " + event.calendarTitle).font(.caption).foregroundStyle(.tertiary)
+        let overdue = TaskQuery.isOverdue(item)
+        HStack(alignment: .firstTextBaseline, spacing: metrics.spacing.m) {
+            if item.role == .task {
+                Button { toggle(item) } label: {
+                    Checkbox(done: item.isCompleted, overdue: overdue)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 5 }
+                .accessibilityLabel(item.isCompleted ? "완료 취소" : "완료")
+            } else {
+                RoundedRectangle(cornerRadius: 1, style: .continuous)
+                    .fill(Palette.ink)
+                    .frame(width: 8, height: 8)
+                    .frame(width: metrics.checkbox)
+                    .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 }
+                    .accessibilityHidden(true)
             }
-            Spacer(minLength: 0)
-            Button("가져오기", action: importAction)
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .help("이 앱의 일정 보드로 가져오기 (잡무에 저장)")
+            VStack(alignment: .leading, spacing: metrics.spacing.xxs) {
+                HStack(alignment: .firstTextBaseline, spacing: metrics.spacing.xs) {
+                    Text(item.displayTitle)
+                        .typed(.row)
+                        .strikethrough(item.isCompleted, color: Palette.ink4)
+                        .foregroundStyle(item.isCompleted || item.title.isEmpty ? Palette.ink3 : Palette.ink)
+                        .lineLimit(2)
+                    if item.recurrence != nil {
+                        Image(systemName: "repeat").font(.system(size: 10)).foregroundStyle(Palette.ink3)
+                            .accessibilityLabel("반복")
+                    }
+                    if item.hasNotes {
+                        Image(systemName: "text.alignleft").font(.system(size: 10)).foregroundStyle(Palette.ink3)
+                            .accessibilityLabel("메모 있음")
+                    }
+                }
+                if showPath, let place = item.locationPath {
+                    Text(place.replacingOccurrences(of: " › ", with: " / "))
+                        .typed(.meta)
+                        .foregroundStyle(Palette.ink3)
+                        .lineLimit(1)
+                        .truncationMode(.head)
+                }
+            }
+            Spacer(minLength: metrics.spacing.s)
+            timeColumn(overdue: overdue)
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, metrics.rowVerticalPadding)
+        .frame(minHeight: metrics.listRowHeight)
+        .contentShape(Rectangle())
+    }
+
+    @ViewBuilder
+    private func timeColumn(overdue: Bool) -> some View {
+        let pair = times
+        if let first = pair.0 {
+            let second = pair.1
+            VStack(alignment: .trailing, spacing: 0) {
+                Text(first).foregroundStyle(overdue ? Palette.accent : Palette.ink2)
+                if let second { Text(second).foregroundStyle(Palette.ink3) }
+            }
+            .typed(.meta)
+            .lineLimit(1)
+            .fixedSize()
+            .frame(minWidth: DeviceClass.current == .mac ? 56 : 72, alignment: .trailing)
+        }
+    }
+
+    /// Start (and end) for timed events, "종일" for all-day or spanning days, due time for tasks.
+    private var times: (String?, String?) {
+        switch item.role {
+        case .task:
+            guard item.hasDueTime, let due = item.dueDate else { return (nil, nil) }
+            return (AgendaTime.clock(due), nil)
+        case .event:
+            guard let start = item.startDate else { return (nil, nil) }
+            if item.isAllDay { return ("종일", nil) }
+            let startsToday = calendar.isDate(start, inSameDayAs: day)
+            let end = item.endDate
+            let endsToday = end.map { calendar.isDate($0, inSameDayAs: day) } ?? true
+            switch (startsToday, endsToday) {
+            case (true, true): return (AgendaTime.clock(start), end.map { AgendaTime.clock($0) })
+            case (true, false): return (AgendaTime.clock(start), nil)
+            case (false, true): return ("~" + AgendaTime.clock(end ?? start), nil)
+            case (false, false): return ("종일", nil)
+            }
+        case .board:
+            return (nil, nil)
+        }
+    }
+}
+
+/// An event from another calendar: `ink3`, read-only, with an import text button.
+private struct ExternalEventRow: View {
+    let event: ExternalCalendar.Event
+    let day: Date
+    let importAction: () -> Void
+
+    @Environment(\.metrics) private var metrics
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: metrics.spacing.m) {
+            Rectangle()
+                .fill(Palette.ink4)
+                .frame(width: 2, height: 14)
+                .frame(width: metrics.checkbox)
+                .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 }
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: metrics.spacing.xxs) {
+                Text(event.title).typed(.row).foregroundStyle(Palette.ink3).lineLimit(2)
+                HStack(spacing: metrics.spacing.m) {
+                    if !event.calendarTitle.isEmpty {
+                        Text(event.calendarTitle).typed(.meta).foregroundStyle(Palette.ink3).lineLimit(1)
+                    }
+                    Button("가져오기", action: importAction)
+                        .buttonStyle(.text(Palette.ink2))
+                        .help("이 앱의 일정 보드로 가져오기 (잡무에 저장)")
+                }
+            }
+            Spacer(minLength: metrics.spacing.s)
+            Text(time)
+                .typed(.meta)
+                .foregroundStyle(Palette.ink3)
+                .lineLimit(1)
+                .fixedSize()
+                .frame(minWidth: DeviceClass.current == .mac ? 56 : 72, alignment: .trailing)
+        }
+        .padding(.vertical, metrics.rowVerticalPadding)
+        .frame(minHeight: metrics.listRowHeight)
         .contentShape(Rectangle())
     }
 
     private var time: String {
-        event.isAllDay ? "종일" : event.start.formatted(date: .omitted, time: .shortened) + "–" + event.end.formatted(date: .omitted, time: .shortened)
+        if event.isAllDay { return "종일" }
+        let calendar = Calendar.current
+        if !calendar.isDate(event.start, inSameDayAs: day) {
+            return calendar.isDate(event.end, inSameDayAs: day) ? "~" + AgendaTime.clock(event.end) : "종일"
+        }
+        return AgendaTime.clock(event.start) + "–" + AgendaTime.clock(event.end)
     }
 }
