@@ -1,0 +1,163 @@
+import SwiftUI
+import SwiftData
+import BoardCore
+import BoardData
+
+/// Sidebar of the six categories + the selected board.
+/// iPad and Mac show both columns; iPhone collapses into a navigation stack automatically.
+struct RootView: View {
+    @Environment(\.modelContext) private var context
+    @Environment(\.metrics) private var metrics
+
+    @Query(
+        filter: #Predicate<Board> { $0.roleRaw == "board" },
+        sort: [SortDescriptor(\Board.sortIndex), SortDescriptor(\Board.createdAt)]
+    )
+    private var boards: [Board]
+
+    @State private var selection: UUID?
+    @State private var expanded: Set<UUID> = []
+    @State private var renaming: Board?
+    @State private var renameText = ""
+    @State private var moving: Board?
+    @State private var deleting: Board?
+    @State private var errorMessage: String?
+    @State private var feedback = 0
+
+    private var store: BoardStore { BoardStore(context: context) }
+    private var selectedBoard: Board? { selection.flatMap { id in boards.first { $0.id == id } } }
+
+    var body: some View {
+        NavigationSplitView {
+            Sidebar(boards: boards, selection: $selection, expanded: $expanded, actions: actions)
+                .navigationSplitViewColumnWidth(min: 220, ideal: max(metrics.sidebarWidth, 220), max: 380)
+        } detail: {
+            if let board = selectedBoard {
+                BoardScreen(board: board, actions: actions)
+                    .id(board.id)
+            } else {
+                ContentUnavailableView {
+                    Label("보드를 선택하세요", systemImage: "square.on.square")
+                } description: {
+                    Text("사이드바에서 보드를 고르거나 새로 만드세요.")
+                } actions: {
+                    Button("새 보드") { actions.newBoard(nil) }
+                        .buttonStyle(.borderedProminent)
+                }
+            }
+        }
+        .focusedSceneValue(\.boardActions, actions)
+        .sensoryFeedback(.success, trigger: feedback)
+        .alert("이름 변경", isPresented: isPresent($renaming)) {
+            TextField("제목", text: $renameText)
+            Button("취소", role: .cancel) {}
+            Button("저장") { commitRename() }
+        }
+        .confirmationDialog(
+            "‘\(deleting?.displayTitle ?? "")’ 삭제",
+            isPresented: isPresent($deleting),
+            titleVisibility: .visible,
+            presenting: deleting
+        ) { board in
+            Button("삭제", role: .destructive) { perform { store.delete(board) }; if selection == board.id { selection = board.parent?.id } }
+        } message: { board in
+            Text(deleteMessage(for: board))
+        }
+        .sheet(item: $moving) { board in
+            MoveSheet(board: board, boards: boards) { destination in
+                perform { try store.move(board, to: destination) }
+                reveal(board)
+            }
+        }
+        .alert("문제가 생겼어요", isPresented: isPresent($errorMessage)) {
+            Button("확인", role: .cancel) {}
+        } message: {
+            Text(errorMessage ?? "")
+        }
+    }
+
+    // MARK: Actions
+
+    private var actions: BoardActions {
+        BoardActions(
+            selected: selectedBoard,
+            newBoard: { category in
+                let category = category ?? selectedBoard?.category ?? .projects
+                perform {
+                    let board = try store.createRoot(title: "", in: category)
+                    selection = board.id
+                }
+            },
+            newChild: { parent in
+                perform {
+                    let board = store.createChild(title: "", in: parent)
+                    expanded.formUnion(parent.path.map(\.id))
+                    selection = board.id
+                }
+            },
+            rename: { board in
+                renameText = board.title
+                renaming = board
+            },
+            move: { moving = $0 },
+            archive: { board in
+                perform { try store.move(board, to: .category(.archives)) }
+            },
+            delete: { deleting = $0 },
+            drop: { ids, destination in
+                let dropped = ids.compactMap(UUID.init(uuidString:)).compactMap { id in boards.first { $0.id == id } }
+                guard !dropped.isEmpty else { return false }
+                var moved = false
+                perform {
+                    for board in dropped {
+                        try store.move(board, to: destination)
+                        moved = true
+                    }
+                }
+                if case .board(let parent) = destination { expanded.formUnion(parent.path.map(\.id)) }
+                return moved
+            },
+            select: { selection = $0 }
+        )
+    }
+
+    private func commitRename() {
+        guard let board = renaming else { return }
+        perform {
+            board.title = renameText.trimmingCharacters(in: .whitespacesAndNewlines)
+            board.updatedAt = .now
+        }
+        renaming = nil
+    }
+
+    private func reveal(_ board: Board) {
+        expanded.formUnion(board.ancestors.map(\.id))
+        selection = board.id
+    }
+
+    private func deleteMessage(for board: Board) -> String {
+        let inside = board.descendants.count
+        return inside == 0
+            ? "이 보드와 안의 모든 카드가 삭제돼요."
+            : "안에 있는 하위 보드·태스크·일정 \(inside)개와 모든 카드가 함께 삭제돼요."
+    }
+
+    /// Runs a change, saves, and shows any error instead of failing silently.
+    private func perform(_ change: () throws -> Void) {
+        do {
+            try change()
+            try store.save()
+            feedback += 1
+        } catch MoveError.wouldCreateCycle {
+            context.rollback()
+            errorMessage = "보드를 자기 자신이나 그 하위 보드 안으로 옮길 수 없어요."
+        } catch {
+            context.rollback()
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private func isPresent<T>(_ value: Binding<T?>) -> Binding<Bool> {
+        Binding(get: { value.wrappedValue != nil }, set: { if !$0 { value.wrappedValue = nil } })
+    }
+}

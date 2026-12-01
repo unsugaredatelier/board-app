@@ -17,11 +17,15 @@ struct BoardApp: App {
 
     var body: some Scene {
         WindowGroup {
-            DataCheckView()
+            RootView()
                 .environment(sync)
                 .deviceMetrics()
         }
         .modelContainer(container)
+        .commands { BoardCommands() }
+        #if os(macOS)
+        .defaultSize(width: 1200, height: 800)
+        #endif
     }
 
     private static func makeContainer() throws -> ModelContainer {
