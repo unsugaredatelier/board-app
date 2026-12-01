@@ -1,0 +1,368 @@
+import XCTest
+
+/// A usability walk-through as a real person would do it, on an empty store.
+///
+/// Persona: 지현, a freelance brand designer who is also moving house. She keeps work and life
+/// in PARA: a client project with sub-boards and sticky notes, tasks with deadlines, a meeting,
+/// a personal area, and last year's work sent to Archives. She checks tasks, the calendar and
+/// the graph to see whether everything landed where she expects.
+///
+/// Every step is logged (✅ worked / ⚠️ problem) and screenshotted into `SHOT_DIR`
+/// (`TEST_RUNNER_SHOT_DIR` when started from xcodebuild). Problems are recorded, not asserted,
+/// so one rough edge doesn't hide everything after it.
+final class PersonaUsabilityTests: XCTestCase {
+    private var app: XCUIApplication!
+    private var journal: Journal!
+
+    override func setUp() {
+        continueAfterFailure = true
+        app = XCUIApplication()
+        app.launchArguments += ["-AppleLanguages", "(ko)", "-AppleLocale", "ko_KR"]
+    }
+
+    override func tearDown() {
+        journal?.finish()
+    }
+
+    private var isPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
+
+    // MARK: The scenario
+
+    func testPersonaJourney() {
+        journal = Journal(name: isPad ? "ipad" : "iphone")
+        if isPad { XCUIDevice.shared.orientation = .landscapeLeft }
+        app.launchArguments += ["-uitestFreshStore", "YES", "-panel.open", "NO"]
+        app.launch()
+        sleep(2)
+        shot("01-첫-실행")
+        journal.note("첫 화면: \(isPad ? "사이드바 + 빈 상태" : "사이드바 목록")가 보여야 함")
+
+        // 1. A client project.
+        step("새 보드 만들기") { newBoard() }
+        step("보드 제목 쓰기: 브랜드 리뉴얼") { renameOpenBoard("브랜드 리뉴얼") }
+        shot("02-새-보드")
+
+        step("포스트잇 추가 후 바로 입력") {
+            guard openAddMenu(), tapMenuItem("포스트잇") else { return false }
+            sleep(1)
+            return type("로고 시안 3안 비교\n", what: "포스트잇")
+        }
+        tapEmptyCanvas()
+        shot("03-포스트잇")
+
+        step("하위 보드 추가: 레퍼런스 수집") {
+            guard openAddMenu(), tapMenuItem("하위 보드") else { return false }
+            return fillAlert("레퍼런스 수집")
+        }
+        shot("04-하위-보드")
+
+        // 2. Tasks and an event from the panel.
+        step("태스크·일정 패널 열기") { openPanel() }
+        shot("05-패널")
+        step("패널에서 태스크 2개 추가") {
+            quickAdd("클라이언트 피드백 반영") && quickAdd("견적서 보내기")
+        }
+        step("일정으로 바꿔 추가: 킥오프 미팅") {
+            guard tapAny("일정", in: panelScope) else { return false }
+            return quickAdd("킥오프 미팅", placeholder: "일정 추가")
+        }
+        shot("06-패널-항목")
+
+        step("태스크 선택 후 마감일 켜기") {
+            guard tapAny("견적서 보내기") else { return false }
+            sleep(1)
+            let toggle = app.switches["마감일"].firstMatch
+            guard toggle.waitForExistence(timeout: 3) else { journal.problem("미리보기에 ‘마감일’ 스위치가 안 보임"); return false }
+            toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
+            sleep(1)
+            return app.datePickers.firstMatch.waitForExistence(timeout: 3) || app.buttons.matching(NSPredicate(format: "label CONTAINS '2026' OR label CONTAINS '년'")).count > 0
+        }
+        shot("07-마감일")
+        closePanelIfPhone()
+
+        // 3. A personal area, made the way a new user would: new board, then move it.
+        step("두 번째 보드 만들기: 운동 루틴") {
+            showSidebar()
+            return newBoard() && renameOpenBoard("운동 루틴")
+        }
+        step("더 보기 › 이동… 으로 Areas로 옮기기") {
+            guard openMoreMenu(), tapMenuItem("이동…") else { return false }
+            sleep(1)
+            shot("08-이동-시트")
+            return tapAny("Areas 맨 위")
+        }
+        step("사이드바에서 Areas 아래에 보이는지") {
+            showSidebar()
+            sleep(1)
+            return app.staticTexts["운동 루틴"].waitForExistence(timeout: 3)
+        }
+        shot("09-사이드바-이동후")
+
+        // 4. Last year's portfolio goes to Archives.
+        step("세 번째 보드 만들고 Archives로 보내기") {
+            guard newBoard(), renameOpenBoard("포트폴리오 2025") else { return false }
+            guard openMoreMenu(), tapMenuItem("Archives로 보내기") else { return false }
+            return true
+        }
+        shot("10-아카이브-후")
+        step("아카이브 후 사이드바 확인") {
+            showSidebar()
+            sleep(1)
+            return app.staticTexts["포트폴리오 2025"].waitForExistence(timeout: 3)
+        }
+        shot("11-사이드바-최종")
+
+        // 5. The overviews.
+        step("태스크 화면 열기") { showSidebar(); return tapAny("태스크") }
+        sleep(1); shot("12-태스크")
+        step("태스크 화면에서 ‘견적서 보내기’가 보이는지") { app.staticTexts["견적서 보내기"].waitForExistence(timeout: 3) }
+        step("태스크 완료 체크") {
+            let box = app.buttons.matching(NSPredicate(format: "label == '완료'")).firstMatch
+            guard box.waitForExistence(timeout: 3) else { return false }
+            box.tap(); sleep(1); return true
+        }
+        shot("13-태스크-완료")
+
+        step("캘린더 열기") { showSidebar(); return tapAny("캘린더") }
+        sleep(2); shot("14-캘린더")
+        step("캘린더에 ‘킥오프 미팅’이 보이는지") {
+            app.staticTexts.matching(NSPredicate(format: "label CONTAINS '킥오프 미팅'")).firstMatch.waitForExistence(timeout: 3)
+                || app.buttons.matching(NSPredicate(format: "label CONTAINS '킥오프 미팅'")).firstMatch.exists
+        }
+
+        step("그래프 열기") { showSidebar(); return tapAny("그래프") }
+        sleep(4); shot("15-그래프")
+
+        // 6. Back into the project: does everything still sit where it was left?
+        step("다시 ‘브랜드 리뉴얼’ 열기") { showSidebar(); return tapAny("브랜드 리뉴얼") }
+        sleep(2); shot("16-보드-재방문")
+        step("포스트잇 내용이 남아 있는지") {
+            app.staticTexts.matching(NSPredicate(format: "label CONTAINS '로고 시안'")).firstMatch.waitForExistence(timeout: 3)
+        }
+        step("하위 보드 카드가 캔버스에 있는지") {
+            app.staticTexts.matching(NSPredicate(format: "label CONTAINS '레퍼런스 수집'")).firstMatch.waitForExistence(timeout: 3)
+        }
+
+        if isPad {
+            XCUIDevice.shared.orientation = .portrait
+            sleep(2)
+            shot("17-세로-화면")
+            XCUIDevice.shared.orientation = .landscapeLeft
+        }
+    }
+
+    /// Dark mode pass on the sample data (the simulator is switched to dark before this runs).
+    func testDarkTour() {
+        journal = Journal(name: isPad ? "ipad-dark" : "iphone-dark")
+        if isPad { XCUIDevice.shared.orientation = .landscapeLeft }
+        app.launchArguments += ["-demo", "YES", "-demoBoard", "이사 준비"]
+        app.launch()
+        sleep(4); shot("d1-보드")
+        step("다크: 태스크") { showSidebar(); return tapAny("태스크") }
+        sleep(1); shot("d2-태스크")
+        step("다크: 캘린더") { showSidebar(); return tapAny("캘린더") }
+        sleep(2); shot("d3-캘린더")
+        step("다크: 그래프") { showSidebar(); return tapAny("그래프") }
+        sleep(4); shot("d4-그래프")
+    }
+
+    // MARK: Actions a person takes
+
+    @discardableResult
+    private func newBoard() -> Bool {
+        let button = app.buttons["새 보드"].firstMatch
+        if !button.waitForExistence(timeout: 3) || !button.isHittable { showSidebar() }
+        guard button.waitForExistence(timeout: 3) else { journal.problem("‘새 보드’ 버튼을 찾을 수 없음"); return false }
+        button.tap()
+        sleep(2)
+        return app.buttons["제목 없음"].firstMatch.waitForExistence(timeout: 3)
+            || app.textFields["제목 없음"].firstMatch.exists
+    }
+
+    private func renameOpenBoard(_ title: String) -> Bool {
+        let titleButton = app.buttons["제목 없음"].firstMatch
+        guard titleButton.waitForExistence(timeout: 3) else { journal.problem("캔버스 위 ‘제목 없음’ 제목을 찾을 수 없음"); return false }
+        titleButton.tap()
+        sleep(1)
+        guard type(title + "\n", what: "보드 제목") else { return false }
+        sleep(1)
+        let ok = app.buttons[title].firstMatch.waitForExistence(timeout: 3) || app.staticTexts[title].firstMatch.exists
+        if !ok { journal.problem("제목 ‘\(title)’을 입력했는데 화면에 그대로 안 보임") }
+        return ok
+    }
+
+    private func openAddMenu() -> Bool {
+        let add = app.buttons.matching(NSPredicate(format: "label == '추가'")).allElementsBoundByIndex.first { $0.isHittable }
+        guard let add else { journal.problem("‘추가’(+) 버튼을 찾을 수 없음"); return false }
+        add.tap(); sleep(1); return true
+    }
+
+    private func openMoreMenu() -> Bool {
+        let more = app.buttons["더 보기"].firstMatch
+        guard more.waitForExistence(timeout: 3) else { journal.problem("‘더 보기’(…) 버튼을 찾을 수 없음"); return false }
+        more.tap(); sleep(1); return true
+    }
+
+    private func tapMenuItem(_ title: String) -> Bool {
+        let item = app.buttons[title].firstMatch
+        guard item.waitForExistence(timeout: 3) else { journal.problem("메뉴에 ‘\(title)’ 항목이 없음"); return false }
+        item.tap(); sleep(1); return true
+    }
+
+    private func fillAlert(_ text: String) -> Bool {
+        let alert = app.alerts.firstMatch
+        guard alert.waitForExistence(timeout: 3) else { journal.problem("이름 입력 창이 뜨지 않음"); return false }
+        let field = alert.textFields.firstMatch
+        field.tap()
+        field.typeText(text)
+        alert.buttons["저장"].tap()
+        sleep(1)
+        return true
+    }
+
+    private var panelScope: XCUIElement { app }
+
+    private func openPanel() -> Bool {
+        if app.textFields["태스크 추가"].exists || app.textFields["일정 추가"].exists { return true }
+        if isPad {
+            guard tapAny("패널") else { return false }
+        } else {
+            // iPhone: the bottom bar's left button opens the panel.
+            let bottom = app.toolbars.buttons.firstMatch
+            guard bottom.waitForExistence(timeout: 3) else { journal.problem("아이폰 하단 막대에 패널 버튼이 없음"); return false }
+            bottom.tap()
+        }
+        sleep(1)
+        let ok = app.textFields["태스크 추가"].waitForExistence(timeout: 3)
+        if !ok { journal.problem("패널을 열었는데 ‘태스크 추가’ 입력칸이 없음") }
+        return ok
+    }
+
+    private func closePanelIfPhone() {
+        guard !isPad else { return }
+        // A sheet on iPhone: swipe it down.
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25))
+        start.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.98)))
+        sleep(1)
+    }
+
+    private func quickAdd(_ title: String, placeholder: String = "태스크 추가") -> Bool {
+        let field = app.textFields[placeholder].firstMatch
+        guard field.waitForExistence(timeout: 3) else { journal.problem("‘\(placeholder)’ 입력칸 없음"); return false }
+        field.tap()
+        field.typeText(title + "\n")
+        sleep(1)
+        let ok = app.staticTexts[title].firstMatch.waitForExistence(timeout: 3)
+            || app.textViews[title].firstMatch.exists || app.textFields[title].firstMatch.exists
+        if !ok { journal.problem("‘\(title)’을 추가했는데 목록에 안 보임") }
+        return ok
+    }
+
+    private func tapEmptyCanvas() {
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.8)).tap()
+        sleep(1)
+    }
+
+    /// Back to the sidebar: the back button on iPhone, the sidebar button on iPad.
+    private func showSidebar() {
+        if app.buttons["새 보드"].firstMatch.exists && app.buttons["새 보드"].firstMatch.isHittable { return }
+        app.keyboards.buttons["Return"].firstMatch.tapIfExists()
+        if isPad {
+            let toggle = app.buttons.matching(NSPredicate(format: "identifier CONTAINS[c] 'sidebar' OR label CONTAINS '사이드바'")).firstMatch
+            if toggle.exists { toggle.tap(); sleep(1) }
+        } else {
+            for _ in 0..<3 {
+                let back = app.navigationBars.buttons.firstMatch
+                guard back.exists, !(app.buttons["새 보드"].firstMatch.isHittable) else { break }
+                back.tap(); sleep(1)
+            }
+        }
+    }
+
+    /// Taps the first hittable button, cell or text with this label.
+    @discardableResult
+    private func tapAny(_ label: String, in scope: XCUIElement? = nil) -> Bool {
+        let root = scope ?? app
+        let queries = [root.buttons, root.cells, root.staticTexts, root.otherElements]
+        for _ in 0..<3 {
+            for q in queries {
+                if let e = q.matching(NSPredicate(format: "label == %@", label)).allElementsBoundByIndex.first(where: { $0.isHittable }) {
+                    e.tap(); sleep(1); return true
+                }
+            }
+            sleep(1)
+        }
+        journal.problem("‘\(label)’을(를) 누를 수 없음")
+        return false
+    }
+
+    private func type(_ text: String, what: String) -> Bool {
+        let focused = app.descendants(matching: .any).matching(NSPredicate(format: "hasKeyboardFocus == true")).firstMatch
+        guard focused.waitForExistence(timeout: 3) else {
+            journal.problem("\(what): 입력칸에 커서가 자동으로 가지 않음")
+            return false
+        }
+        focused.typeText(text)
+        return true
+    }
+
+    // MARK: Logging
+
+    private func step(_ name: String, _ body: () -> Bool) {
+        let ok = XCTContext.runActivity(named: name) { _ in body() }
+        journal.step(name, ok: ok)
+        if !ok { shot("문제-\(journal.count)") }
+    }
+
+    private func shot(_ name: String) {
+        let png = XCUIScreen.main.screenshot().pngRepresentation
+        let attachment = XCTAttachment(data: png, uniformTypeIdentifier: "public.png")
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        journal.save(png, named: name)
+    }
+}
+
+private extension XCUIElement {
+    func tapIfExists() { if exists { tap() } }
+}
+
+/// Writes step results and screenshots where the CI job can pick them up.
+final class Journal {
+    let name: String
+    private var lines: [String] = []
+    private(set) var count = 0
+    private let dir: URL?
+
+    init(name: String) {
+        self.name = name
+        if let path = ProcessInfo.processInfo.environment["SHOT_DIR"] {
+            let url = URL(fileURLWithPath: path).appendingPathComponent(name)
+            try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+            dir = url
+        } else {
+            dir = nil
+        }
+        lines.append("# \(name)\n")
+    }
+
+    func step(_ title: String, ok: Bool) {
+        count += 1
+        lines.append("\(ok ? "✅" : "⚠️") \(count). \(title)")
+    }
+
+    func problem(_ text: String) { lines.append("   - 문제: \(text)") }
+    func note(_ text: String) { lines.append("   - 메모: \(text)") }
+
+    func save(_ png: Data, named shot: String) {
+        guard let dir else { return }
+        try? png.write(to: dir.appendingPathComponent("\(shot).png"))
+        lines.append("   - 📸 \(shot)")
+    }
+
+    func finish() {
+        guard let dir else { return }
+        try? lines.joined(separator: "\n").appending("\n").write(to: dir.appendingPathComponent("journal.md"), atomically: true, encoding: .utf8)
+    }
+}

@@ -69,6 +69,10 @@ struct BoardApp: App {
         if env["XCTestConfigurationFilePath"] != nil || env["XCODE_RUNNING_FOR_PREVIEWS"] == "1" {
             return try Persistence.makeInMemoryContainer()
         }
+        // UI tests start every run on an empty store that never touches iCloud.
+        if UserDefaults.standard.bool(forKey: "uitestFreshStore") {
+            return try Persistence.makeInMemoryContainer()
+        }
         if DemoData.isEnabled {
             let container = try Persistence.makeInMemoryContainer()
             DemoData.seed(container.mainContext)
