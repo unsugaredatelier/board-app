@@ -282,7 +282,7 @@ final class PersonaUsabilityTests: XCTestCase {
     /// Taps the first hittable button, cell or text with this label.
     @discardableResult
     private func tapAny(_ label: String, in scope: XCUIElement? = nil) -> Bool {
-        let root = scope ?? app
+        let root: XCUIElement = scope ?? app!
         let queries = [root.buttons, root.cells, root.staticTexts, root.otherElements]
         for _ in 0..<3 {
             for q in queries {
