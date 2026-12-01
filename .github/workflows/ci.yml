@@ -20,7 +20,8 @@ jobs:
 
   apple:
     name: Packages tests + app build (macOS)
-    runs-on: macos-latest
+    runs-on: macos-15
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - name: Select newest stable Xcode
