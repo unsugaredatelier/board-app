@@ -53,6 +53,7 @@ struct BoardApp: App {
         #if os(macOS)
         .defaultSize(width: 1200, height: 800)
         .windowResizability(.contentMinSize)
+        .windowToolbarStyle(.unified(showsTitle: true))
         #endif
     }
 
@@ -81,21 +82,35 @@ struct BoardApp: App {
 private struct StoreErrorView: View {
     let message: String
     @State private var showDetails = false
+    @Environment(\.metrics) private var metrics
 
+    /// Text-only, like every empty state: title, message, one text action. Sync failure = accent.
     var body: some View {
-        ContentUnavailableView {
-            Label("보드를 열 수 없어요", systemImage: "exclamationmark.icloud")
-        } description: {
-            Text("저장된 자료는 그대로 있어요. 앱을 완전히 종료한 뒤 다시 열어 보세요. 계속 이 화면이 보이면 최신 빌드로 업데이트해 주세요.")
-        } actions: {
-            Button(showDetails ? "자세한 내용 숨기기" : "자세한 내용") { showDetails.toggle() }
-            if showDetails {
-                Text(message)
-                    .font(.caption.monospaced())
-                    .foregroundStyle(.secondary)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: 480)
+        ScrollView {
+            VStack(alignment: .leading, spacing: metrics.spacing.s) {
+                Text("보드를 열 수 없어요")
+                    .typed(.title)
+                    .foregroundStyle(Palette.accent)
+                Text("저장된 자료는 그대로 있어요. 앱을 완전히 종료한 뒤 다시 열어 보세요. 계속 이 화면이 보이면 최신 빌드로 업데이트해 주세요.")
+                    .typed(.meta)
+                    .foregroundStyle(Palette.ink2)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button(showDetails ? "자세한 내용 숨기기" : "자세한 내용") { showDetails.toggle() }
+                    .buttonStyle(.text(Palette.ink))
+                    .padding(.top, metrics.spacing.xs)
+                if showDetails {
+                    Text(message)
+                        .typed(.index)
+                        .foregroundStyle(Palette.ink3)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
+            .frame(maxWidth: 480, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, metrics.margin)
+            .padding(.top, metrics.spacing.xxl)
         }
+        .background(Palette.paper)
     }
 }

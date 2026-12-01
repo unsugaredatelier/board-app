@@ -71,14 +71,16 @@ struct RootView: View {
                 BoardCanvasScreen(board: board, actions: actions)
                     .id(board.id)
             } else {
-                ContentUnavailableView {
-                    Label("보드를 선택하세요", systemImage: "square.on.square")
-                } description: {
-                    Text("사이드바에서 보드를 고르거나 새로 만드세요.")
-                } actions: {
-                    Button("새 보드") { actions.newBoard(nil) }
-                        .buttonStyle(.borderedProminent)
+                // Text-only empty state on paper, left-aligned at the content column.
+                EmptyNote(
+                    title: "보드를 선택하세요",
+                    message: "사이드바에서 보드를 고르거나 새로 만드세요.",
+                    actionTitle: "새 보드"
+                ) {
+                    actions.newBoard(nil)
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .background(Palette.paper)
             }
         }
         .navigationSplitViewStyle(.balanced)

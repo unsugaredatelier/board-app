@@ -41,38 +41,48 @@ struct Breadcrumb: View {
     }
 }
 
+/// A board as a card: category label, title, counts. Graphite card surface, no tint.
 struct BoardCard: View {
     let board: Board
     @Environment(\.metrics) private var metrics
+    @Environment(\.displayScale) private var displayScale
+
+    private var summary: String {
+        let subs = board.subBoards.count
+        let tasks = board.descendants.filter { $0.role == .task && !$0.isCompleted }.count
+        var parts: [String] = []
+        if subs > 0 { parts.append("보드 \(subs)") }
+        if tasks > 0 { parts.append("태스크 \(tasks)") }
+        return parts.joined(separator: " · ")
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: metrics.spacing.s) {
-            Capsule()
-                .fill(board.category?.tint ?? .secondary)
-                .frame(width: 28, height: 4)
+            if let category = board.category {
+                Text(category.displayName)
+                    .typed(.label)
+                    .foregroundStyle(Palette.ink3)
+            }
             Text(board.displayTitle)
-                .font(.headline)
-                .foregroundStyle(board.title.isEmpty ? .secondary : .primary)
+                .typed(.rowStrong)
+                .foregroundStyle(board.title.isEmpty ? Palette.ink3 : Palette.ink)
                 .lineLimit(2)
                 .multilineTextAlignment(.leading)
             Spacer(minLength: 0)
             HStack(spacing: metrics.spacing.m) {
-                let subs = board.subBoards.count
-                let tasks = board.descendants.filter { $0.role == .task && !$0.isCompleted }.count
-                if subs > 0 { Label("\(subs)", systemImage: "square.on.square") }
-                if tasks > 0 { Label("\(tasks)", systemImage: "checklist") }
+                if !summary.isEmpty { Text(summary) }
                 Spacer(minLength: 0)
                 Text(board.updatedAt, format: .relative(presentation: .named))
             }
-            .font(.caption)
-            .foregroundStyle(.secondary)
+            .typed(.meta)
+            .foregroundStyle(Palette.ink3)
         }
-        .padding(metrics.spacing.m)
+        .padding(14)
         .frame(maxWidth: .infinity, minHeight: metrics.defaultCardSize.height * 0.7, alignment: .topLeading)
-        .background(.background.secondary, in: RoundedRectangle(cornerRadius: metrics.cardCornerRadius, style: .continuous))
+        .background(Palette.surface, in: RoundedRectangle(cornerRadius: metrics.cardCornerRadius, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: metrics.cardCornerRadius, style: .continuous)
-                .strokeBorder(.separator, lineWidth: 0.5)
+                .strokeBorder(Palette.hairline, lineWidth: 1 / displayScale)
         )
         .contentShape(RoundedRectangle(cornerRadius: metrics.cardCornerRadius, style: .continuous))
         .accessibilityElement(children: .combine)
@@ -83,27 +93,23 @@ struct NewBoardCard: View {
     @Environment(\.metrics) private var metrics
 
     var body: some View {
-        Label("새 하위 보드", systemImage: "plus")
-            .font(.headline)
-            .foregroundStyle(.secondary)
+        Text("새 하위 보드")
+            .typed(.button)
+            .foregroundStyle(Palette.ink2)
             .frame(maxWidth: .infinity, minHeight: metrics.defaultCardSize.height * 0.7)
             .overlay(
                 RoundedRectangle(cornerRadius: metrics.cardCornerRadius, style: .continuous)
-                    .strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [5, 4]))
-                    .foregroundStyle(.tertiary)
+                    .strokeBorder(Palette.hairlineStrong, style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
             )
             .contentShape(RoundedRectangle(cornerRadius: metrics.cardCornerRadius, style: .continuous))
     }
 }
 
-/// Subtle press and hover feedback for cards.
+/// Quiet press feedback for cards: no scale, no lift.
 struct CardButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .scaleEffect(configuration.isPressed ? 0.97 : 1)
-            .animation(.spring(duration: 0.2), value: configuration.isPressed)
-            #if os(iOS)
-            .hoverEffect(.lift)
-            #endif
+            .opacity(configuration.isPressed ? 0.6 : 1)
+            .animation(Motion.quick, value: configuration.isPressed)
     }
 }
