@@ -120,7 +120,7 @@ struct BoardCanvasScreen: View {
                 #endif
                 .presentationDetents([.large])
         }
-        .sheet(item: $documentItem, onDismiss: save) { item in
+        .sheet(item: $documentItem, onDismiss: { save() }) { item in
             DocumentEditor(item: item)
         }
         .alert("링크", isPresented: Binding(get: { linkItem != nil }, set: { if !$0 { linkItem = nil } })) {
