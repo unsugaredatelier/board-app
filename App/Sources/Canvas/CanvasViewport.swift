@@ -29,12 +29,18 @@ final class CanvasViewport {
     var insets = EdgeInsets()
     /// The uncovered part of the board screen in global coordinates; the surface turns it into `insets`.
     var safeFrame: CGRect = .zero
+    /// Global frame of the inspector panel when it floats over the board (iPad, Mac); `.zero` when closed.
+    var panelFrame: CGRect = .zero
     /// World size the surface should zoom to fit (never above 100%) with the next center request.
     var fitRequest: CGSize?
 
     /// Insets of `safeFrame` inside a surface whose global frame is `surface`.
     func updateInsets(surface: CGRect, horizontalOnly: Bool = false) {
         guard !safeFrame.isEmpty, !surface.isEmpty else { return }
+        var safeFrame = safeFrame
+        if !panelFrame.isEmpty, panelFrame.minX > safeFrame.minX, panelFrame.minX < safeFrame.maxX {
+            safeFrame.size.width = panelFrame.minX - safeFrame.minX
+        }
         insets = EdgeInsets(
             top: horizontalOnly ? 0 : max(0, safeFrame.minY - surface.minY),
             leading: max(0, safeFrame.minX - surface.minX),

@@ -74,6 +74,10 @@ struct BoardCanvasScreen: View {
         .inspector(isPresented: $panelOpen) {
             BoardPanel(board: board, actions: actions, selection: $selection)
                 .inspectorColumnWidth(min: 280, ideal: max(metrics.panelWidth, 300), max: 460)
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
+                    if DeviceClass.current != .phone { viewport.panelFrame = frame }
+                }
+                .onDisappear { viewport.panelFrame = .zero }
         }
         .overlay(alignment: .bottom) { bottomBar }
         .navigationTitle(board.displayTitle)
@@ -83,7 +87,10 @@ struct BoardCanvasScreen: View {
         #endif
         .toolbar { toolbar }
         .onAppear {
-            if !applyFocus() { centerOnContent() }
+            // Wait one layout pass so the sidebar and panel frames are known before fitting.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                if !applyFocus() { centerOnContent() }
+            }
         }
         .onChange(of: panelOpen) { _, open in
             if DeviceClass.current != .phone { UserDefaults.standard.set(open, forKey: "panel.open") }
