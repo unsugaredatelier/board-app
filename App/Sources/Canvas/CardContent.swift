@@ -203,7 +203,7 @@ private struct FileContent: View {
                     Text(item.fileName ?? "파일")
                         .font(.system(size: 15 * s, weight: .semibold))
                         .lineLimit(1)
-                    Text(ByteCountFormatter.string(fromByteCount: Int64(item.assetData?.count ?? 0), countStyle: .file))
+                    Text(ByteCountFormatter.string(fromByteCount: Int64(item.byteCount > 0 ? item.byteCount : (item.assetData?.count ?? 0)), countStyle: .file))
                         .font(.system(size: 12 * s))
                         .foregroundStyle(.secondary)
                 }
@@ -416,10 +416,26 @@ struct MarkdownText: View {
 
     /// Bold, italic, code, links and [[board links]] inside a line.
     private func inline(_ text: String) -> Text {
-        let linked = text.replacingOccurrences(of: #"\[\[([^\]]+)\]\]"#, with: "**$1**", options: .regularExpression)
-        let attributed = (try? AttributedString(markdown: linked, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
-            ?? AttributedString(text)
-        return Text(attributed)
+        Text(InlineMarkdownCache.shared.attributed(text))
     }
 }
 
+
+/// Parsed inline markdown, kept so zooming (which re-renders every card) doesn't re-parse it.
+@MainActor
+final class InlineMarkdownCache {
+    static let shared = InlineMarkdownCache()
+    private let cache = NSCache<NSString, Box>()
+    private final class Box { let value: AttributedString; init(_ v: AttributedString) { value = v } }
+
+    init() { cache.countLimit = 4000 }
+
+    func attributed(_ text: String) -> AttributedString {
+        if let hit = cache.object(forKey: text as NSString) { return hit.value }
+        let linked = text.replacingOccurrences(of: #"\[\[([^\]]+)\]\]"#, with: "**$1**", options: .regularExpression)
+        let value = (try? AttributedString(markdown: linked, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
+            ?? AttributedString(text)
+        cache.setObject(Box(value), forKey: text as NSString)
+        return value
+    }
+}

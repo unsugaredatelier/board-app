@@ -34,6 +34,7 @@ struct BoardCanvasScreen: View {
     /// iPad: whether the Pencil tool palette is showing. Writing with the Pencil works either way.
     @AppStorage("pen.palette") private var penPalette = false
     @Environment(CanvasFocus.self) private var focus
+    @Environment(ChromeLayout.self) private var chrome
 
     private var store: BoardStore { BoardStore(context: context) }
 
@@ -89,6 +90,7 @@ struct BoardCanvasScreen: View {
         .toolbar { toolbar }
         .focusedSceneValue(\.canvasCommands, canvasCommands)
         .onAppear {
+            viewport.chrome = chrome
             // Wait one layout pass so the sidebar and panel frames are known before fitting.
             viewport.userMoved = false
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
@@ -101,7 +103,7 @@ struct BoardCanvasScreen: View {
         }
         .onChange(of: focus.target) { _ = applyFocus() }
         // The floating sidebar and panel report their frames after the first layout: re-fit until the user moves.
-        .onChange(of: ChromeLayout.shared.sidebar) { refitIfUntouched() }
+        .onChange(of: chrome.sidebar) { refitIfUntouched() }
         .onChange(of: viewport.panelFrame) { refitIfUntouched() }
     }
 
@@ -588,6 +590,7 @@ struct BoardCanvasScreen: View {
             item.height = size.height
             item.z = nextZ()
             item.assetData = data
+            item.byteCount = data.count
             item.fileName = url.lastPathComponent
             item.contentType = UTType(filenameExtension: url.pathExtension)?.identifier
             selection = item.id

@@ -103,6 +103,8 @@ public enum SchemaV1: VersionedSchema {
         /// Uniform type identifier of `assetData`.
         public var contentType: String? = nil
         @Attribute(.externalStorage) public var assetData: Data? = nil
+        /// Size of `assetData`, so a file card can show it without loading the file.
+        public var byteCount: Int = 0
 
         /// Shortcut target: a board, or a card on another board.
         public var targetBoardID: UUID? = nil
