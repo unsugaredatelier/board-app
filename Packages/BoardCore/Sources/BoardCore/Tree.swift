@@ -10,15 +10,28 @@ public protocol BoardTreeNode: AnyObject {
 }
 
 public extension BoardTreeNode {
-    /// Parent first, top-level board last.
+    /// Parent first, top-level board last. Stops at a repeat, so a parent cycle that sync
+    /// produced (two devices moving boards under each other offline) can't hang the app.
     var ancestors: [Self] {
         var result: [Self] = []
+        var seen: Set<ObjectIdentifier> = [ObjectIdentifier(self)]
         var current = treeParent
-        while let node = current {
+        while let node = current, seen.insert(ObjectIdentifier(node)).inserted {
             result.append(node)
             current = node.treeParent
         }
         return result
+    }
+
+    /// True when following parents from here comes back to a board already passed.
+    var isInParentCycle: Bool {
+        var seen: Set<ObjectIdentifier> = [ObjectIdentifier(self)]
+        var current = treeParent
+        while let node = current {
+            if !seen.insert(ObjectIdentifier(node)).inserted { return true }
+            current = node.treeParent
+        }
+        return false
     }
 
     var root: Self { ancestors.last ?? self }
@@ -34,11 +47,13 @@ public extension BoardTreeNode {
         ancestors.contains { $0 === other }
     }
 
-    /// Depth-first, pre-order, excluding self.
+    /// Depth-first, pre-order, excluding self. Each board is visited once even if sync left a cycle.
     var descendants: [Self] {
         var result: [Self] = []
+        var seen: Set<ObjectIdentifier> = [ObjectIdentifier(self)]
         var stack = Array(treeChildren.reversed())
         while let node = stack.popLast() {
+            guard seen.insert(ObjectIdentifier(node)).inserted else { continue }
             result.append(node)
             stack.append(contentsOf: node.treeChildren.reversed())
         }
@@ -74,8 +89,9 @@ public enum TreeFilter {
         roots.compactMap { entry(for: $0, keep: keep) }
     }
 
-    private static func entry<Node: BoardTreeNode>(for node: Node, keep: (Node) -> Bool) -> TreeEntry<Node>? {
-        let children = node.treeChildren.compactMap { entry(for: $0, keep: keep) }
+    private static func entry<Node: BoardTreeNode>(for node: Node, keep: (Node) -> Bool, depth: Int = 0) -> TreeEntry<Node>? {
+        guard depth < 256 else { return nil }
+        let children = node.treeChildren.compactMap { entry(for: $0, keep: keep, depth: depth + 1) }
         guard keep(node) || !children.isEmpty else { return nil }
         return TreeEntry(node: node, children: children)
     }

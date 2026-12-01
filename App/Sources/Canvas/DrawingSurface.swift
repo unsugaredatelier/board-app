@@ -30,6 +30,7 @@ struct DrawingSurface: UIViewRepresentable {
         canvas.contentInsetAdjustmentBehavior = .never
         context.coordinator.canvas = canvas
         context.coordinator.showDrawing(context.coordinator.loadDrawing())
+        context.coordinator.observeAppLifecycle()
         canvas.delegate = context.coordinator
         canvas.onLayout = { [weak coordinator = context.coordinator] in
             coordinator?.publish()
@@ -94,6 +95,10 @@ struct DrawingSurface: UIViewRepresentable {
         }
 
         private var isLoading = false
+        private var observers: [NSObjectProtocol] = []
+
+        /// The board was deleted (here or on another device) while open: write nothing more to it.
+        private var isBoardGone: Bool { board.modelContext == nil || board.isDeleted }
 
         /// Shows a drawing without treating it as a local edit.
         func showDrawing(_ drawing: PKDrawing) {
@@ -102,10 +107,29 @@ struct DrawingSurface: UIViewRepresentable {
             isLoading = false
         }
 
-        /// Another device synced new ink: show it, unless there is unsaved local ink.
+        /// Another device synced new ink. With no unsaved local ink, show it; otherwise
+        /// the next save merges both, so neither device's strokes are lost.
         func reloadIfChangedRemotely() {
-            guard pendingSave == nil, board.drawingData != lastData else { return }
+            guard !isBoardGone, pendingSave == nil, board.drawingData != lastData else { return }
             showDrawing(loadDrawing())
+        }
+
+        /// Saves pending ink when the app leaves the foreground; iOS may end it without warning.
+        func observeAppLifecycle() {
+            let center = NotificationCenter.default
+            for name in [UIApplication.willResignActiveNotification, UIApplication.didEnterBackgroundNotification] {
+                observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated {
+                        guard let self, self.pendingSave != nil else { return }
+                        self.saveNow()
+                        try? self.board.modelContext?.save()
+                    }
+                })
+            }
+        }
+
+        deinit {
+            for observer in observers { NotificationCenter.default.removeObserver(observer) }
         }
 
         /// The opening view, re-applied while layout settles (sidebar, panel, toolbar) until the user moves the board.
@@ -156,17 +180,32 @@ struct DrawingSurface: UIViewRepresentable {
         func saveNow() {
             pendingSave?.cancel()
             pendingSave = nil
-            guard let canvas else { return }
-            let drawing = canvas.drawing
+            guard let canvas, !isBoardGone else { return }
+            var drawing = canvas.drawing
+            // Ink arrived from another device since we loaded: merge instead of overwriting it.
+            if board.drawingData != lastData {
+                let base = lastData.flatMap { try? PKDrawing(data: $0) } ?? PKDrawing()
+                let remote = board.drawingData.flatMap { try? PKDrawing(data: $0) } ?? PKDrawing()
+                drawing = InkMerge.merge(base: base, local: drawing, remote: remote)
+                showDrawing(drawing)
+            }
             let data: Data? = drawing.strokes.isEmpty ? nil : drawing.dataRepresentation()
             guard data != lastData else { return }
             lastData = data
             board.drawingData = data
             board.updatedAt = .now
+            scheduleRecognition(of: drawing)
+        }
+
+        /// Handwriting is read for search a few seconds after writing stops, not after every stroke.
+        private func scheduleRecognition(of drawing: PKDrawing) {
             recognitionTask?.cancel()
-            recognitionTask = Task { [board] in
+            recognitionTask = Task { [weak self, board] in
+                try? await Task.sleep(for: .seconds(4))
+                guard !Task.isCancelled else { return }
                 let text = await HandwritingRecognizer.recognize(drawing)
-                if !Task.isCancelled { board.drawingText = text }
+                guard !Task.isCancelled, let self, !self.isBoardGone else { return }
+                if board.drawingText != text { board.drawingText = text }
             }
         }
 
@@ -181,6 +220,30 @@ struct DrawingSurface: UIViewRepresentable {
             if viewport.zoom != canvas.zoomScale { viewport.zoom = canvas.zoomScale }
             if viewport.size != canvas.bounds.size { viewport.size = canvas.bounds.size }
         }
+    }
+}
+
+/// Three-way merge of ink by stroke identity (creation time + bounds), so writing on two
+/// devices at once keeps both: remote strokes stay unless erased here, local new strokes are added.
+enum InkMerge {
+    private struct Key: Hashable {
+        let created: Date
+        let bounds: [CGFloat]
+        init(_ stroke: PKStroke) {
+            created = stroke.path.creationDate
+            let b = stroke.renderBounds
+            bounds = [b.minX, b.minY, b.width, b.height].map { ($0 * 10).rounded() }
+        }
+    }
+
+    static func merge(base: PKDrawing, local: PKDrawing, remote: PKDrawing) -> PKDrawing {
+        let baseKeys = Set(base.strokes.map(Key.init))
+        let localKeys = Set(local.strokes.map(Key.init))
+        let erasedHere = baseKeys.subtracting(localKeys)
+        let kept = remote.strokes.filter { !erasedHere.contains(Key($0)) }
+        let keptKeys = Set(kept.map(Key.init))
+        let addedHere = local.strokes.filter { !baseKeys.contains(Key($0)) && !keptKeys.contains(Key($0)) }
+        return PKDrawing(strokes: kept + addedHere)
     }
 }
 

@@ -104,7 +104,14 @@ struct RootView: View {
             titleVisibility: .visible,
             presenting: deleting
         ) { board in
-            Button("삭제", role: .destructive) { perform { store.delete(board) }; if selection == board.id { selection = board.parent?.id } }
+            Button("삭제", role: .destructive) {
+                // Read everything needed before the delete; a deleted model must not be touched.
+                let id = board.id
+                let parentID = board.parent?.id
+                let openIsInside = selectedBoard.map { $0.id == id || $0.ancestors.contains { $0.id == id } } ?? false
+                if openIsInside { selection = parentID }
+                perform { store.delete(board) }
+            }
         } message: { board in
             Text(deleteMessage(for: board))
         }

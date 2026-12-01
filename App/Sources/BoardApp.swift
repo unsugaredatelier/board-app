@@ -5,27 +5,61 @@ import BoardData
 @main
 struct BoardApp: App {
     let container: ModelContainer
+    /// Set when the iCloud store couldn't open. The app then shows what happened instead of crashing.
+    let storeError: String?
     @State private var sync = SyncMonitor()
+    @Environment(\.scenePhase) private var scenePhase
 
     init() {
+        #if DEBUG
+        if UserDefaults.standard.bool(forKey: "initCloudKitSchema") {
+            do { try Persistence.initializeCloudKitSchema(); print("CloudKit schema initialized") }
+            catch { print("CloudKit schema init failed: \(error)") }
+        }
+        #endif
         do {
             container = try Self.makeContainer()
+            storeError = nil
         } catch {
-            fatalError("저장소를 열 수 없어요: \(error)")
+            // An in-memory store keeps the app alive; nothing is written over the real store.
+            container = try! Persistence.makeInMemoryContainer()
+            storeError = String(describing: error)
         }
     }
 
     var body: some Scene {
         WindowGroup {
-            RootView()
-                .environment(sync)
-                .deviceMetrics()
+            Group {
+                if let storeError {
+                    StoreErrorView(message: storeError)
+                } else {
+                    RootView()
+                }
+            }
+            .environment(sync)
+            .deviceMetrics()
+            #if os(macOS)
+            .frame(minWidth: 900, minHeight: 600)
+            #endif
+            .task { repairTree() }
+            .onChange(of: sync.importCount) { repairTree() }
         }
         .modelContainer(container)
         .commands { BoardCommands() }
+        .onChange(of: scenePhase) { _, phase in
+            // Leaving the app: write everything now; iOS may end the process without warning.
+            if phase != .active { try? container.mainContext.save() }
+        }
         #if os(macOS)
         .defaultSize(width: 1200, height: 800)
+        .windowResizability(.contentMinSize)
         #endif
+    }
+
+    /// Sync can merge edits from two devices into shapes one device would never allow.
+    @MainActor private func repairTree() {
+        guard storeError == nil else { return }
+        _ = try? BoardStore(context: container.mainContext).repairTree()
     }
 
     private static func makeContainer() throws -> ModelContainer {
@@ -40,5 +74,28 @@ struct BoardApp: App {
             return container
         }
         return try Persistence.makeSyncedContainer()
+    }
+}
+
+/// Shown when the store can't open (for example after a broken update). Nothing is deleted.
+private struct StoreErrorView: View {
+    let message: String
+    @State private var showDetails = false
+
+    var body: some View {
+        ContentUnavailableView {
+            Label("보드를 열 수 없어요", systemImage: "exclamationmark.icloud")
+        } description: {
+            Text("저장된 자료는 그대로 있어요. 앱을 완전히 종료한 뒤 다시 열어 보세요. 계속 이 화면이 보이면 최신 빌드로 업데이트해 주세요.")
+        } actions: {
+            Button(showDetails ? "자세한 내용 숨기기" : "자세한 내용") { showDetails.toggle() }
+            if showDetails {
+                Text(message)
+                    .font(.caption.monospaced())
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: 480)
+            }
+        }
     }
 }

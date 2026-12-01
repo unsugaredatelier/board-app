@@ -11,12 +11,39 @@ import AppKit
 /// Used for search and for turning handwriting into task/event cards. No network, no AI service.
 enum HandwritingRecognizer {
     /// Text in the whole drawing, or only in strokes touching `rect` (content coordinates).
+    /// The whole drawing is read region by region (strokes that sit close together), each at full
+    /// resolution, so notes spread across a huge canvas are still legible to the recognizer.
     static func recognize(_ drawing: PKDrawing, in rect: CGRect? = nil) async -> String {
         let strokes = rect.map { r in drawing.strokes.filter { $0.renderBounds.intersects(r) } } ?? drawing.strokes
         guard !strokes.isEmpty else { return "" }
-        let subset = PKDrawing(strokes: strokes)
-        guard let image = renderForRecognition(subset) else { return "" }
-        return await Task.detached(priority: .utility) { recognizeText(in: image) }.value
+        let regions = rect == nil ? clusters(of: strokes) : [strokes]
+        var texts: [String] = []
+        for region in regions.prefix(80) {
+            if Task.isCancelled { return "" }
+            guard let image = renderForRecognition(PKDrawing(strokes: region)) else { continue }
+            let text = await Task.detached(priority: .utility) { recognizeText(in: image) }.value
+            if !text.isEmpty { texts.append(text) }
+        }
+        return texts.joined(separator: "\n")
+    }
+
+    /// Groups strokes whose bounds come within `gap` points of each other. Top-to-bottom order.
+    static func clusters(of strokes: [PKStroke], gap: CGFloat = 60) -> [[PKStroke]] {
+        var groups: [(bounds: CGRect, strokes: [PKStroke])] = []
+        for stroke in strokes.sorted(by: { $0.renderBounds.minY < $1.renderBounds.minY }) {
+            let grown = stroke.renderBounds.insetBy(dx: -gap, dy: -gap)
+            var merged = (bounds: stroke.renderBounds, strokes: [stroke])
+            groups.removeAll { group in
+                guard group.bounds.intersects(grown) else { return false }
+                merged.bounds = merged.bounds.union(group.bounds)
+                merged.strokes += group.strokes
+                return true
+            }
+            groups.append(merged)
+        }
+        return groups
+            .sorted { ($0.bounds.minY, $0.bounds.minX) < ($1.bounds.minY, $1.bounds.minX) }
+            .map(\.strokes)
     }
 
     /// Black-on-white rendering so dark-mode (white) ink is still readable.
