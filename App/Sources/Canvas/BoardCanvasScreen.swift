@@ -485,7 +485,7 @@ struct BoardCanvasScreen: View {
             let text = await HandwritingRecognizer.recognize(drawing, in: content)
             let title = text.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespaces)
             let child = store.createChild(title: title, in: board, role: role,
-                                          at: (x: world.maxX + 24, y: world.minY))
+                                          at: (x: Double(world.maxX + 24), y: Double(world.minY)))
             child.canvasWidth = max(220, min(360, world.width))
             child.canvasHeight = 72
             child.canvasZ = nextZ()
