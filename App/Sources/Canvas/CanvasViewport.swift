@@ -60,7 +60,7 @@ final class CanvasViewport {
         let w = size.width - insets.leading - insets.trailing
         let h = size.height - insets.top - insets.bottom
         guard w > 0, h > 0, fit.width > 0, fit.height > 0 else { return zoom }
-        return min(1, max(0.45, min(w / (fit.width + 80), h / (fit.height + 120))))
+        return min(1, max(0.3, min(w / (fit.width + 160), h / (fit.height + 160))))
     }
 
     func screen(_ world: CGPoint) -> CGPoint {
