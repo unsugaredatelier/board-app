@@ -19,6 +19,7 @@ struct BoardApp: App {
         WindowGroup {
             DataCheckView()
                 .environment(sync)
+                .deviceMetrics()
         }
         .modelContainer(container)
     }
