@@ -2,12 +2,15 @@ name: Screenshots
 
 on:
   push:
-    branches: [main, screenshots]
+    branches: [main]
   workflow_dispatch:
 
 concurrency:
   group: screenshots-${{ github.ref }}
   cancel-in-progress: true
+
+permissions:
+  contents: write
 
 jobs:
   screenshots:
@@ -27,3 +30,15 @@ jobs:
           name: screenshots
           path: screenshots/*.png
           if-no-files-found: error
+      - name: Publish to the ui-shots branch
+        run: |
+          SHA=$(git rev-parse --short HEAD)
+          cd screenshots
+          git init -q -b ui-shots
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          printf '# UI screenshots\n\nFrom %s\n\n' "$SHA" > README.md
+          for f in *.png; do printf '![%s](%s)\n\n' "$f" "$f" >> README.md; done
+          git add -A
+          git commit -q -m "Screenshots for $SHA"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" ui-shots
