@@ -24,6 +24,7 @@ struct BoardCanvasScreen: View {
     @State private var importKind: CanvasItemKind?
     @State private var trayOpen = false
     @State private var problem: String?
+    @AppStorage("panel.open") private var panelOpen = true
 
     private var store: BoardStore { BoardStore(context: context) }
 
@@ -57,6 +58,10 @@ struct BoardCanvasScreen: View {
             .ignoresSafeArea()
         }
         .overlay(alignment: .top) { header }
+        .inspector(isPresented: $panelOpen) {
+            BoardPanel(board: board, actions: actions, selection: $selection)
+                .inspectorColumnWidth(min: 280, ideal: max(metrics.panelWidth, 300), max: 460)
+        }
         .overlay(alignment: .bottom) { bottomBar }
         .navigationTitle(board.displayTitle)
         #if os(iOS)
@@ -177,6 +182,7 @@ struct BoardCanvasScreen: View {
                 Divider()
                 Button("하위 보드", systemImage: "square.on.square") { addChild(.board) }
                 Button("태스크", systemImage: "checkmark.circle") { addChild(.task) }
+                Button("일정", systemImage: "calendar") { addChild(.event) }
                 Divider()
                 Button("이미지…", systemImage: "photo") { importKind = .image }
                 Button("파일…", systemImage: "doc") { importKind = .file }
@@ -187,6 +193,10 @@ struct BoardCanvasScreen: View {
 
             Button("가운데로", systemImage: "scope") { centerOnContent() }
                 .help("내용이 있는 곳으로 이동")
+
+            Button("패널", systemImage: "sidebar.trailing") { withAnimation { panelOpen.toggle() } }
+                .keyboardShortcut("i", modifiers: [.command, .option])
+                .help("태스크·일정 패널 (⌥⌘I)")
 
             Menu {
                 BoardMenuItems(board: board, actions: actions)
@@ -210,6 +220,7 @@ struct BoardCanvasScreen: View {
                 selection = card.id
                 bringToFront(card)
             },
+            toggle: actions.toggleTask,
             doubleTap: open,
             moved: { card, frame in
                 card.frame = frame
@@ -308,6 +319,11 @@ struct BoardCanvasScreen: View {
         child.canvasWidth = size.width
         child.canvasHeight = role == .board ? size.height : 72
         child.canvasZ = nextZ()
+        if role == .event {
+            let start = Calendar.current.nextDate(after: .now, matching: DateComponents(minute: 0), matchingPolicy: .nextTime) ?? .now
+            child.startDate = start
+            child.endDate = start.addingTimeInterval(3600)
+        }
         save()
         selection = child.id
         actions.rename(child)

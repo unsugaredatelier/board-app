@@ -7,10 +7,11 @@ import UniformTypeIdentifiers
 struct CardContent: View {
     let card: CanvasCard
     let isEditing: Bool
+    var toggle: (Board) -> Void = { _ in }
 
     var body: some View {
         switch card {
-        case .board(let board): BoardCardContent(board: board)
+        case .board(let board): BoardCardContent(board: board, toggle: toggle)
         case .item(let item):
             switch item.kind {
             case .sticky: StickyContent(item: item, isEditing: isEditing)
@@ -209,14 +210,24 @@ private struct ShortcutContent: View {
 /// A child board as a card. Task and event boards show their checkbox or time.
 private struct BoardCardContent: View {
     let board: Board
+    let toggle: (Board) -> Void
     @Environment(\.canvasScale) private var s
 
     var body: some View {
         CardSurface {
             VStack(alignment: .leading, spacing: 6 * s) {
                 HStack(spacing: 6 * s) {
-                    Image(systemName: icon)
-                        .foregroundStyle(board.category?.tint ?? .secondary)
+                    if board.role == .task {
+                        Button { toggle(board) } label: {
+                            Image(systemName: icon)
+                                .foregroundStyle(board.isCompleted ? Color.accentColor : .secondary)
+                                .contentTransition(.symbolEffect(.replace))
+                        }
+                        .buttonStyle(.plain)
+                    } else {
+                        Image(systemName: icon)
+                            .foregroundStyle(board.category?.tint ?? .secondary)
+                    }
                     Text(board.displayTitle)
                         .lineLimit(2)
                         .strikethrough(board.isCompleted)

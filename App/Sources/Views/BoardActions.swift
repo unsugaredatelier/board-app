@@ -16,6 +16,8 @@ struct BoardActions {
     /// Dropped board ids (as strings) onto a destination. Returns whether anything moved.
     var drop: ([String], BoardStore.Destination) -> Bool
     var select: (UUID?) -> Void
+    /// Checks or unchecks a task; asks about open subtasks first.
+    var toggleTask: (Board) -> Void
 }
 
 private struct BoardActionsKey: FocusedValueKey {

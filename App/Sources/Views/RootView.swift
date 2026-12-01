@@ -25,11 +25,16 @@ struct RootView: View {
     @State private var renameText = ""
     @State private var moving: Board?
     @State private var deleting: Board?
+    @State private var completing: Board?
     @State private var errorMessage: String?
     @State private var feedback = 0
 
     private var store: BoardStore { BoardStore(context: context) }
-    private var selectedBoard: Board? { selection.flatMap { id in boards.first { $0.id == id } } }
+    /// Any board, including task and event boards opened from a card or a list.
+    private var selectedBoard: Board? {
+        guard let id = selection else { return nil }
+        return boards.first { $0.id == id } ?? (try? store.board(id: id))
+    }
 
     var body: some View {
         NavigationSplitView {
@@ -66,6 +71,16 @@ struct RootView: View {
             Button("삭제", role: .destructive) { perform { store.delete(board) }; if selection == board.id { selection = board.parent?.id } }
         } message: { board in
             Text(deleteMessage(for: board))
+        }
+        .confirmationDialog(
+            completingTitle,
+            isPresented: isPresent($completing),
+            titleVisibility: .visible,
+            presenting: completing
+        ) { task in
+            Button("함께 완료") { perform { store.complete(task, includingSubtasks: true) } }
+            Button("이것만 완료") { perform { store.complete(task, includingSubtasks: false) } }
+            Button("취소", role: .cancel) {}
         }
         .sheet(item: $moving) { board in
             MoveSheet(board: board, boards: boards) { destination in
@@ -121,8 +136,22 @@ struct RootView: View {
                 if case .board(let parent) = destination { expanded.formUnion(parent.path.map(\.id)) }
                 return moved
             },
-            select: { selection = $0 }
+            select: { selection = $0 },
+            toggleTask: { task in
+                if task.isCompleted {
+                    perform { store.reopen(task) }
+                } else if case .askAboutSubtasks = store.completionPlan(for: task) {
+                    completing = task
+                } else {
+                    perform { store.complete(task, includingSubtasks: false) }
+                }
+            }
         )
+    }
+
+    private var completingTitle: String {
+        guard let task = completing, case .askAboutSubtasks(let count) = store.completionPlan(for: task) else { return "" }
+        return "하위 태스크 \(count)개도 함께 완료할까요?"
     }
 
     private func commitRename() {

@@ -41,6 +41,7 @@ struct CardLayer: View {
 /// What a card can ask the canvas to do.
 struct CardInteraction {
     var tap: (CanvasCard) -> Void
+    var toggle: (Board) -> Void
     var doubleTap: (CanvasCard) -> Void
     var moved: (CanvasCard, CGRect) -> Void
     var menu: (CanvasCard) -> AnyView
@@ -68,7 +69,7 @@ private struct PlacedCard: View {
         let width = max(Self.minSize.width, frame.width + resizeDelta.width / zoom) * zoom
         let height = max(Self.minSize.height, frame.height + resizeDelta.height / zoom) * zoom
 
-        CardContent(card: card, isEditing: isEditing)
+        CardContent(card: card, isEditing: isEditing, toggle: interaction.toggle)
             .frame(width: width, height: height)
             .overlay {
                 RoundedRectangle(cornerRadius: metrics.cardCornerRadius * zoom, style: .continuous)
