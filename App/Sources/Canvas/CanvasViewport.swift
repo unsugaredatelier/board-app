@@ -10,10 +10,10 @@ import BoardData
 /// - world: content shifted so (0, 0) is the middle. Cards are stored in it.
 /// - screen: what the user sees.
 /// Where the floating sidebar sits (iPad, Mac), so a board can keep its opening view clear of it.
+/// One per window, so two windows side by side don't share a sidebar frame.
 @MainActor
 @Observable
 final class ChromeLayout {
-    static let shared = ChromeLayout()
     var sidebar: CGRect = .zero
 }
 
@@ -43,6 +43,8 @@ final class CanvasViewport {
     var panelFrame: CGRect = .zero
     /// World size the surface should zoom to fit (never above 100%) with the next center request.
     var fitRequest: CGSize?
+    /// The window's chrome; set by the board screen.
+    var chrome: ChromeLayout?
     /// A zoom the surface should animate to, keeping the middle of the screen in place, then clear.
     var zoomRequest: CGFloat?
 
@@ -53,7 +55,7 @@ final class CanvasViewport {
     /// Covered edges of a surface whose global frame is `surface`: the floating sidebar, the panel, the toolbar.
     func updateInsets(surface: CGRect, horizontalOnly: Bool = false) {
         guard !surface.isEmpty else { return }
-        let sidebar = ChromeLayout.shared.sidebar
+        let sidebar = chrome?.sidebar ?? .zero
         let leading = !sidebar.isEmpty && sidebar.minX < surface.midX ? max(0, sidebar.maxX - surface.minX) : 0
         let trailing = !panelFrame.isEmpty && panelFrame.minX > surface.midX ? max(0, surface.maxX - panelFrame.minX) : 0
         insets = EdgeInsets(

@@ -29,6 +29,7 @@ struct RootView: View {
     @State private var expanded: Set<UUID> = []
     @State private var searchText = ""
     @State private var canvasFocus = CanvasFocus()
+    @State private var chrome = ChromeLayout()
     @State private var renaming: Board?
     @State private var renameText = ""
     @State private var moving: Board?
@@ -37,6 +38,8 @@ struct RootView: View {
     @State private var errorMessage: String?
     @State private var feedback = 0
     @State private var windowWidth: CGFloat = 0
+    /// A repeating task just moved to its next occurrence; offered for undo for a few seconds.
+    @State private var advanced: (task: Board, previousDue: Date?)?
 
     private var store: BoardStore { BoardStore(context: context) }
     /// Any board, including task and event boards opened from a card or a list.
@@ -88,6 +91,8 @@ struct RootView: View {
         }
         .focusedSceneValue(\.boardActions, actions)
         .environment(canvasFocus)
+        .environment(chrome)
+        .overlay(alignment: .bottom) { undoToast }
         .onAppear {
             switch DemoData.initialDestination {
             case "tasks": destination = .tasks
@@ -129,8 +134,8 @@ struct RootView: View {
             titleVisibility: .visible,
             presenting: completing
         ) { task in
-            Button("함께 완료") { perform { store.complete(task, includingSubtasks: true) } }
-            Button("이것만 완료") { perform { store.complete(task, includingSubtasks: false) } }
+            Button("함께 완료") { complete(task, includingSubtasks: true) }
+            Button("이것만 완료") { complete(task, includingSubtasks: false) }
             Button("취소", role: .cancel) {}
         }
         .sheet(item: $moving) { board in
@@ -194,11 +199,54 @@ struct RootView: View {
                 } else if case .askAboutSubtasks = store.completionPlan(for: task) {
                     completing = task
                 } else {
-                    perform { store.complete(task, includingSubtasks: false) }
+                    complete(task, includingSubtasks: false)
                 }
             },
             show: { destination = $0 }
         )
+    }
+
+    /// Completes a task. A repeating task moves to its next date instead, which a stray tap
+    /// would make hard to notice, so it shows the new date with an undo.
+    private func complete(_ task: Board, includingSubtasks: Bool) {
+        let previousDue = task.dueDate
+        let repeats = task.recurrence != nil
+        perform { store.complete(task, includingSubtasks: includingSubtasks) }
+        if repeats, !task.isCompleted {
+            withAnimation(.snappy) { advanced = (task, previousDue) }
+            let id = task.id
+            Task {
+                try? await Task.sleep(for: .seconds(5))
+                if advanced?.task.id == id { withAnimation(.snappy) { advanced = nil } }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var undoToast: some View {
+        if let advanced {
+            HStack(spacing: metrics.spacing.m) {
+                Image(systemName: "repeat")
+                Text("다음 회차: \(advanced.task.dueDate.map { ScheduleFormat.relativeDay($0) } ?? "")")
+                    .lineLimit(1)
+                Button("되돌리기") {
+                    perform {
+                        advanced.task.dueDate = advanced.previousDue
+                        advanced.task.completedAt = nil
+                        advanced.task.updatedAt = .now
+                    }
+                    withAnimation(.snappy) { self.advanced = nil }
+                }
+                .fontWeight(.semibold)
+            }
+            .font(.callout)
+            .padding(.horizontal, metrics.spacing.l)
+            .padding(.vertical, metrics.spacing.m)
+            .background(.regularMaterial, in: Capsule())
+            .shadow(color: .black.opacity(0.12), radius: 10, y: 4)
+            .padding(.bottom, metrics.spacing.xl)
+            .transition(.move(edge: .bottom).combined(with: .opacity))
+        }
     }
 
     private var completingTitle: String {

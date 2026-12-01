@@ -55,7 +55,7 @@ struct DrawingSurface: UIViewRepresentable {
 
         _ = viewport.centerRequest // observe it
         _ = viewport.chromeInsets
-        _ = ChromeLayout.shared.sidebar
+        _ = viewport.chrome?.sidebar
         _ = viewport.panelFrame
         coordinator.applyCenterRequest()
         if let zoom = viewport.zoomRequest {

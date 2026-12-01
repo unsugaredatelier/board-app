@@ -10,6 +10,7 @@ struct Sidebar: View {
     let actions: BoardActions
 
     @Environment(SyncMonitor.self) private var sync
+    @Environment(ChromeLayout.self) private var chrome
     @Environment(\.metrics) private var metrics
     private static let openTaskFilter: Predicate<Board> = #Predicate<Board> { board in
         board.roleRaw == "task" && board.isCompleted == false
@@ -61,9 +62,9 @@ struct Sidebar: View {
             }
         }
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
-            if DeviceClass.current != .phone { ChromeLayout.shared.sidebar = frame }
+            if DeviceClass.current != .phone { chrome.sidebar = frame }
         }
-        .onDisappear { ChromeLayout.shared.sidebar = .zero }
+        .onDisappear { chrome.sidebar = .zero }
         .safeAreaInset(edge: .bottom) {
             SyncStatusBadge(sync: sync)
                 .padding(.horizontal, metrics.spacing.l)
