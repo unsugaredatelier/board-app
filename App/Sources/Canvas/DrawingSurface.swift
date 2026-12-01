@@ -53,6 +53,8 @@ struct DrawingSurface: UIViewRepresentable {
         coordinator.reloadIfChangedRemotely()
 
         _ = viewport.centerRequest // observe it
+        _ = viewport.safeFrame
+        _ = viewport.panelFrame
         coordinator.applyCenterRequest()
 
         let showPicker = isActive && UIDevice.current.userInterfaceIdiom == .pad
@@ -105,18 +107,41 @@ struct DrawingSurface: UIViewRepresentable {
             showDrawing(loadDrawing())
         }
 
+        /// The opening view, re-applied while layout settles (sidebar, panel, toolbar) until the user moves the board.
+        private var settling: (target: CGPoint, fit: CGSize?)?
+        private var settledLayout: [CGFloat] = []
+        private var isApplying = false
+
         func applyCenterRequest() {
-            guard let canvas, let target = viewport.centerRequest, canvas.bounds.width > 0 else { return }
+            guard let canvas, canvas.bounds.width > 0 else { return }
             viewport.size = canvas.bounds.size
             viewport.updateInsets(surface: canvas.convert(canvas.bounds, to: nil))
-            if let fit = viewport.fitRequest {
-                canvas.setZoomScale(viewport.fittingZoom(fit), animated: false)
+            let layout = [canvas.bounds.width, canvas.bounds.height, viewport.insets.leading,
+                          viewport.insets.trailing, viewport.insets.top, viewport.insets.bottom]
+            let animated: Bool
+            if let target = viewport.centerRequest {
+                settling = (target, viewport.fitRequest)
                 viewport.fitRequest = nil
+                animated = hasCentered
+                DispatchQueue.main.async { [viewport] in viewport.centerRequest = nil }
+            } else if settling != nil, layout != settledLayout {
+                animated = false
+            } else {
+                return
             }
+            guard let opening = settling else { return }
+            settledLayout = layout
+            isApplying = true
+            if let fit = opening.fit { canvas.setZoomScale(viewport.fittingZoom(fit), animated: false) }
             viewport.zoom = canvas.zoomScale
-            canvas.setContentOffset(viewport.offset(centering: target), animated: hasCentered)
+            canvas.setContentOffset(viewport.offset(centering: opening.target), animated: animated)
+            isApplying = false
             hasCentered = true
-            DispatchQueue.main.async { [viewport] in viewport.centerRequest = nil }
+        }
+
+        func scrollViewWillBeginDragging(_ scrollView: UIScrollView) { settling = nil }
+        func scrollViewWillBeginZooming(_ scrollView: UIScrollView, with view: UIView?) {
+            if !isApplying { settling = nil }
         }
 
         func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
