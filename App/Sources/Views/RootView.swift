@@ -20,6 +20,7 @@ struct RootView: View {
     @Query(filter: plainBoards, sort: sidebarOrder) private var boards: [Board]
 
     @State private var selection: UUID?
+    @State private var columns: NavigationSplitViewVisibility = DemoData.isEnabled ? .all : .automatic
     @State private var expanded: Set<UUID> = []
     @State private var renaming: Board?
     @State private var renameText = ""
@@ -37,7 +38,7 @@ struct RootView: View {
     }
 
     var body: some View {
-        NavigationSplitView {
+        NavigationSplitView(columnVisibility: $columns) {
             Sidebar(boards: boards, selection: $selection, expanded: $expanded, actions: actions)
                 .navigationSplitViewColumnWidth(min: 220, ideal: max(metrics.sidebarWidth, 220), max: 380)
         } detail: {
@@ -56,6 +57,12 @@ struct RootView: View {
             }
         }
         .focusedSceneValue(\.boardActions, actions)
+        .onAppear {
+            if selection == nil, let title = DemoData.initialBoardTitle {
+                selection = boards.first { $0.title == title }?.id
+                expanded = Set(boards.filter { !$0.subBoards.isEmpty }.map(\.id))
+            }
+        }
         .sensoryFeedback(.success, trigger: feedback)
         .alert("이름 변경", isPresented: isPresent($renaming)) {
             TextField("제목", text: $renameText)
