@@ -23,15 +23,18 @@ struct Sidebar: View {
         return openTasks.filter { query.matches($0, category: $0.category) || TaskQuery.isOverdue($0) && $0.category != .archives }.count
     }
 
+    private var overdueCount: Int {
+        openTasks.filter { TaskQuery.isOverdue($0) && $0.category != .archives }.count
+    }
+
     var body: some View {
         List(selection: $selection) {
             Section {
-                Label("태스크", systemImage: "checklist")
-                    .badge(todayCount)
+                DestinationRow(title: "태스크", symbol: "checklist", count: todayCount, urgent: overdueCount > 0)
                     .tag(Destination.tasks)
-                Label("캘린더", systemImage: "calendar")
+                DestinationRow(title: "캘린더", symbol: "calendar")
                     .tag(Destination.calendar)
-                Label("그래프", systemImage: "point.3.connected.trianglepath.dotted")
+                DestinationRow(title: "그래프", symbol: "point.3.connected.trianglepath.dotted")
                     .tag(Destination.graph)
             }
             ForEach(BoardCategory.allCases) { category in
@@ -40,25 +43,34 @@ struct Sidebar: View {
                     ForEach(roots) { board in
                         SidebarNode(board: board, expanded: $expanded, actions: actions)
                     }
-                    if roots.isEmpty {
-                        Text("비어 있음")
-                            .font(.callout)
-                            .foregroundStyle(.tertiary)
-                    }
                 } header: {
-                    CategoryHeader(category: category) { actions.newBoard(category) }
+                    CategoryHeader(category: category, empty: roots.isEmpty) { actions.newBoard(category) }
                         .dropDestination(for: String.self) { items, _ in
                             actions.drop(items, .category(category))
                         }
                 }
             }
         }
+        .tint(Palette.ink)
+        .environment(\.defaultMinListRowHeight, metrics.sidebarRowHeight)
         .listStyle(.sidebar)
         .navigationTitle("보드")
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
-                Button("새 보드", systemImage: "square.and.pencil") { actions.newBoard(nil) }
-                    .help("새 보드 (⌘N)")
+                if DeviceClass.current == .phone {
+                    Menu {
+                        ForEach(BoardCategory.allCases) { category in
+                            Button(category.displayName, systemImage: category.symbol) { actions.newBoard(category) }
+                        }
+                    } label: {
+                        Label("새 보드", systemImage: "square.and.pencil")
+                    } primaryAction: {
+                        actions.newBoard(nil)
+                    }
+                } else {
+                    Button("새 보드", systemImage: "square.and.pencil") { actions.newBoard(nil) }
+                        .help("새 보드 (⌘N)")
+                }
             }
         }
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
@@ -66,34 +78,81 @@ struct Sidebar: View {
         }
         .onDisappear { chrome.sidebar = .zero }
         .safeAreaInset(edge: .bottom) {
-            SyncStatusBadge(sync: sync)
-                .padding(.horizontal, metrics.spacing.l)
-                .padding(.vertical, metrics.spacing.s)
-                .background(.bar)
+            VStack(spacing: 0) {
+                Hairline()
+                SyncStatusBadge(sync: sync)
+                    .padding(.horizontal, metrics.spacing.l)
+                    .padding(.vertical, metrics.spacing.m)
+            }
         }
     }
 }
 
 private struct CategoryHeader: View {
     let category: BoardCategory
+    let empty: Bool
     let add: () -> Void
+    @State private var hovering = false
+    @Environment(\.metrics) private var metrics
 
     var body: some View {
-        HStack(spacing: 6) {
-            Image(systemName: category.symbol)
-                .foregroundStyle(category.tint)
-                .imageScale(.small)
+        HStack(alignment: .firstTextBaseline, spacing: metrics.spacing.s) {
+            Text(category.index)
+                .typed(.index)
+                .foregroundStyle(Palette.ink3)
             Text(category.displayName)
+                .typed(.label)
+                .tracking(category.displayName.isHangul ? 0.3 : 0)
+                .foregroundStyle(empty ? Palette.ink4 : Palette.ink2)
             Spacer()
-            Button(action: add) {
-                Image(systemName: "plus")
-                    .imageScale(.small)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.borderless)
-            .help("\(category.displayName)에 새 보드")
-            .accessibilityLabel("\(category.displayName)에 새 보드")
+            #if !os(iOS)
+            addButton.opacity(hovering ? 1 : 0)
+            #else
+            if DeviceClass.current == .pad { addButton.opacity(hovering ? 1 : 0.0) }
+            #endif
         }
+        .padding(.top, metrics.spacing.l)
+        .padding(.bottom, metrics.spacing.xxs)
+        .contentShape(Rectangle())
+        .onHover { hovering = $0 }
+        .animation(Motion.quick, value: hovering)
+    }
+
+    private var addButton: some View {
+        Button(action: add) {
+            Image(systemName: "plus")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(hovering ? Palette.accent : Palette.ink3)
+                .frame(width: 20, height: 20)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("\(category.displayName)에 새 보드")
+        .accessibilityLabel("\(category.displayName)에 새 보드")
+    }
+}
+
+/// Tasks, calendar, graph: the only rows with icons.
+private struct DestinationRow: View {
+    let title: String
+    let symbol: String
+    var count: Int = 0
+    var urgent = false
+    @Environment(\.metrics) private var metrics
+
+    var body: some View {
+        HStack(spacing: metrics.spacing.s) {
+            Image(systemName: symbol)
+                .imageScale(.medium)
+                .foregroundStyle(Palette.ink2)
+                .frame(width: DeviceClass.current == .mac ? 20 : 28)
+            Text(title).typed(.row).foregroundStyle(Palette.ink)
+            Spacer(minLength: 0)
+            if count > 0 {
+                Text("\(count)").typed(.index).foregroundStyle(urgent ? Palette.accent : Palette.ink3)
+            }
+        }
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -128,20 +187,20 @@ struct SidebarNode: View {
     }
 
     private var row: some View {
-        Label {
-            Text(board.displayTitle)
-                .lineLimit(1)
-                .foregroundStyle(board.title.isEmpty ? .secondary : .primary)
-        } icon: {
-            Image(systemName: "square.on.square")
-                .foregroundStyle(board.category?.tint ?? .secondary)
-        }
-        .tag(Destination.board(board.id))
+        Text(board.displayTitle)
+            .typed(.row)
+            .lineLimit(1)
+            .foregroundStyle(board.title.isEmpty ? Palette.ink3 : Palette.ink)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .tag(Destination.board(board.id))
         .contextMenu { BoardMenuItems(board: board, actions: actions) }
         .draggable(board.id.uuidString) {
-            Label(board.displayTitle, systemImage: "square.on.square")
-                .padding(8)
-                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+            Text(board.displayTitle)
+                .typed(.rowStrong)
+                .foregroundStyle(Palette.ink)
+                .padding(.horizontal, 12).padding(.vertical, 8)
+                .background(Palette.surface, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Palette.hairlineStrong, lineWidth: 1))
         }
         .dropDestination(for: String.self) { items, _ in
             actions.drop(items, .board(board))
@@ -149,7 +208,7 @@ struct SidebarNode: View {
         .swipeActions(edge: .trailing) {
             Button(role: .destructive) { actions.delete(board) } label: { Label("삭제", systemImage: "trash") }
             Button { actions.move(board) } label: { Label("이동", systemImage: "folder") }
-                .tint(.indigo)
+                .tint(Palette.ink2)
         }
     }
 }
@@ -160,15 +219,18 @@ struct SyncStatusBadge: View {
     var body: some View {
         HStack(spacing: 6) {
             Image(systemName: symbol)
-                .foregroundStyle(tint)
             Text(sync.summary)
                 .lineLimit(1)
                 .truncationMode(.middle)
             Spacer(minLength: 0)
         }
-        .font(.caption)
-        .foregroundStyle(.secondary)
+        .typed(.caption)
+        .foregroundStyle(isFailed ? Palette.accent : Palette.ink3)
         .accessibilityElement(children: .combine)
+    }
+
+    private var isFailed: Bool {
+        if case .failed = sync.state { true } else { false }
     }
 
     private var symbol: String {
@@ -180,11 +242,4 @@ struct SyncStatusBadge: View {
         }
     }
 
-    private var tint: Color {
-        switch sync.state {
-        case .failed: .orange
-        case .succeeded: .green
-        default: .secondary
-        }
-    }
 }

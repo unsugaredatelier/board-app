@@ -2,30 +2,42 @@ import SwiftUI
 import BoardCore
 import BoardData
 
-/// "Projects › 이사 준비 › 업체 비교". Each step jumps to that board.
+/// "PROJECTS / 이사 준비 / 업체 비교" in tracked label type. Each step jumps to that board.
 struct Breadcrumb: View {
     let board: Board
     let select: (UUID?) -> Void
+    /// Include the board itself as the last segment.
+    var includeSelf = false
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 4) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
                 if let category = board.category {
-                    Label(category.displayName, systemImage: category.symbol)
-                        .foregroundStyle(category.tint)
+                    Text(category.displayName)
+                        .typed(.label)
+                        .foregroundStyle(Palette.ink3)
                 }
                 ForEach(board.ancestors.reversed()) { ancestor in
-                    Image(systemName: "chevron.right")
-                        .imageScale(.small)
-                        .foregroundStyle(.tertiary)
+                    separator
                     Button(ancestor.displayTitle) { select(ancestor.id) }
                         .buttonStyle(.plain)
-                        .foregroundStyle(.secondary)
+                        .typed(.label)
+                        .tracking(0.3)
+                        .foregroundStyle(Palette.ink3)
+                }
+                if includeSelf {
+                    separator
+                    Text(board.displayTitle).typed(.label).tracking(0.3).foregroundStyle(Palette.ink2)
                 }
             }
-            .font(.subheadline.weight(.medium))
             .lineLimit(1)
         }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("위치")
+    }
+
+    private var separator: some View {
+        Text("/").typed(.label).foregroundStyle(Palette.ink4).accessibilityHidden(true)
     }
 }
 

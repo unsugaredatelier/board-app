@@ -34,10 +34,17 @@ struct MoveSheet: View {
                             ) { onMove(.board(target)) }
                         }
                     } header: {
-                        Text(category.displayName)
+                        HStack(spacing: 8) {
+                            Text(category.index).typed(.index).foregroundStyle(Palette.ink3)
+                            Text(category.displayName).typed(.label).foregroundStyle(Palette.ink2)
+                        }
                     }
                 }
             }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .background(Palette.surface)
+            .tint(Palette.ink)
             .navigationTitle("‘\(board.displayTitle)’ 이동")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
@@ -67,21 +74,21 @@ struct MoveSheet: View {
             dismiss()
         } label: {
             HStack {
-                Label(title, systemImage: icon)
-                    .foregroundStyle(isCurrent ? .secondary : .primary)
-                    .symbolRenderingMode(.hierarchical)
+                if depth == 0 {
+                    Image(systemName: icon).imageScale(.small).foregroundStyle(Palette.ink3)
+                }
+                Text(title)
+                    .typed(depth == 0 ? .rowStrong : .row)
+                    .foregroundStyle(isCurrent ? Palette.ink3 : Palette.ink)
                 Spacer()
                 if isCurrent {
-                    Text("현재 위치")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    Text("현재").typed(.meta).foregroundStyle(Palette.ink3)
                 }
             }
             .padding(.leading, CGFloat(depth) * 16)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .tint(tint)
         .disabled(isCurrent)
     }
 }

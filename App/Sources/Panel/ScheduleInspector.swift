@@ -11,30 +11,37 @@ struct ScheduleInspector: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: metrics.spacing.m) {
-            HStack(alignment: .firstTextBaseline, spacing: metrics.spacing.s) {
+            HStack(alignment: .firstTextBaseline, spacing: metrics.spacing.m) {
                 if board.role == .task {
                     Button { actions.toggleTask(board) } label: {
-                        Image(systemName: board.isCompleted ? "checkmark.circle.fill" : "circle")
-                            .font(.title2)
-                            .foregroundStyle(board.isCompleted ? Color.accentColor : .secondary)
+                        Checkbox(done: board.isCompleted, overdue: TaskQuery.isOverdue(board))
                     }
-                    .buttonStyle(.borderless)
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(board.isCompleted ? "완료 취소" : "완료")
                 } else {
-                    Image(systemName: "calendar").font(.title2).foregroundStyle(board.category?.tint ?? .secondary)
+                    Text("일정").typed(.label).foregroundStyle(Palette.ink3)
                 }
                 TextField(board.role == .task ? "태스크" : "일정", text: $board.title, axis: .vertical)
-                    .font(.title3.weight(.semibold))
+                    .typed(.title)
+                    .foregroundStyle(Palette.ink)
                     .textFieldStyle(.plain)
             }
 
-            if board.role == .task { taskFields } else { eventFields }
-
-            HStack {
-                Button("보드 열기", systemImage: "arrow.up.forward.square") { actions.select(board.id) }
-                if board.hasNotes { Text("📝 메모 있음").font(.caption).foregroundStyle(.secondary) }
+            VStack(alignment: .leading, spacing: metrics.spacing.s) {
+                if board.role == .task { taskFields } else { eventFields }
             }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
+            .typed(.row)
+            .tint(Palette.accent)
+
+            HStack(spacing: metrics.spacing.l) {
+                Button("보드 열기") { actions.select(board.id) }
+                    .buttonStyle(.text(Palette.accent))
+                if board.hasNotes {
+                    Label("메모 있음", systemImage: "text.alignleft")
+                        .typed(.meta).foregroundStyle(Palette.ink3)
+                }
+            }
+            Rectangle().fill(Palette.hairlineStrong).frame(height: 1)
         }
         .onChange(of: board.title) { board.updatedAt = .now }
     }

@@ -47,10 +47,12 @@ struct SearchResultsView: View {
 
         List {
             if boardHits.isEmpty && inkHits.isEmpty && itemHits.isEmpty {
-                ContentUnavailableView.search(text: query)
+                EmptyNote(title: "‘\(query)’ 결과 없음", message: "다른 낱말이나 일부만 입력해 보세요.")
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
             }
             if !boardHits.isEmpty {
-                Section("보드·태스크·일정") {
+                Section(header: header("보드·태스크·일정", boardHits.count)) {
                     ForEach(boardHits) { board in
                         result(icon: icon(for: board), title: board.displayTitle, snippet: nil, path: board.breadcrumb, query: query) {
                             actions.select(board.id)
@@ -59,7 +61,7 @@ struct SearchResultsView: View {
                 }
             }
             if !itemHits.isEmpty {
-                Section("카드") {
+                Section(header: header("카드", itemHits.count)) {
                     ForEach(itemHits) { item in
                         if let board = item.board {
                             result(icon: item.kind.symbol, title: CanvasCard.item(item).trayTitle,
@@ -72,7 +74,7 @@ struct SearchResultsView: View {
                 }
             }
             if !inkHits.isEmpty {
-                Section("손글씨") {
+                Section(header: header("손글씨", inkHits.count)) {
                     ForEach(inkHits) { board in
                         result(icon: "pencil.and.scribble", title: board.displayTitle,
                                snippet: snippet(board.drawingText, query), path: board.breadcrumb, query: query) {
@@ -83,6 +85,15 @@ struct SearchResultsView: View {
             }
         }
         .listStyle(.sidebar)
+        .tint(Palette.ink)
+    }
+
+    private func header(_ title: String, _ count: Int) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(title).typed(.label).tracking(0.3).foregroundStyle(Palette.ink2)
+            Spacer(minLength: 0)
+            Text("\(count)").typed(.index).foregroundStyle(Palette.ink3)
+        }
     }
 
     private func searchable(_ item: CanvasItem) -> String {
@@ -110,16 +121,16 @@ struct SearchResultsView: View {
 
     private func result(icon: String, title: String, snippet: String?, path: String, query: String, open: @escaping () -> Void) -> some View {
         Button(action: open) {
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Image(systemName: icon).foregroundStyle(.secondary)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(highlighted(title, query)).lineLimit(1)
-                    if let snippet {
-                        Text(highlighted(snippet, query)).font(.caption).foregroundStyle(.secondary).lineLimit(2)
-                    }
-                    Text(path).font(.caption2).foregroundStyle(.tertiary).lineLimit(1)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(highlighted(title, query)).typed(.rowStrong).foregroundStyle(Palette.ink).lineLimit(1)
+                if let snippet {
+                    Text(highlighted(snippet, query)).typed(.meta).foregroundStyle(Palette.ink2).lineLimit(2)
                 }
+                Text(path.replacingOccurrences(of: " › ", with: " / "))
+                    .typed(.caption).foregroundStyle(Palette.ink3).lineLimit(1).truncationMode(.middle)
             }
+            .padding(.vertical, 4)
+            .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -128,8 +139,8 @@ struct SearchResultsView: View {
     private func highlighted(_ text: String, _ query: String) -> AttributedString {
         var attributed = AttributedString(text)
         if let range = attributed.range(of: query, options: [.caseInsensitive, .diacriticInsensitive]) {
-            attributed[range].font = .body.bold()
-            attributed[range].foregroundColor = .accentColor
+            attributed[range].foregroundColor = Palette.ink
+            attributed[range].underlineStyle = Text.LineStyle(pattern: .solid, color: Palette.accent)
         }
         return attributed
     }

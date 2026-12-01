@@ -12,42 +12,50 @@ struct ScheduleRow: View {
     @Environment(\.metrics) private var metrics
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: metrics.spacing.s) {
+        let overdue = TaskQuery.isOverdue(board)
+        HStack(alignment: .firstTextBaseline, spacing: metrics.spacing.m) {
             if board.role == .task {
                 Button { toggle(board) } label: {
-                    Image(systemName: board.isCompleted ? "checkmark.circle.fill" : "circle")
-                        .foregroundStyle(board.isCompleted ? Color.accentColor : .secondary)
-                        .imageScale(.large)
-                        .contentTransition(.symbolEffect(.replace))
+                    Checkbox(done: board.isCompleted, overdue: overdue)
+                        .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 5 }
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(.plain)
+                .frame(minWidth: metrics.minHitTarget * 0.6)
                 .accessibilityLabel(board.isCompleted ? "완료 취소" : "완료")
             } else {
-                Image(systemName: "calendar")
-                    .foregroundStyle(board.category?.tint ?? .secondary)
-                    .imageScale(.large)
+                RoundedRectangle(cornerRadius: 1, style: .continuous)
+                    .fill(Palette.ink)
+                    .frame(width: 8, height: 8)
+                    .frame(width: metrics.checkbox)
+                    .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 }
+                    .accessibilityHidden(true)
             }
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 4) {
+            VStack(alignment: .leading, spacing: metrics.spacing.xxs) {
+                HStack(alignment: .firstTextBaseline, spacing: metrics.spacing.xs) {
                     Text(board.displayTitle)
-                        .strikethrough(board.isCompleted)
-                        .foregroundStyle(board.isCompleted || board.title.isEmpty ? .secondary : .primary)
+                        .typed(.row)
+                        .strikethrough(board.isCompleted, color: Palette.ink4)
+                        .foregroundStyle(board.isCompleted || board.title.isEmpty ? Palette.ink3 : Palette.ink)
                         .lineLimit(2)
-                    if board.hasNotes { Text("📝").font(.caption) }
                     if board.recurrence != nil {
-                        Image(systemName: "repeat").font(.caption).foregroundStyle(.secondary)
+                        Image(systemName: "repeat").font(.system(size: 10)).foregroundStyle(Palette.ink3)
+                    }
+                    if board.hasNotes {
+                        Image(systemName: "text.alignleft").font(.system(size: 10)).foregroundStyle(Palette.ink3)
+                            .accessibilityLabel("메모 있음")
                     }
                 }
                 if let detail = ScheduleFormat.detail(for: board) {
                     Text(detail)
-                        .font(.caption)
-                        .foregroundStyle(TaskQuery.isOverdue(board) ? .red : .secondary)
+                        .typed(.meta)
+                        .foregroundStyle(overdue ? Palette.accent : Palette.ink2)
                 }
             }
             Spacer(minLength: 0)
         }
-        .padding(.leading, CGFloat(indent) * metrics.spacing.l)
+        .padding(.leading, CGFloat(indent) * 16)
         .padding(.vertical, metrics.rowVerticalPadding)
+        .frame(minHeight: metrics.listRowHeight)
         .contentShape(Rectangle())
     }
 }
