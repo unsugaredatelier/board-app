@@ -30,6 +30,7 @@ struct BoardCanvasScreen: View {
         && (UserDefaults.standard.object(forKey: "panel.open") as? Bool ?? true)
     @State private var localGraphOpen = false
     @State private var capturing: BoardRole?
+    @State private var openedOnFocus = false
     @Environment(CanvasFocus.self) private var focus
 
     private var store: BoardStore { BoardStore(context: context) }
@@ -74,12 +75,6 @@ struct BoardCanvasScreen: View {
                 .onDisappear { viewport.panelFrame = .zero }
         }
         .overlay(alignment: .bottom) { bottomBar }
-        .overlay {
-            if UserDefaults.standard.bool(forKey: "demoDebug") {
-                Text(verbatim: "z \(String(format: "%.2f", viewport.zoom)) size \(Int(viewport.size.width))\nside \(ChromeLayout.shared.sidebar.debugDescription)\npanel \(viewport.panelFrame.debugDescription)\nins L\(Int(viewport.insets.leading)) R\(Int(viewport.insets.trailing)) T\(Int(viewport.insets.top))")
-                    .font(.caption.monospaced()).padding(6).background(.yellow)
-            }
-        }
         .navigationTitle(board.displayTitle)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
@@ -90,18 +85,17 @@ struct BoardCanvasScreen: View {
             // Wait one layout pass so the sidebar and panel frames are known before fitting.
             viewport.userMoved = false
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-                let focused = applyFocus()
-                if !focused { centerOnContent() }
-                // Split view columns finish animating later; settle once more unless the user already moved.
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) {
-                    if !focused && !viewport.userMoved { centerOnContent() }
-                }
+                openedOnFocus = applyFocus()
+                if !openedOnFocus { centerOnContent() }
             }
         }
         .onChange(of: panelOpen) { _, open in
             if DeviceClass.current != .phone { UserDefaults.standard.set(open, forKey: "panel.open") }
         }
         .onChange(of: focus.target) { _ = applyFocus() }
+        // The floating sidebar and panel report their frames after the first layout: re-fit until the user moves.
+        .onChange(of: ChromeLayout.shared.sidebar) { refitIfUntouched() }
+        .onChange(of: viewport.panelFrame) { refitIfUntouched() }
         .overlay {
             if let role = capturing {
                 CaptureOverlay(role: role) { rect in capture(rect, as: role) } cancel: { capturing = nil }
@@ -525,6 +519,10 @@ struct BoardCanvasScreen: View {
             panelOpen = true
             if title.isEmpty { problem = "글자를 읽지 못했어요. 제목을 직접 입력해 주세요." }
         }
+    }
+
+    private func refitIfUntouched() {
+        if !viewport.userMoved && !openedOnFocus { centerOnContent() }
     }
 
     private func centerOnContent() {
