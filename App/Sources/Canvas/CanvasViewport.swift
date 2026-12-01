@@ -27,6 +27,28 @@ final class CanvasViewport {
     var centerRequest: CGPoint?
     /// Edges covered by floating chrome (iPad sidebar, toolbar, inspector). Centering uses the uncovered area.
     var insets = EdgeInsets()
+    /// The uncovered part of the board screen in global coordinates; the surface turns it into `insets`.
+    var safeFrame: CGRect = .zero
+    /// World size the surface should zoom to fit (never above 100%) with the next center request.
+    var fitRequest: CGSize?
+
+    /// Insets of `safeFrame` inside a surface whose global frame is `surface`.
+    func updateInsets(surface: CGRect, horizontalOnly: Bool = false) {
+        guard !safeFrame.isEmpty, !surface.isEmpty else { return }
+        insets = EdgeInsets(
+            top: horizontalOnly ? 0 : max(0, safeFrame.minY - surface.minY),
+            leading: max(0, safeFrame.minX - surface.minX),
+            bottom: horizontalOnly ? 0 : max(0, surface.maxY - safeFrame.maxY),
+            trailing: max(0, surface.maxX - safeFrame.maxX))
+    }
+
+    /// Zoom that fits `fit` in the uncovered area with some margin.
+    func fittingZoom(_ fit: CGSize) -> CGFloat {
+        let w = size.width - insets.leading - insets.trailing
+        let h = size.height - insets.top - insets.bottom
+        guard w > 0, h > 0, fit.width > 0, fit.height > 0 else { return zoom }
+        return min(1, max(0.45, min(w / (fit.width + 80), h / (fit.height + 120))))
+    }
 
     func screen(_ world: CGPoint) -> CGPoint {
         CGPoint(x: (world.x + Self.half) * zoom - offset.x,

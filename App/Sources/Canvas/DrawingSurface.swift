@@ -108,6 +108,11 @@ struct DrawingSurface: UIViewRepresentable {
         func applyCenterRequest() {
             guard let canvas, let target = viewport.centerRequest, canvas.bounds.width > 0 else { return }
             viewport.size = canvas.bounds.size
+            viewport.updateInsets(surface: canvas.convert(canvas.bounds, to: nil))
+            if let fit = viewport.fitRequest {
+                canvas.setZoomScale(viewport.fittingZoom(fit), animated: false)
+                viewport.fitRequest = nil
+            }
             viewport.zoom = canvas.zoomScale
             canvas.setContentOffset(viewport.offset(centering: target), animated: hasCentered)
             hasCentered = true
@@ -220,9 +225,15 @@ struct DrawingSurface: NSViewRepresentable {
 
         /// Applies a pending center request, then publishes the camera.
         func sync(_ scroll: NSScrollView) {
-            let z = scroll.magnification
+            var z = scroll.magnification
             if let target = viewport.centerRequest, scroll.contentView.frame.width > 0 {
                 viewport.size = scroll.contentView.frame.size
+                viewport.updateInsets(surface: scroll.convert(scroll.bounds, to: nil), horizontalOnly: true)
+                if let fit = viewport.fitRequest {
+                    scroll.magnification = viewport.fittingZoom(fit)
+                    viewport.fitRequest = nil
+                }
+                z = scroll.magnification
                 viewport.zoom = z
                 let zoomed = viewport.offset(centering: target)
                 scroll.contentView.scroll(to: CGPoint(x: zoomed.x / z, y: zoomed.y / z))

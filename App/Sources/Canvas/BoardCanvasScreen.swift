@@ -63,7 +63,13 @@ struct BoardCanvasScreen: View {
             )
             .ignoresSafeArea()
         }
-        .onGeometryChange(for: EdgeInsets.self) { $0.safeAreaInsets } action: { viewport.insets = $0 }
+        .onGeometryChange(for: CGRect.self) { proxy in
+            let frame = proxy.frame(in: .global)
+            let inset = proxy.safeAreaInsets
+            return CGRect(x: frame.minX + inset.leading, y: frame.minY + inset.top,
+                          width: frame.width - inset.leading - inset.trailing,
+                          height: frame.height - inset.top - inset.bottom)
+        } action: { viewport.safeFrame = $0 }
         .overlay(alignment: .top) { header }
         .inspector(isPresented: $panelOpen) {
             BoardPanel(board: board, actions: actions, selection: $selection)
@@ -515,6 +521,7 @@ struct BoardCanvasScreen: View {
             return
         }
         let bounds = frames.dropFirst().reduce(first) { $0.union($1) }
+        viewport.fitRequest = bounds.size
         viewport.centerRequest = CGPoint(x: bounds.midX, y: bounds.midY)
     }
 
