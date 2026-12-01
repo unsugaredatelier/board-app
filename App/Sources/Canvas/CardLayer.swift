@@ -4,6 +4,10 @@ import BoardData
 
 /// Cards and arrows drawn over the drawing surface, following its scroll and zoom.
 /// Empty areas let touches through to the surface, so scrolling and ink work everywhere else.
+///
+/// Performance: cards are laid out once per zoom level in a single container, and scrolling only
+/// moves that container. A card's body runs again only when its own data, the zoom or its
+/// selection changes, not on every scroll frame.
 struct CardLayer: View {
     let cards: [CanvasCard]
     let arrows: [CanvasItem]
@@ -13,24 +17,73 @@ struct CardLayer: View {
     @Binding var connectingFrom: UUID?
     let interaction: CardInteraction
 
+    /// Culling works in tiles, so the set of cards on screen changes only when a tile edge is crossed.
+    private static let tile: CGFloat = 1024
+
     var body: some View {
-        let zoom = viewport.zoom
-        let visible = viewport.visibleWorldRect.insetBy(dx: -400, dy: -400)
+        let offset = viewport.offset
         let frames = Dictionary(cards.map { ($0.id, $0.frame) }, uniquingKeysWith: { a, _ in a })
 
         ZStack(alignment: .topLeading) {
             ArrowsView(arrows: arrows, frames: frames, viewport: viewport)
                 .allowsHitTesting(false)
 
-            ForEach(cards.filter { $0.frame.intersects(visible) }.sorted { $0.z < $1.z }) { card in
+            PlacedCards(
+                cards: cards,
+                zoom: viewport.zoom,
+                window: Self.tiledWindow(viewport.visibleWorldRect),
+                selection: selection,
+                editing: editing,
+                connectingFrom: connectingFrom,
+                interaction: interaction
+            )
+            .equatable()
+            .offset(x: -offset.x, y: -offset.y)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    /// The visible world area grown by a margin and snapped outward to whole tiles.
+    private static func tiledWindow(_ visible: CGRect) -> CGRect {
+        let grown = visible.insetBy(dx: -400, dy: -400)
+        let minX = (grown.minX / tile).rounded(.down) * tile
+        let minY = (grown.minY / tile).rounded(.down) * tile
+        let maxX = (grown.maxX / tile).rounded(.up) * tile
+        let maxY = (grown.maxY / tile).rounded(.up) * tile
+        return CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
+    }
+}
+
+/// All cards in the culled window, laid out at the current zoom in unscrolled coordinates.
+private struct PlacedCards: View, Equatable {
+    let cards: [CanvasCard]
+    let zoom: CGFloat
+    let window: CGRect
+    let selection: UUID?
+    let editing: UUID?
+    let connectingFrom: UUID?
+    let interaction: CardInteraction
+
+    /// Closures never compare equal, so compare what changes the picture. Card contents are
+    /// observed by each card itself and update on their own.
+    static func == (a: PlacedCards, b: PlacedCards) -> Bool {
+        a.zoom == b.zoom && a.window == b.window && a.selection == b.selection
+            && a.editing == b.editing && a.connectingFrom == b.connectingFrom
+            && a.cards.map(\.id) == b.cards.map(\.id)
+    }
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            ForEach(cards.filter { $0.frame.intersects(window) }.sorted { $0.z < $1.z }) { card in
                 PlacedCard(
                     card: card,
-                    viewport: viewport,
+                    zoom: zoom,
                     isSelected: selection == card.id,
                     isEditing: editing == card.id,
                     isConnectTarget: connectingFrom != nil && connectingFrom != card.id,
                     interaction: interaction
                 )
+                .equatable()
                 .environment(\.canvasScale, zoom)
             }
         }
@@ -48,13 +101,18 @@ struct CardInteraction {
 }
 
 /// One card at its place, with drag-to-move and a resize handle when selected.
-private struct PlacedCard: View {
+private struct PlacedCard: View, Equatable {
     let card: CanvasCard
-    let viewport: CanvasViewport
+    let zoom: CGFloat
     let isSelected: Bool
     let isEditing: Bool
     let isConnectTarget: Bool
     let interaction: CardInteraction
+
+    static func == (a: PlacedCard, b: PlacedCard) -> Bool {
+        a.card.id == b.card.id && a.zoom == b.zoom && a.isSelected == b.isSelected
+            && a.isEditing == b.isEditing && a.isConnectTarget == b.isConnectTarget
+    }
 
     @State private var dragOffset: CGSize = .zero
     @State private var resizeDelta: CGSize = .zero
@@ -64,9 +122,10 @@ private struct PlacedCard: View {
     private static let minSize = CGSize(width: 80, height: 44)
 
     var body: some View {
-        let zoom = viewport.zoom
         let frame = card.frame
-        let origin = viewport.screen(frame.origin)
+        // Unscrolled position; the layer moves all cards together when scrolling.
+        let origin = CGPoint(x: (frame.minX + CanvasViewport.half) * zoom,
+                             y: (frame.minY + CanvasViewport.half) * zoom)
         let width = max(Self.minSize.width, frame.width + resizeDelta.width / zoom) * zoom
         let height = max(Self.minSize.height, frame.height + resizeDelta.height / zoom) * zoom
 
@@ -110,7 +169,6 @@ private struct PlacedCard: View {
         DragGesture(minimumDistance: 3, coordinateSpace: .global)
             .onChanged { dragOffset = $0.translation }
             .onEnded { value in
-                let zoom = viewport.zoom
                 var frame = card.frame
                 frame.origin.x += value.translation.width / zoom
                 frame.origin.y += value.translation.height / zoom
@@ -132,7 +190,6 @@ private struct PlacedCard: View {
                 DragGesture(minimumDistance: 1, coordinateSpace: .global)
                     .onChanged { resizeDelta = $0.translation }
                     .onEnded { value in
-                        let zoom = viewport.zoom
                         var frame = card.frame
                         frame.size.width = max(Self.minSize.width, frame.width + value.translation.width / zoom)
                         frame.size.height = max(Self.minSize.height, frame.height + value.translation.height / zoom)
