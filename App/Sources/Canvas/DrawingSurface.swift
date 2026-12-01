@@ -17,9 +17,14 @@ struct DrawingSurface: UIViewRepresentable {
 
     func makeCoordinator() -> Coordinator { Coordinator(board: board, viewport: viewport) }
 
+    static var defaultTool: PKInkingTool { PKInkingTool(.pen, color: .black, width: 2) }
+
     func makeUIView(context: Context) -> PKCanvasView {
         let canvas = LayoutReportingCanvas()
         canvas.drawingPolicy = .pencilOnly
+        // Graphite ink. Plain black (not a dynamic color) so stored strokes stay stable;
+        // PencilKit shows it light in dark mode by itself.
+        canvas.tool = Self.defaultTool
         canvas.backgroundColor = .clear
         canvas.isOpaque = false
         canvas.contentSize = CGSize(width: CanvasViewport.contentSide, height: CanvasViewport.contentSide)

@@ -118,8 +118,15 @@ private struct PlacedCard: View, Equatable {
     @State private var resizeDelta: CGSize = .zero
     @State private var isHovered = false
     @Environment(\.metrics) private var metrics
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private static let minSize = CGSize(width: 80, height: 44)
+    /// Selection and state outlines sit this far outside the card (screen points).
+    private static let outlineGap: CGFloat = 2
+    private static let outlineWidth: CGFloat = 1.5
+
+    /// Only while something is physically lifted does it cast a shadow.
+    private var isLifted: Bool { dragOffset != .zero || resizeDelta != .zero }
 
     var body: some View {
         let frame = card.frame
@@ -128,28 +135,33 @@ private struct PlacedCard: View, Equatable {
                              y: (frame.minY + CanvasViewport.half) * zoom)
         let width = max(Self.minSize.width, frame.width + resizeDelta.width / zoom) * zoom
         let height = max(Self.minSize.height, frame.height + resizeDelta.height / zoom) * zoom
+        let radius = metrics.cardCornerRadius * zoom
 
         CardContent(card: card, isEditing: isEditing, toggle: interaction.toggle)
             .frame(width: width, height: height)
+            // Hover (pointer): the border strengthens; no highlight, no scaling.
             .overlay {
-                RoundedRectangle(cornerRadius: metrics.cardCornerRadius * zoom, style: .continuous)
-                    .strokeBorder(Color.accentColor, lineWidth: isSelected || isConnectTarget ? 2 : 0)
-                    .opacity(isConnectTarget ? 0.5 : 1)
+                if isHovered && !isSelected && !isEditing && showsHoverBorder {
+                    RoundedRectangle(cornerRadius: radius, style: .continuous)
+                        .strokeBorder(Palette.hairlineStrong, lineWidth: 1)
+                        .allowsHitTesting(false)
+                }
             }
+            .overlay {
+                stateOutline(radius: radius)
+                    .allowsHitTesting(false)
+                    .animation(Motion.respecting(reduceMotion, Motion.standard), value: isSelected)
+            }
+            .contentShape(Rectangle())
+            // After the content shape: the handle's touch area reaches outside the card.
             .overlay(alignment: .bottomTrailing) {
                 if isSelected && !isEditing { resizeHandle }
             }
-            .contentShape(Rectangle())
-            #if os(iOS)
-            .hoverEffect(.highlight)
-            #else
-            .overlay {
-                if isHovered && !isSelected {
-                    RoundedRectangle(cornerRadius: metrics.cardCornerRadius * zoom, style: .continuous)
-                        .strokeBorder(.separator, lineWidth: 1)
-                }
+            .onHover { hovering in
+                withAnimation(Motion.respecting(reduceMotion, Motion.quick)) { isHovered = hovering }
             }
-            .onHover { isHovered = $0 }
+            #if os(macOS)
+            .pointerStyle(.grabIdle)
             #endif
             // Select at once; waiting to rule out a double tap made every selection feel slow.
             .onTapGesture(count: 2) { interaction.doubleTap(card) }
@@ -160,9 +172,32 @@ private struct PlacedCard: View, Equatable {
             .accessibilityLabel(card.accessibilityDescription)
             .accessibilityAddTraits(isSelected ? [.isSelected, .isButton] : .isButton)
             .accessibilityAction(named: "열기") { interaction.doubleTap(card) }
+            .scaleEffect(isLifted && !reduceMotion ? 1.015 : 1)
+            .shadow(color: isLifted ? Palette.lifted : .clear, radius: isLifted ? 24 : 0, y: isLifted ? 8 : 0)
+            .animation(Motion.respecting(reduceMotion, Motion.lift), value: isLifted)
             .offset(x: origin.x + dragOffset.width, y: origin.y + dragOffset.height)
-            .shadow(color: .black.opacity(dragOffset == .zero ? 0.08 : 0.18), radius: dragOffset == .zero ? 3 : 12, y: dragOffset == .zero ? 1 : 6)
-            .animation(.snappy(duration: 0.15), value: dragOffset == .zero)
+    }
+
+    /// Free text has no chrome to strengthen.
+    private var showsHoverBorder: Bool {
+        if case .item(let item) = card, item.kind == .text { return false }
+        return true
+    }
+
+    /// Selected: accent. Editing: ink. Connect target: dashed accent. All 1.5pt, 2pt outside the card.
+    @ViewBuilder
+    private func stateOutline(radius: CGFloat) -> some View {
+        let inset = -(Self.outlineGap + Self.outlineWidth)
+        let shape = RoundedRectangle(cornerRadius: radius + Self.outlineGap + Self.outlineWidth, style: .continuous)
+        if isEditing {
+            shape.strokeBorder(Palette.ink, lineWidth: Self.outlineWidth).padding(inset)
+        } else if isSelected {
+            shape.strokeBorder(Palette.accent, lineWidth: Self.outlineWidth).padding(inset)
+                .transition(.opacity)
+        } else if isConnectTarget {
+            shape.strokeBorder(Palette.accent, style: StrokeStyle(lineWidth: Self.outlineWidth, dash: [4, 3]))
+                .padding(inset)
+        }
     }
 
     private var moveGesture: some Gesture {
@@ -177,15 +212,17 @@ private struct PlacedCard: View, Equatable {
             }
     }
 
+    /// An 8pt square on the selection outline's corner; the touch area stays `minHitTarget`.
     private var resizeHandle: some View {
-        Image(systemName: "arrow.up.left.and.arrow.down.right")
-            .font(.system(size: 11, weight: .bold))
-            .foregroundStyle(.white)
-            .frame(width: 26, height: 26)
-            .background(Color.accentColor, in: Circle())
-            .offset(x: 9, y: 9)
+        let corner = Self.outlineGap + Self.outlineWidth / 2
+        return Rectangle()
+            .fill(Palette.surface)
+            .overlay { Rectangle().strokeBorder(Palette.accent, lineWidth: Self.outlineWidth) }
+            .frame(width: 8, height: 8)
             .frame(width: metrics.minHitTarget, height: metrics.minHitTarget, alignment: .center)
             .contentShape(Rectangle())
+            // Centre the handle (and its touch area) on the outline's bottom-right corner.
+            .offset(x: metrics.minHitTarget / 2 + corner, y: metrics.minHitTarget / 2 + corner)
             .gesture(
                 DragGesture(minimumDistance: 1, coordinateSpace: .global)
                     .onChanged { resizeDelta = $0.translation }
@@ -201,14 +238,20 @@ private struct PlacedCard: View, Equatable {
     }
 }
 
-/// Arrows between card edges, with heads.
+/// Arrows between card edges: 1pt graphite line, round caps, open chevron head.
 private struct ArrowsView: View {
     let arrows: [CanvasItem]
     let frames: [UUID: CGRect]
     let viewport: CanvasViewport
 
+    /// Chevron arm angle from the line.
+    private static let headAngle: CGFloat = 28 * .pi / 180
+
     var body: some View {
         Canvas { context, _ in
+            let width = max(1, viewport.zoom)
+            let arm = max(5, 7 * viewport.zoom)
+            let style = StrokeStyle(lineWidth: width, lineCap: .round, lineJoin: .round)
             for arrow in arrows {
                 guard let fromID = arrow.fromID, let toID = arrow.toID,
                       let from = frames[fromID], let to = frames[toID] else { continue }
@@ -217,17 +260,12 @@ private struct ArrowsView: View {
                 var line = Path()
                 line.move(to: a)
                 line.addLine(to: b)
-                let width = max(1.2, 2 * viewport.zoom)
-                context.stroke(line, with: .color(.secondary), style: StrokeStyle(lineWidth: width, lineCap: .round))
 
                 let angle = atan2(b.y - a.y, b.x - a.x)
-                let size = max(7, 12 * viewport.zoom)
-                var head = Path()
-                head.move(to: b)
-                head.addLine(to: CGPoint(x: b.x - size * cos(angle - .pi / 7), y: b.y - size * sin(angle - .pi / 7)))
-                head.addLine(to: CGPoint(x: b.x - size * cos(angle + .pi / 7), y: b.y - size * sin(angle + .pi / 7)))
-                head.closeSubpath()
-                context.fill(head, with: .color(.secondary))
+                line.move(to: CGPoint(x: b.x - arm * cos(angle - Self.headAngle), y: b.y - arm * sin(angle - Self.headAngle)))
+                line.addLine(to: b)
+                line.addLine(to: CGPoint(x: b.x - arm * cos(angle + Self.headAngle), y: b.y - arm * sin(angle + Self.headAngle)))
+                context.stroke(line, with: .color(Palette.ink2), style: style)
             }
         }
     }
@@ -246,29 +284,78 @@ private struct ArrowsView: View {
     }
 }
 
-/// Faint dot grid that moves with the canvas, so position and zoom are always readable.
+/// The paper's grid, moving with the canvas so position and zoom are always readable:
+/// minor dots every 24pt, a "+" every 96pt and a registration mark at the origin.
 struct DotGrid: View {
     let viewport: CanvasViewport
+    @Environment(\.displayScale) private var displayScale
+
+    private static let minor: CGFloat = 24
+    private static let major: CGFloat = 96
 
     var body: some View {
         Canvas { context, size in
-            var spacing: CGFloat = 32 * viewport.zoom
-            while spacing < 14 { spacing *= 2 }
-            let start = viewport.screen(.zero)
-            let x0 = start.x.truncatingRemainder(dividingBy: spacing) - spacing
-            let y0 = start.y.truncatingRemainder(dividingBy: spacing) - spacing
-            let dot = max(1, 1.4 * min(viewport.zoom, 1.5))
-            var path = Path()
-            var y = y0
-            while y < size.height + spacing {
-                var x = x0
-                while x < size.width + spacing {
-                    path.addEllipse(in: CGRect(x: x - dot / 2, y: y - dot / 2, width: dot, height: dot))
-                    x += spacing
+            let zoom = viewport.zoom
+            guard zoom > 0 else { return }
+            let pixel = 1 / max(displayScale, 1)
+            let topLeft = viewport.world(.zero)
+            let bottomRight = viewport.world(CGPoint(x: size.width, y: size.height))
+
+            // Minor dots, skipped where a major cross sits, hidden when too dense.
+            if Self.minor * zoom >= 10 {
+                let dot = max(0.8, 1.0 * min(zoom, 1.25))
+                var dots = Path()
+                var i = Int((topLeft.x / Self.minor).rounded(.down))
+                let iEnd = Int((bottomRight.x / Self.minor).rounded(.up))
+                let jStart = Int((topLeft.y / Self.minor).rounded(.down))
+                let jEnd = Int((bottomRight.y / Self.minor).rounded(.up))
+                while i <= iEnd {
+                    var j = jStart
+                    while j <= jEnd {
+                        if i % 4 != 0 || j % 4 != 0 {
+                            let p = viewport.screen(CGPoint(x: CGFloat(i) * Self.minor, y: CGFloat(j) * Self.minor))
+                            dots.addRect(CGRect(x: p.x - dot / 2, y: p.y - dot / 2, width: dot, height: dot))
+                        }
+                        j += 1
+                    }
+                    i += 1
                 }
-                y += spacing
+                context.fill(dots, with: .color(Palette.dot))
             }
-            context.fill(path, with: .color(.secondary.opacity(0.22)))
+
+            // Major crosses.
+            if zoom >= 0.25 {
+                let arm: CGFloat = 2.5
+                var crosses = Path()
+                var i = Int((topLeft.x / Self.major).rounded(.down))
+                let iEnd = Int((bottomRight.x / Self.major).rounded(.up))
+                let jStart = Int((topLeft.y / Self.major).rounded(.down))
+                let jEnd = Int((bottomRight.y / Self.major).rounded(.up))
+                while i <= iEnd {
+                    var j = jStart
+                    while j <= jEnd {
+                        if i != 0 || j != 0 {
+                            let p = viewport.screen(CGPoint(x: CGFloat(i) * Self.major, y: CGFloat(j) * Self.major))
+                            crosses.move(to: CGPoint(x: p.x - arm, y: p.y))
+                            crosses.addLine(to: CGPoint(x: p.x + arm, y: p.y))
+                            crosses.move(to: CGPoint(x: p.x, y: p.y - arm))
+                            crosses.addLine(to: CGPoint(x: p.x, y: p.y + arm))
+                        }
+                        j += 1
+                    }
+                    i += 1
+                }
+                context.stroke(crosses, with: .color(Palette.cross), lineWidth: pixel)
+            }
+
+            // Origin: a quiet registration mark.
+            let o = viewport.screen(.zero)
+            var mark = Path()
+            mark.move(to: CGPoint(x: o.x - 4.5, y: o.y))
+            mark.addLine(to: CGPoint(x: o.x + 4.5, y: o.y))
+            mark.move(to: CGPoint(x: o.x, y: o.y - 4.5))
+            mark.addLine(to: CGPoint(x: o.x, y: o.y + 4.5))
+            context.stroke(mark, with: .color(Palette.ink.opacity(0.3)), lineWidth: 1)
         }
         .allowsHitTesting(false)
     }
