@@ -392,7 +392,7 @@ private struct DayCell: View {
 
     @Environment(\.metrics) private var metrics
     @ScaledMetric(relativeTo: .callout) private var numeralHeight: CGFloat = 22
-    @ScaledMetric(relativeTo: .caption) private var chipHeight: CGFloat = 17
+    @ScaledMetric(relativeTo: .caption) private var chipHeight: CGFloat = 32
 
     /// Lines that fit in the cell's height; the rest become "+N".
     private var chipLimit: Int {
@@ -479,7 +479,7 @@ private struct DayCell: View {
                 .typed(.caption)
                 .strikethrough(item.isCompleted, color: Palette.ink4)
                 .foregroundStyle(item.isCompleted ? Palette.ink3 : Palette.ink)
-                .lineLimit(1)
+                .lineLimit(2)
                 .truncationMode(.tail)
         }
         .fixedSize(horizontal: false, vertical: true)
@@ -493,7 +493,7 @@ private struct DayCell: View {
             Text(event.title)
                 .typed(.caption)
                 .foregroundStyle(Palette.ink3)
-                .lineLimit(1)
+                .lineLimit(2)
                 .truncationMode(.tail)
         }
         .fixedSize(horizontal: false, vertical: true)

@@ -381,15 +381,19 @@ struct BoardCanvasScreen: View {
         // iPhone: actions in the thumb zone.
         if DeviceClass.current == .phone {
             ToolbarItemGroup(placement: .bottomBar) {
-                Button(scheduleButtonTitle) {
+                Button {
                     withAnimation(Motion.standard) { panelOpen.toggle() }
+                } label: {
+                    Text(scheduleButtonTitle).fixedSize()
                 }
                 .buttonStyle(.text(Palette.ink))
                 .accessibilityHint("태스크·일정 패널")
                 Spacer()
                 if !trayCards.isEmpty {
-                    Button("미배치 \(trayCards.count)") {
+                    Button {
                         withAnimation(Motion.standard) { trayOpen.toggle() }
+                    } label: {
+                        Text("미배치 \(trayCards.count)").fixedSize()
                     }
                     .buttonStyle(.text(Palette.ink2))
                     .accessibilityHint(trayOpen ? "미배치 카드 닫기" : "미배치 카드 보기")
