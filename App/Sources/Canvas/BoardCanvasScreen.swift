@@ -715,7 +715,9 @@ struct BoardCanvasScreen: View {
                     candidates.append(CGPoint(x: start.x + CGFloat(dx) * stepX, y: start.y + CGFloat(dy) * stepY))
                 }
             }
-            candidates.sort { hypot($0.x - start.x, $0.y - start.y) < hypot($1.x - start.x, $1.y - start.y) }
+            // Prefer the same column (below, then above): sideways spots run off a narrow iPhone screen.
+            func cost(_ p: CGPoint) -> CGFloat { hypot((p.x - start.x) * 2, p.y - start.y) + (p.y < start.y ? 1 : 0) }
+            candidates.sort { cost($0) < cost($1) }
             if let spot = candidates.first(where: isFree) { return spot }
         }
         return CGPoint(x: start.x + jitter(), y: start.y + jitter())
