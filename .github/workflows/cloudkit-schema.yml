@@ -1,0 +1,128 @@
+name: CloudKit schema build (macOS)
+
+# Builds a development-signed Debug app for one Mac, so it can be launched once with
+# `-initCloudKitSchema YES` to create the CloudKit Development schema, which is then
+# deployed to Production in CloudKit Console.
+# Uses the same secrets as testflight.yml: APPLE_TEAM_ID, ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8.
+
+on:
+  workflow_dispatch:
+    inputs:
+      mac_udid:
+        description: "Provisioning UDID of the Mac (System Information > Hardware > Provisioning UDID)"
+        required: true
+        type: string
+
+concurrency:
+  group: cloudkit-schema
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Dev-signed macOS build
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check inputs and secrets
+        env:
+          UDID: ${{ inputs.mac_udid }}
+          TEAM: ${{ secrets.APPLE_TEAM_ID }}
+          KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ISSUER: ${{ secrets.ASC_ISSUER_ID }}
+          P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          missing=""
+          [ -z "$TEAM" ] && missing="$missing APPLE_TEAM_ID"
+          [ -z "$KEY_ID" ] && missing="$missing ASC_KEY_ID"
+          [ -z "$ISSUER" ] && missing="$missing ASC_ISSUER_ID"
+          [ -z "$P8" ] && missing="$missing ASC_KEY_P8"
+          if [ -n "$missing" ]; then echo "::error::Missing secrets:$missing"; exit 1; fi
+          if ! printf '%s' "$UDID" | grep -Eq '^[0-9A-Fa-f-]{20,40}$'; then
+            echo "::error::mac_udid doesn't look like a UDID"; exit 1
+          fi
+
+      - name: Select newest stable Xcode
+        run: |
+          XCODE=$(ls -d /Applications/Xcode_*.app | grep -vi beta | sort -V | tail -1)
+          sudo xcode-select -s "$XCODE"
+          xcodebuild -version
+
+      - name: Write API key
+        env:
+          P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/keys"
+          printf '%s\n' "$P8" > "$RUNNER_TEMP/keys/AuthKey.p8"
+          chmod 600 "$RUNNER_TEMP/keys/AuthKey.p8"
+
+      - name: Register the Mac as a development device
+        env:
+          UDID: ${{ inputs.mac_udid }}
+          KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ISSUER: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet "pyjwt[crypto]==2.9.0" "requests==2.32.3"
+          "$RUNNER_TEMP/venv/bin/python" - <<'PY'
+          import os, time, sys, jwt, requests
+          key = open(os.path.join(os.environ["RUNNER_TEMP"], "keys", "AuthKey.p8")).read()
+          now = int(time.time())
+          token = jwt.encode(
+              {"iss": os.environ["ISSUER"], "iat": now, "exp": now + 15 * 60, "aud": "appstoreconnect-v1"},
+              key, algorithm="ES256", headers={"kid": os.environ["KEY_ID"], "typ": "JWT"})
+          api = "https://api.appstoreconnect.apple.com/v1/devices"
+          auth = {"Authorization": f"Bearer {token}"}
+          udid = os.environ["UDID"]
+          r = requests.get(api, headers=auth, params={"filter[udid]": udid}, timeout=30)
+          r.raise_for_status()
+          found = r.json().get("data", [])
+          if found:
+              d = found[0]["attributes"]
+              print(f"Device already registered: {d.get('name')} ({d.get('platform')}, {d.get('status')})")
+              sys.exit(0)
+          body = {"data": {"type": "devices", "attributes": {
+              "name": "Seo MacBook Air", "platform": "MAC_OS", "udid": udid}}}
+          r = requests.post(api, headers={**auth, "Content-Type": "application/json"}, json=body, timeout=30)
+          if r.status_code >= 300:
+              print(r.text); sys.exit(1)
+          print("Registered device", r.json()["data"]["id"])
+          PY
+
+      - name: Generate Xcode project
+        run: |
+          brew install xcodegen
+          xcodegen generate
+
+      - name: Build (Debug, development signing)
+        env:
+          TEAM: ${{ secrets.APPLE_TEAM_ID }}
+          KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ISSUER: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          xcodebuild build -project BoardApp.xcodeproj -scheme BoardApp \
+            -configuration Debug \
+            -destination 'generic/platform=macOS' \
+            -derivedDataPath "$RUNNER_TEMP/dd" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$RUNNER_TEMP/keys/AuthKey.p8" \
+            -authenticationKeyID "$KEY_ID" -authenticationKeyIssuerID "$ISSUER" \
+            DEVELOPMENT_TEAM="$TEAM" CODE_SIGN_STYLE=Automatic \
+            -quiet
+          APP=$(find "$RUNNER_TEMP/dd/Build/Products/Debug" -maxdepth 1 -name "*.app" | head -1)
+          [ -n "$APP" ] || { echo "::error::No .app produced"; exit 1; }
+          codesign -dv --entitlements - "$APP" 2>&1 | head -40
+          mkdir -p "$RUNNER_TEMP/out"
+          ditto -c -k --keepParent "$APP" "$RUNNER_TEMP/out/BoardApp-schema-macOS.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BoardApp-schema-macOS
+          path: ${{ runner.temp }}/out/BoardApp-schema-macOS.zip
+          retention-days: 7
+          if-no-files-found: error
+
+      - name: Remove API key
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/keys" "$RUNNER_TEMP/venv"
