@@ -95,6 +95,19 @@ struct BoardCanvasScreen: View {
         .toolbarBackground(.hidden, for: .navigationBar)
         #endif
         .toolbar { toolbar }
+        #if os(iOS)
+        // While a sticky or text card is being typed in, the keyboard covers most of an iPhone:
+        // give it a plain way out instead of hunting for empty canvas.
+        .toolbar {
+            ToolbarItemGroup(placement: .keyboard) {
+                if editing != nil {
+                    Spacer()
+                    Button("완료") { editing = nil }
+                        .fontWeight(.semibold)
+                }
+            }
+        }
+        #endif
         .focusedSceneValue(\.canvasCommands, canvasCommands)
         .onAppear {
             viewport.chrome = chrome

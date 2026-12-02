@@ -45,9 +45,9 @@ final class PersonaUsabilityTests: XCTestCase {
         step("포스트잇 추가 후 바로 입력") {
             guard openAddMenu(), tapMenuItem("포스트잇") else { return false }
             sleep(1)
-            return type("로고 시안 3안 비교\n", what: "포스트잇")
+            return type("로고 시안 3안 비교", what: "포스트잇")
         }
-        tapEmptyCanvas()
+        dismissKeyboard()
         shot("03-포스트잇")
 
         step("하위 보드 추가: 레퍼런스 수집") {
@@ -203,7 +203,11 @@ final class PersonaUsabilityTests: XCTestCase {
 
     private func dismissKeyboard() {
         guard app.keyboards.count > 0 else { return }
-        tapEmptyCanvas()
+        let done = app.toolbars.buttons["완료"].firstMatch
+        if done.exists && done.isHittable { done.tap() } else {
+            journal.problem("키보드를 닫을 ‘완료’ 버튼이 없어 캔버스 위쪽을 눌러 닫음")
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.35)).tap()
+        }
         _ = waitForKeyboardToClose(timeout: 2)
     }
 
@@ -313,7 +317,8 @@ final class PersonaUsabilityTests: XCTestCase {
         let queries = [root.buttons, root.cells, root.staticTexts, root.otherElements]
         for _ in 0..<3 {
             for q in queries {
-                var hits = q.matching(NSPredicate(format: "label == %@", label)).allElementsBoundByIndex.filter { $0.isHittable }
+                // Sidebar rows read their count too ("태스크, 1").
+                var hits = q.matching(NSPredicate(format: "label == %@ OR label BEGINSWITH %@", label, label + ",")).allElementsBoundByIndex.filter { $0.isHittable }
                 if leftmost { hits.sort { $0.frame.minX < $1.frame.minX } }
                 if let e = hits.first {
                     e.tap(); sleep(1); return true
