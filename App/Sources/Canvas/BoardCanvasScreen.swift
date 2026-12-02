@@ -803,6 +803,19 @@ struct BoardCanvasScreen: View {
             return
         }
         let bounds = frames.dropFirst().reduce(first) { $0.union($1) }
+        if DeviceClass.current == .phone, viewport.size.width > 0, !viewport.fitsReadably(bounds.size) {
+            // iPhone: read the board from its top-left corner, starting just below the canvas title.
+            let zoom = CanvasViewport.readableZoom
+            let visible = CGSize(
+                width: (viewport.size.width - viewport.insets.leading - viewport.insets.trailing) / zoom,
+                height: (viewport.size.height - viewport.insets.top - viewport.insets.bottom) / zoom)
+            let margin: CGFloat = 24
+            let x = min(bounds.midX, bounds.minX - margin + visible.width / 2)
+            let y = min(bounds.midY, bounds.minY - margin + visible.height / 2)
+            viewport.fitRequest = CGSize(width: max(0, visible.width - 96), height: max(0, visible.height - 96))
+            viewport.centerRequest = CGPoint(x: x, y: y)
+            return
+        }
         if viewport.size.width > 0, !viewport.fitsReadably(bounds.size), let recent = mostRecentCard() {
             // Everything at once would be too small to read: open on the latest work instead.
             let frame = recent.frame
