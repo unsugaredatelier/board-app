@@ -565,7 +565,7 @@ struct BoardCanvasScreen: View {
     private func add(_ kind: CanvasItemKind) {
         let size = kind.defaultSize
         let origin = freeOrigin(for: CGSize(width: size.width, height: size.height))
-        let item = store.addItem(kind, to: board, at: (x: origin.x, y: origin.y))
+        let item = store.addItem(kind, to: board, at: (x: Double(origin.x), y: Double(origin.y)))
         item.width = size.width
         item.height = size.height
         item.z = nextZ()
@@ -583,7 +583,7 @@ struct BoardCanvasScreen: View {
     private func addChild(_ role: BoardRole) {
         let size = metrics.defaultCardSize
         let origin = freeOrigin(for: CGSize(width: size.width, height: role == .board ? size.height : 72))
-        let child = store.createChild(title: "", in: board, role: role, at: (x: origin.x, y: origin.y))
+        let child = store.createChild(title: "", in: board, role: role, at: (x: Double(origin.x), y: Double(origin.y)))
         child.canvasWidth = size.width
         child.canvasHeight = role == .board ? size.height : 72
         child.canvasZ = nextZ()
@@ -616,7 +616,7 @@ struct BoardCanvasScreen: View {
     private func pasteShortcut(_ source: ShortcutSource) {
         let size = CGSize(width: 220, height: 72)
         let origin = freeOrigin(for: CGSize(width: size.width, height: size.height))
-        let item = store.addItem(.shortcut, to: board, at: (x: origin.x, y: origin.y))
+        let item = store.addItem(.shortcut, to: board, at: (x: Double(origin.x), y: Double(origin.y)))
         item.width = size.width
         item.height = size.height
         item.z = nextZ()
