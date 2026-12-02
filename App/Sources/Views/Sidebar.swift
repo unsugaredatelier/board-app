@@ -153,6 +153,7 @@ private struct DestinationRow: View {
             }
         }
         .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("sidebar.\(symbol)")
     }
 }
 

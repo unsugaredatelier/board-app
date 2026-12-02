@@ -88,6 +88,11 @@ final class PersonaUsabilityTests: XCTestCase {
         step("더 보기 › 이동… 으로 Areas로 옮기기") {
             guard openMoreMenu(), tapMenuItem("이동…") else { return false }
             sleep(1)
+            if !app.staticTexts["Areas 맨 위"].waitForExistence(timeout: 3) {
+                journal.problem("‘이동…’을 눌렀는데 이동 창이 바로 안 뜸, 다시 시도")
+                guard openMoreMenu(), tapMenuItem("이동…") else { return false }
+                sleep(2)
+            }
             shot("08-이동-시트")
             return tapAny("Areas 맨 위")
         }
@@ -113,7 +118,7 @@ final class PersonaUsabilityTests: XCTestCase {
         shot("11-사이드바-최종")
 
         // 5. The overviews.
-        step("태스크 화면 열기") { showSidebar(); return tapAny("태스크", leftmost: true) }
+        step("태스크 화면 열기") { showSidebar(); return tapSidebar("sidebar.checklist", "태스크") }
         sleep(1); shot("12-태스크")
         step("태스크 화면에서 ‘견적서 보내기’가 보이는지") { app.staticTexts["견적서 보내기"].waitForExistence(timeout: 3) }
         step("태스크 완료 체크") {
@@ -123,14 +128,14 @@ final class PersonaUsabilityTests: XCTestCase {
         }
         shot("13-태스크-완료")
 
-        step("캘린더 열기") { showSidebar(); return tapAny("캘린더", leftmost: true) }
+        step("캘린더 열기") { showSidebar(); return tapSidebar("sidebar.calendar", "캘린더") }
         sleep(2); shot("14-캘린더")
         step("캘린더에 ‘킥오프 미팅’이 보이는지") {
             app.staticTexts.matching(NSPredicate(format: "label CONTAINS '킥오프 미팅'")).firstMatch.waitForExistence(timeout: 3)
                 || app.buttons.matching(NSPredicate(format: "label CONTAINS '킥오프 미팅'")).firstMatch.exists
         }
 
-        step("그래프 열기") { showSidebar(); return tapAny("그래프", leftmost: true) }
+        step("그래프 열기") { showSidebar(); return tapSidebar("sidebar.point.3.connected.trianglepath.dotted", "그래프") }
         sleep(4); shot("15-그래프")
 
         // 6. Back into the project: does everything still sit where it was left?
@@ -158,11 +163,11 @@ final class PersonaUsabilityTests: XCTestCase {
         app.launchArguments += ["-demo", "YES", "-demoBoard", "이사 준비"]
         app.launch()
         sleep(4); shot("d1-보드")
-        step("다크: 태스크") { showSidebar(); return tapAny("태스크", leftmost: true) }
+        step("다크: 태스크") { showSidebar(); return tapSidebar("sidebar.checklist", "태스크") }
         sleep(1); shot("d2-태스크")
-        step("다크: 캘린더") { showSidebar(); return tapAny("캘린더", leftmost: true) }
+        step("다크: 캘린더") { showSidebar(); return tapSidebar("sidebar.calendar", "캘린더") }
         sleep(2); shot("d3-캘린더")
-        step("다크: 그래프") { showSidebar(); return tapAny("그래프", leftmost: true) }
+        step("다크: 그래프") { showSidebar(); return tapSidebar("sidebar.point.3.connected.trianglepath.dotted", "그래프") }
         sleep(4); shot("d4-그래프")
     }
 
@@ -308,6 +313,12 @@ final class PersonaUsabilityTests: XCTestCase {
                 back.tap(); sleep(1)
             }
         }
+    }
+
+    private func tapSidebar(_ id: String, _ name: String) -> Bool {
+        let row = app.descendants(matching: .any).matching(identifier: id).firstMatch
+        guard row.waitForExistence(timeout: 3), row.isHittable else { return tapAny(name, leftmost: true) }
+        row.tap(); sleep(1); return true
     }
 
     /// Taps the first hittable button, cell or text with this label.
