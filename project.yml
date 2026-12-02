@@ -39,6 +39,9 @@ targets:
       path: App/Info.plist
       properties:
         CFBundleDisplayName: 보드
+        # xcodegen writes literal "1.0"/"1" otherwise, so every upload would reuse build 1.
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         CFBundleDevelopmentRegion: ko
         LSApplicationCategoryType: public.app-category.productivity
         ITSAppUsesNonExemptEncryption: false
