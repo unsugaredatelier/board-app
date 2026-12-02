@@ -241,8 +241,10 @@ struct TaskListView: View {
             TaskLine(task: task, indent: line.indent, toggle: actions.toggleTask) { selection = task.id }
                 .listRowInsets(rowInsets)
                 .listRowSeparatorTint(Palette.hairline)
-                .listRowBackground(Color.clear)
+                .listRowBackground(selection == task.id && DeviceClass.current != .mac ? Palette.fill : Color.clear)
                 .tag(task.id)
+                // On iPhone and iPad the list's own selection also fires when the checkbox is tapped.
+                .selectionDisabled(DeviceClass.current != .mac)
                 .contextMenu { menu(task) }
                 .onTapGesture(count: 2) { actions.select(task.id) }
         case .path(let board):
