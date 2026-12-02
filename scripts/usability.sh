@@ -1,0 +1,40 @@
+#!/bin/bash
+# Runs the persona UI tests on an iPhone and an iPad simulator and collects screenshots + journals in ./usability.
+set -uo pipefail
+OUT="$PWD/usability"
+mkdir -p "$OUT"
+
+xcodebuild build-for-testing -project BoardApp.xcodeproj -scheme BoardApp \
+  -destination 'generic/platform=iOS Simulator' -derivedDataPath build -quiet CODE_SIGNING_ALLOWED=NO || exit 1
+
+pick() {
+  xcrun simctl list devices available -j | python3 -c "
+import json,sys,re
+d=json.load(sys.stdin)['devices']
+c=[(rt,x) for rt,xs in d.items() if 'iOS' in rt for x in xs if re.search(sys.argv[1], x['name'])]
+c.sort(key=lambda t: t[0])
+print(c[-1][1]['udid'] if c else '')" "$1"
+}
+
+status=0
+for spec in "iPhone 1[0-9] Pro$|iphone" "iPad Pro 13|ipad"; do
+  pattern=${spec%%|*}; label=${spec##*|}
+  udid=$(pick "$pattern")
+  [ -z "$udid" ] && { echo "no simulator for $pattern"; continue; }
+  xcrun simctl boot "$udid" 2>/dev/null || true
+  xcrun simctl bootstatus "$udid" -b
+  xcrun simctl status_bar "$udid" override --time "9:41" --batteryState charged --batteryLevel 100 2>/dev/null || true
+  for look in light dark; do
+    xcrun simctl ui "$udid" appearance "$look"
+    test=PersonaUsabilityTests/testPersonaJourney
+    [ "$look" = dark ] && test=PersonaUsabilityTests/testDarkTour
+    TEST_RUNNER_SHOT_DIR="$OUT" xcodebuild test-without-building -project BoardApp.xcodeproj -scheme BoardApp \
+      -destination "id=$udid" -derivedDataPath build -only-testing:"BoardAppUITests/$test" \
+      -resultBundlePath "build/$label-$look.xcresult" 2>&1 | grep -E "error|failed|passed|Test Case|XCTAssert" | tail -40 \
+      | tee "$OUT/xcodebuild-$label-$look.txt"
+    [ "${PIPESTATUS[0]}" -ne 0 ] && status=1
+  done
+  xcrun simctl shutdown "$udid" || true
+done
+find "$OUT" -type f | sort
+exit 0

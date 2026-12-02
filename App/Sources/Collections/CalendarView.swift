@@ -96,6 +96,14 @@ struct CalendarView: View {
 
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
+        #if os(iOS)
+        // iPhone: five buttons squeeze the title to "캘…"; the month heading already says where you are.
+        if DeviceClass.current == .phone {
+            ToolbarItem(placement: .principal) {
+                Color.clear.frame(width: 1, height: 1).accessibilityHidden(true)
+            }
+        }
+        #endif
         ToolbarItemGroup(placement: .primaryAction) {
             Button("이전 달", systemImage: "chevron.left") { shift(-1) }
                 .keyboardShortcut(.leftArrow, modifiers: .command)

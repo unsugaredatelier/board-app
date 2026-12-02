@@ -1,0 +1,43 @@
+name: Usability
+
+# Persona walk-through on iPhone and iPad simulators. Screenshots and step journals go to the
+# usability-shots branch (artifact downloads are blocked from the cloud sessions).
+on:
+  workflow_dispatch:
+  push:
+    branches: ['claude/**']
+    paths: ['UITests/**', 'scripts/usability.sh', '.github/workflows/usability.yml', 'App/**']
+
+concurrency:
+  group: usability-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  usability:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select newest stable Xcode
+        run: |
+          XCODE=$(ls -d /Applications/Xcode_*.app | grep -vi beta | sort -V | tail -1)
+          sudo xcode-select -s "$XCODE"
+          xcodebuild -version
+      - run: brew install xcodegen && xcodegen generate
+      - run: scripts/usability.sh
+      - name: Publish to the usability-shots branch
+        if: always()
+        run: |
+          SHA=$(git rev-parse --short HEAD)
+          [ -d usability ] || exit 0
+          cd usability
+          git init -q -b usability-shots
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          printf '# Usability run\n\nFrom %s (%s)\n' "$SHA" "${{ github.ref_name }}" > README.md
+          git add -A
+          git commit -q -m "Usability run for $SHA"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" usability-shots

@@ -153,6 +153,7 @@ private struct DestinationRow: View {
             }
         }
         .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("sidebar.\(symbol)")
     }
 }
 
@@ -161,9 +162,24 @@ struct SidebarNode: View {
     let board: Board
     @Binding var expanded: Set<UUID>
     let actions: BoardActions
+    var depth = 0
 
     var body: some View {
         let children = board.subBoards
+        #if os(iOS)
+        // On iPhone and iPad a DisclosureGroup row only expands when tapped, so a board with
+        // sub-boards could not be opened from the sidebar. The row opens the board; the chevron expands.
+        row
+            .padding(.leading, CGFloat(depth) * 16)
+            .overlay(alignment: .trailing) {
+                if !children.isEmpty { chevron }
+            }
+        if !children.isEmpty, expanded.contains(board.id) {
+            ForEach(children) { child in
+                SidebarNode(board: child, expanded: $expanded, actions: actions, depth: depth + 1)
+            }
+        }
+        #else
         if children.isEmpty {
             row
         } else {
@@ -175,6 +191,23 @@ struct SidebarNode: View {
                 row
             }
         }
+        #endif
+    }
+
+    private var chevron: some View {
+        let open = expanded.contains(board.id)
+        return Button {
+            withAnimation(Motion.quick) { isExpanded.wrappedValue.toggle() }
+        } label: {
+            Image(systemName: "chevron.right")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Palette.ink3)
+                .rotationEffect(.degrees(open ? 90 : 0))
+                .frame(width: 44, height: 36)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .accessibilityLabel(open ? "\(board.displayTitle) 접기" : "\(board.displayTitle) 펼치기")
     }
 
     private var isExpanded: Binding<Bool> {

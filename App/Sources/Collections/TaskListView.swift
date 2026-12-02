@@ -236,14 +236,17 @@ struct TaskListView: View {
     private func lineView(_ line: Line) -> some View {
         switch line.kind {
         case .task(let task):
-            TaskLine(task: task, indent: line.indent, toggle: actions.toggleTask)
+            // Only the title and date select the task: checking the box must not also open its
+            // details (on iPhone that popped a full-height sheet over the list after every check).
+            TaskLine(task: task, indent: line.indent, toggle: actions.toggleTask) { selection = task.id }
                 .listRowInsets(rowInsets)
                 .listRowSeparatorTint(Palette.hairline)
-                .listRowBackground(Color.clear)
+                .listRowBackground(selection == task.id && DeviceClass.current != .mac ? Palette.fill : Color.clear)
                 .tag(task.id)
+                // On iPhone and iPad the list's own selection also fires when the checkbox is tapped.
+                .selectionDisabled(DeviceClass.current != .mac)
                 .contextMenu { menu(task) }
                 .onTapGesture(count: 2) { actions.select(task.id) }
-                .simultaneousGesture(TapGesture().onEnded { selection = task.id })
         case .path(let board):
             // The boards on the way to a task: shows where the task lives.
             Text(pathText(board))
@@ -321,6 +324,7 @@ private struct TaskLine: View {
     let task: Board
     var indent: Int = 0
     let toggle: (Board) -> Void
+    var select: () -> Void = {}
 
     @Environment(\.metrics) private var metrics
 
@@ -346,6 +350,7 @@ private struct TaskLine: View {
             }
             .accessibilityLabel(task.isCompleted ? "완료 취소" : "완료")
 
+            HStack(alignment: .firstTextBaseline, spacing: metrics.spacing.m) {
             HStack(alignment: .firstTextBaseline, spacing: metrics.spacing.xs) {
                 Text(task.displayTitle)
                     .typed(.row)
@@ -371,6 +376,9 @@ private struct TaskLine: View {
                     .fixedSize()
                     .frame(minWidth: DeviceClass.current == .mac ? 56 : 72, alignment: .trailing)
             }
+            }
+            .contentShape(Rectangle())
+            .simultaneousGesture(TapGesture().onEnded { select() })
         }
         .padding(.leading, CGFloat(indent) * 16)
         .padding(.vertical, metrics.rowVerticalPadding)
