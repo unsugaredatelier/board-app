@@ -564,8 +564,8 @@ struct BoardCanvasScreen: View {
 
     private func add(_ kind: CanvasItemKind) {
         let size = kind.defaultSize
-        let center = viewport.centerWorld
-        let item = store.addItem(kind, to: board, at: (x: center.x - size.width / 2 + jitter(), y: center.y - size.height / 2 + jitter()))
+        let origin = freeOrigin(for: CGSize(width: size.width, height: size.height))
+        let item = store.addItem(kind, to: board, at: (x: origin.x, y: origin.y))
         item.width = size.width
         item.height = size.height
         item.z = nextZ()
@@ -582,9 +582,8 @@ struct BoardCanvasScreen: View {
 
     private func addChild(_ role: BoardRole) {
         let size = metrics.defaultCardSize
-        let center = viewport.centerWorld
-        let child = store.createChild(title: "", in: board, role: role,
-                                      at: (x: center.x - size.width / 2 + jitter(), y: center.y - size.height / 2 + jitter()))
+        let origin = freeOrigin(for: CGSize(width: size.width, height: role == .board ? size.height : 72))
+        let child = store.createChild(title: "", in: board, role: role, at: (x: origin.x, y: origin.y))
         child.canvasWidth = size.width
         child.canvasHeight = role == .board ? size.height : 72
         child.canvasZ = nextZ()
@@ -600,12 +599,11 @@ struct BoardCanvasScreen: View {
 
     /// Puts a tray card in the middle of the screen.
     private func place(_ card: CanvasCard) {
-        let center = viewport.centerWorld
         var frame = card.frame
         if frame.width < 10 || frame.height < 10 {
             frame.size = metrics.defaultCardSize
         }
-        frame.origin = CGPoint(x: center.x - frame.width / 2 + jitter(), y: center.y - frame.height / 2 + jitter())
+        frame.origin = freeOrigin(for: frame.size)
         card.frame = frame
         card.isPlaced = true
         card.z = nextZ()
@@ -617,8 +615,8 @@ struct BoardCanvasScreen: View {
     /// A shortcut card here pointing to a board or a card on another board.
     private func pasteShortcut(_ source: ShortcutSource) {
         let size = CGSize(width: 220, height: 72)
-        let center = viewport.centerWorld
-        let item = store.addItem(.shortcut, to: board, at: (x: center.x - size.width / 2 + jitter(), y: center.y - size.height / 2 + jitter()))
+        let origin = freeOrigin(for: CGSize(width: size.width, height: size.height))
+        let item = store.addItem(.shortcut, to: board, at: (x: origin.x, y: origin.y))
         item.width = size.width
         item.height = size.height
         item.z = nextZ()
@@ -682,6 +680,33 @@ struct BoardCanvasScreen: View {
 
     /// Small offset so repeated adds don't stack exactly.
     private func jitter() -> Double { Double.random(in: -24...24) }
+
+    /// Where a new card of this size goes: the middle of the screen if that spot is free,
+    /// otherwise the nearest free spot around it, so a new card never lands on top of another.
+    private func freeOrigin(for size: CGSize) -> CGPoint {
+        let center = viewport.centerWorld
+        let start = CGPoint(x: center.x - size.width / 2, y: center.y - size.height / 2)
+        let gap: CGFloat = 24
+        let taken = placedCards.map { $0.frame.insetBy(dx: -gap / 2, dy: -gap / 2) }
+        func isFree(_ origin: CGPoint) -> Bool {
+            let rect = CGRect(origin: origin, size: size).insetBy(dx: -gap / 2, dy: -gap / 2)
+            return !taken.contains { $0.intersects(rect) }
+        }
+        if isFree(start) { return start }
+        // Rings of candidate spots, one card-step apart, nearest first.
+        let stepX = size.width + gap, stepY = size.height + gap
+        for ring in 1...8 {
+            var candidates: [CGPoint] = []
+            for dx in -ring...ring {
+                for dy in -ring...ring where max(abs(dx), abs(dy)) == ring {
+                    candidates.append(CGPoint(x: start.x + CGFloat(dx) * stepX, y: start.y + CGFloat(dy) * stepY))
+                }
+            }
+            candidates.sort { hypot($0.x - start.x, $0.y - start.y) < hypot($1.x - start.x, $1.y - start.y) }
+            if let spot = candidates.first(where: isFree) { return spot }
+        }
+        return CGPoint(x: start.x + jitter(), y: start.y + jitter())
+    }
 
     private func editLink(_ item: CanvasItem) {
         linkURL = item.urlString ?? ""

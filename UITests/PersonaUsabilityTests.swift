@@ -113,7 +113,7 @@ final class PersonaUsabilityTests: XCTestCase {
         shot("11-사이드바-최종")
 
         // 5. The overviews.
-        step("태스크 화면 열기") { showSidebar(); return tapAny("태스크") }
+        step("태스크 화면 열기") { showSidebar(); return tapAny("태스크", leftmost: true) }
         sleep(1); shot("12-태스크")
         step("태스크 화면에서 ‘견적서 보내기’가 보이는지") { app.staticTexts["견적서 보내기"].waitForExistence(timeout: 3) }
         step("태스크 완료 체크") {
@@ -123,18 +123,18 @@ final class PersonaUsabilityTests: XCTestCase {
         }
         shot("13-태스크-완료")
 
-        step("캘린더 열기") { showSidebar(); return tapAny("캘린더") }
+        step("캘린더 열기") { showSidebar(); return tapAny("캘린더", leftmost: true) }
         sleep(2); shot("14-캘린더")
         step("캘린더에 ‘킥오프 미팅’이 보이는지") {
             app.staticTexts.matching(NSPredicate(format: "label CONTAINS '킥오프 미팅'")).firstMatch.waitForExistence(timeout: 3)
                 || app.buttons.matching(NSPredicate(format: "label CONTAINS '킥오프 미팅'")).firstMatch.exists
         }
 
-        step("그래프 열기") { showSidebar(); return tapAny("그래프") }
+        step("그래프 열기") { showSidebar(); return tapAny("그래프", leftmost: true) }
         sleep(4); shot("15-그래프")
 
         // 6. Back into the project: does everything still sit where it was left?
-        step("다시 ‘브랜드 리뉴얼’ 열기") { showSidebar(); return tapAny("브랜드 리뉴얼") }
+        step("다시 ‘브랜드 리뉴얼’ 열기") { showSidebar(); return tapAny("브랜드 리뉴얼", leftmost: true) }
         sleep(2); shot("16-보드-재방문")
         step("포스트잇 내용이 남아 있는지") {
             app.staticTexts.matching(NSPredicate(format: "label CONTAINS '로고 시안'")).firstMatch.waitForExistence(timeout: 3)
@@ -158,11 +158,11 @@ final class PersonaUsabilityTests: XCTestCase {
         app.launchArguments += ["-demo", "YES", "-demoBoard", "이사 준비"]
         app.launch()
         sleep(4); shot("d1-보드")
-        step("다크: 태스크") { showSidebar(); return tapAny("태스크") }
+        step("다크: 태스크") { showSidebar(); return tapAny("태스크", leftmost: true) }
         sleep(1); shot("d2-태스크")
-        step("다크: 캘린더") { showSidebar(); return tapAny("캘린더") }
+        step("다크: 캘린더") { showSidebar(); return tapAny("캘린더", leftmost: true) }
         sleep(2); shot("d3-캘린더")
-        step("다크: 그래프") { showSidebar(); return tapAny("그래프") }
+        step("다크: 그래프") { showSidebar(); return tapAny("그래프", leftmost: true) }
         sleep(4); shot("d4-그래프")
     }
 
@@ -186,12 +186,29 @@ final class PersonaUsabilityTests: XCTestCase {
         sleep(1)
         guard type(title + "\n", what: "보드 제목") else { return false }
         sleep(1)
+        if !waitForKeyboardToClose() {
+            journal.problem("제목 입력 후 리턴을 눌렀는데 키보드가 안 닫힘 (한 번 더 눌러야 함)")
+            app.typeText("\n")
+            _ = waitForKeyboardToClose()
+        }
         let ok = app.buttons[title].firstMatch.waitForExistence(timeout: 3) || app.staticTexts[title].firstMatch.exists
         if !ok { journal.problem("제목 ‘\(title)’을 입력했는데 화면에 그대로 안 보임") }
         return ok
     }
 
+    private func waitForKeyboardToClose(timeout: Int = 4) -> Bool {
+        for _ in 0..<timeout { if app.keyboards.count == 0 { return true }; sleep(1) }
+        return app.keyboards.count == 0
+    }
+
+    private func dismissKeyboard() {
+        guard app.keyboards.count > 0 else { return }
+        tapEmptyCanvas()
+        _ = waitForKeyboardToClose(timeout: 2)
+    }
+
     private func openAddMenu() -> Bool {
+        dismissKeyboard()
         let add = app.buttons.matching(NSPredicate(format: "label == '추가'")).allElementsBoundByIndex.first { $0.isHittable }
         guard let add else { journal.problem("‘추가’(+) 버튼을 찾을 수 없음"); return false }
         add.tap(); sleep(1); return true
@@ -223,18 +240,24 @@ final class PersonaUsabilityTests: XCTestCase {
     private var panelScope: XCUIElement { app }
 
     private func openPanel() -> Bool {
-        if app.textFields["태스크 추가"].exists || app.textFields["일정 추가"].exists { return true }
+        if field("태스크 추가").exists || field("일정 추가").exists { return true }
+        dismissKeyboard()
         if isPad {
             guard tapAny("패널") else { return false }
         } else {
             // iPhone: the bottom bar's left button opens the panel.
-            let bottom = app.toolbars.buttons.firstMatch
-            guard bottom.waitForExistence(timeout: 3) else { journal.problem("아이폰 하단 막대에 패널 버튼이 없음"); return false }
+            let height = app.frame.height, width = app.frame.width
+            let bottom = app.buttons.allElementsBoundByIndex.first { $0.isHittable && $0.frame.minY > height * 0.85 && $0.frame.maxX < width / 2 }
+            guard let bottom else { journal.problem("아이폰 하단 막대에 패널 버튼이 없음"); return false }
+            journal.note("하단 왼쪽 버튼 이름: ‘\(bottom.label)’")
             bottom.tap()
         }
-        sleep(1)
-        let ok = app.textFields["태스크 추가"].waitForExistence(timeout: 3)
-        if !ok { journal.problem("패널을 열었는데 ‘태스크 추가’ 입력칸이 없음") }
+        sleep(2)
+        let ok = field("태스크 추가").waitForExistence(timeout: 4)
+        if !ok {
+            let fields = app.textFields.allElementsBoundByIndex.map { "\($0.label)|\($0.placeholderValue ?? "")" }
+            journal.problem("패널을 열었는데 ‘태스크 추가’ 입력칸이 없음 (보이는 입력칸: \(fields))")
+        }
         return ok
     }
 
@@ -246,8 +269,12 @@ final class PersonaUsabilityTests: XCTestCase {
         sleep(1)
     }
 
+    private func field(_ placeholder: String) -> XCUIElement {
+        app.textFields.matching(NSPredicate(format: "label == %@ OR placeholderValue == %@ OR identifier == %@", placeholder, placeholder, placeholder)).firstMatch
+    }
+
     private func quickAdd(_ title: String, placeholder: String = "태스크 추가") -> Bool {
-        let field = app.textFields[placeholder].firstMatch
+        let field = field(placeholder)
         guard field.waitForExistence(timeout: 3) else { journal.problem("‘\(placeholder)’ 입력칸 없음"); return false }
         field.tap()
         field.typeText(title + "\n")
@@ -281,12 +308,14 @@ final class PersonaUsabilityTests: XCTestCase {
 
     /// Taps the first hittable button, cell or text with this label.
     @discardableResult
-    private func tapAny(_ label: String, in scope: XCUIElement? = nil) -> Bool {
+    private func tapAny(_ label: String, in scope: XCUIElement? = nil, leftmost: Bool = false) -> Bool {
         let root: XCUIElement = scope ?? app!
         let queries = [root.buttons, root.cells, root.staticTexts, root.otherElements]
         for _ in 0..<3 {
             for q in queries {
-                if let e = q.matching(NSPredicate(format: "label == %@", label)).allElementsBoundByIndex.first(where: { $0.isHittable }) {
+                var hits = q.matching(NSPredicate(format: "label == %@", label)).allElementsBoundByIndex.filter { $0.isHittable }
+                if leftmost { hits.sort { $0.frame.minX < $1.frame.minX } }
+                if let e = hits.first {
                     e.tap(); sleep(1); return true
                 }
             }
