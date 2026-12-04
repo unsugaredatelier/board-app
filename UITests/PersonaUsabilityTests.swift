@@ -174,6 +174,44 @@ final class PersonaUsabilityTests: XCTestCase {
     // MARK: Actions a person takes
 
     @discardableResult
+    /// Regression: with the pen palette showing (iPad default), tapping "태스크 추가" or the board
+    /// title raised the keyboard and the canvas took focus straight back, closing it.
+    func testTextFieldsKeepKeyboard() {
+        journal = Journal(name: isPad ? "ipad-keyboard" : "iphone-keyboard")
+        if isPad { XCUIDevice.shared.orientation = .landscapeLeft }
+        app.launchArguments += ["-uitestFreshStore", "YES", "-panel.open", "NO", "-pen.palette.shown", "YES"]
+        app.launch()
+        sleep(2)
+        step("새 보드 만들기") { newBoard() }
+        step("보드 제목을 누르면 키보드가 남아 있음") {
+            let title = app.buttons["제목 없음"].firstMatch
+            guard title.waitForExistence(timeout: 3) else { return false }
+            title.tap()
+            return keyboardStays(on: app.textFields.firstMatch, what: "보드 제목")
+        }
+        app.typeText("키보드 확인\n")
+        _ = waitForKeyboardToClose()
+        step("태스크·일정 패널 열기") { openPanel() }
+        step("‘태스크 추가’를 누르면 키보드가 남아 있음") {
+            let f = field("태스크 추가")
+            f.tap()
+            guard keyboardStays(on: f, what: "태스크 추가") else { return false }
+            f.typeText("키보드 유지\n")
+            sleep(1)
+            return app.staticTexts["키보드 유지"].firstMatch.waitForExistence(timeout: 3)
+        }
+        shot("keyboard-after-add")
+    }
+
+    /// The field still has focus two seconds after it was tapped.
+    private func keyboardStays(on field: XCUIElement, what: String) -> Bool {
+        sleep(2)
+        let focused = (field.value(forKey: "hasKeyboardFocus") as? Bool) ?? false
+        XCTAssertTrue(focused, "\(what): 키보드 포커스가 사라짐")
+        if !focused { journal.problem("‘\(what)’을 눌렀는데 포커스(키보드)가 바로 사라짐 (키보드 \(app.keyboards.count)개)") }
+        return focused
+    }
+
     private func newBoard() -> Bool {
         let button = app.buttons["새 보드"].firstMatch
         if !button.waitForExistence(timeout: 3) || !button.isHittable { showSidebar() }

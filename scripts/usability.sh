@@ -34,6 +34,11 @@ for spec in "iPhone 1[0-9] Pro$|iphone" "iPad Pro 13|ipad"; do
       | tee "$OUT/xcodebuild-$label-$look.txt"
     [ "${PIPESTATUS[0]}" -ne 0 ] && status=1
   done
+  xcrun simctl ui "$udid" appearance light
+  TEST_RUNNER_SHOT_DIR="$OUT" xcodebuild test-without-building -project BoardApp.xcodeproj -scheme BoardApp \
+    -destination "id=$udid" -derivedDataPath build -only-testing:"BoardAppUITests/PersonaUsabilityTests/testTextFieldsKeepKeyboard" \
+    -resultBundlePath "build/$label-keyboard.xcresult" 2>&1 | grep -E "error|failed|passed|Test Case|XCTAssert" | tail -40 \
+    | tee "$OUT/xcodebuild-$label-keyboard.txt"
   xcrun simctl shutdown "$udid" || true
 done
 find "$OUT" -type f | sort
