@@ -172,8 +172,9 @@ final class ScheduleTests: XCTestCase {
 
     func testRepeatingTaskAdvancesDueDate() {
         let due = cal.at(2026, 12, 1)
-        XCTAssertEqual(TaskRules.nextDueDate(current: due, recurrence: Recurrence(frequency: .daily), calendar: cal), cal.at(2026, 12, 2))
-        XCTAssertNil(TaskRules.nextDueDate(current: due, recurrence: nil, calendar: cal))
+        // Pin "now" to the due date: with the real clock, a late completion skips to today.
+        XCTAssertEqual(TaskRules.nextDueDate(current: due, recurrence: Recurrence(frequency: .daily), now: due, calendar: cal), cal.at(2026, 12, 2))
+        XCTAssertNil(TaskRules.nextDueDate(current: due, recurrence: nil, now: due, calendar: cal))
     }
 
     func testPanelOwnItemsFirstThenGroupsPerChildBoard() {
