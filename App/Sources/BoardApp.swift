@@ -25,6 +25,16 @@ struct BoardApp: App {
             container = try! Persistence.makeInMemoryContainer()
             storeError = String(describing: error)
         }
+        // Alarms only for the real iCloud store: demo, test and fallback stores never ring.
+        if storeError == nil, Self.usesSyncedStore {
+            ReminderScheduler.shared.start(container: container)
+        }
+    }
+
+    private static var usesSyncedStore: Bool {
+        let env = ProcessInfo.processInfo.environment
+        return env["XCTestConfigurationFilePath"] == nil && env["XCODE_RUNNING_FOR_PREVIEWS"] != "1"
+            && !UserDefaults.standard.bool(forKey: "uitestFreshStore") && !DemoData.isEnabled
     }
 
     var body: some Scene {
@@ -54,6 +64,8 @@ struct BoardApp: App {
         .onChange(of: scenePhase) { _, phase in
             // Leaving the app: write everything now; iOS may end the process without warning.
             if phase != .active { try? container.mainContext.save() }
+            // Back in the app: permission may have changed in Settings, alarms may have passed.
+            if phase == .active { ReminderScheduler.shared.setNeedsReschedule() }
         }
         #if os(macOS)
         .defaultSize(width: 1200, height: 800)

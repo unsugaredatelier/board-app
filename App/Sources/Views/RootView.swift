@@ -104,6 +104,12 @@ struct RootView: View {
                 expanded = Set(boards.filter { !$0.subBoards.isEmpty }.map(\.id))
             }
         }
+        .onChange(of: ReminderScheduler.shared.openRequest, initial: true) { _, id in
+            // A tapped alarm opens its task or event board.
+            guard let id else { return }
+            ReminderScheduler.shared.openRequest = nil
+            destination = .board(id)
+        }
         .sensoryFeedback(.success, trigger: feedback)
         .alert("이름 변경", isPresented: isPresent($renaming)) {
             TextField("제목", text: $renameText)
