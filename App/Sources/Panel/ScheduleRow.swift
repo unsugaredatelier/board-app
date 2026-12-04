@@ -40,6 +40,10 @@ struct ScheduleRow: View {
                     if board.recurrence != nil {
                         Image(systemName: "repeat").font(.system(size: 10)).foregroundStyle(Palette.ink3)
                     }
+                    if board.hasActiveReminders {
+                        Image(systemName: "bell").font(.system(size: 10)).foregroundStyle(Palette.ink3)
+                            .accessibilityLabel("알림")
+                    }
                     if board.hasNotes {
                         Image(systemName: "text.alignleft").font(.system(size: 10)).foregroundStyle(Palette.ink3)
                             .accessibilityLabel("메모 있음")

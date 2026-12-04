@@ -191,4 +191,24 @@ final class BoardStoreTests: XCTestCase {
         XCTAssertEqual(a.items?.count, 0)
         XCTAssertFalse(try store.links().contains { $0.kind == .arrow })
     }
+
+    func testRemindersPersistAndFollowCompletion() throws {
+        let task = try store.createRoot(title: "보고서", in: .projects, role: .task)
+        task.dueDate = Date().addingTimeInterval(86_400)
+        task.hasDueTime = true
+        task.reminders = [.minutesBefore(10), .minutesBefore(60), .minutesBefore(10)]
+        try store.save()
+
+        let fetched = try XCTUnwrap(try store.board(id: task.id))
+        XCTAssertEqual(fetched.reminders, [.minutesBefore(60), .minutesBefore(10)], "deduplicated, earliest first")
+        XCTAssertTrue(fetched.hasActiveReminders)
+        XCTAssertEqual(ReminderPlanner.plan([fetched]).count, 2)
+
+        store.complete(fetched, includingSubtasks: false)
+        XCTAssertFalse(fetched.hasActiveReminders)
+        XCTAssertTrue(ReminderPlanner.plan([fetched]).isEmpty)
+
+        fetched.reminders = []
+        XCTAssertNil(fetched.remindersData)
+    }
 }

@@ -564,6 +564,10 @@ private struct AgendaLine: View {
                         Image(systemName: "repeat").font(.system(size: 10)).foregroundStyle(Palette.ink3)
                             .accessibilityLabel("반복")
                     }
+                    if item.hasActiveReminders {
+                        Image(systemName: "bell").font(.system(size: 10)).foregroundStyle(Palette.ink3)
+                            .accessibilityLabel("알림")
+                    }
                     if item.hasNotes {
                         Image(systemName: "text.alignleft").font(.system(size: 10)).foregroundStyle(Palette.ink3)
                             .accessibilityLabel("메모 있음")

@@ -362,6 +362,10 @@ private struct TaskLine: View {
                     Image(systemName: "repeat").font(.system(size: 10)).foregroundStyle(Palette.ink3)
                         .accessibilityLabel("반복")
                 }
+                if task.hasActiveReminders {
+                    Image(systemName: "bell").font(.system(size: 10)).foregroundStyle(Palette.ink3)
+                        .accessibilityLabel("알림")
+                }
                 if task.hasNotes {
                     Image(systemName: "text.alignleft").font(.system(size: 10)).foregroundStyle(Palette.ink3)
                         .accessibilityLabel("메모 있음")

@@ -6,7 +6,7 @@ public enum Persistence {
     /// Must match the iCloud container in the app's entitlements.
     public static let cloudKitContainerID = "iCloud.com.unsugaredatelier.boardapp"
 
-    public static var schema: Schema { Schema(versionedSchema: SchemaV1.self) }
+    public static var schema: Schema { Schema(versionedSchema: SchemaV2.self) }
 
     /// The app's store, synced through the user's own iCloud (CloudKit private database).
     public static func makeSyncedContainer() throws -> ModelContainer {

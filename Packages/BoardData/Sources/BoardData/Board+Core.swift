@@ -1,7 +1,7 @@
 import Foundation
 import BoardCore
 
-extension Board: BoardTreeNode, ScheduleAttributes {
+extension Board: BoardTreeNode, ScheduleAttributes, ReminderAttributes {
     public var treeParent: Board? { parent }
 
     /// Children in display order.
@@ -19,6 +19,28 @@ extension Board: BoardTreeNode, ScheduleAttributes {
     public var recurrence: Recurrence? {
         get { recurrenceData.flatMap { try? JSONDecoder().decode(Recurrence.self, from: $0) } }
         set { recurrenceData = newValue.flatMap { try? JSONEncoder().encode($0) } }
+    }
+
+    /// Alarms, in display order. Setting an empty list clears the stored field.
+    public var reminders: [Reminder] {
+        get {
+            (remindersData.flatMap { try? JSONDecoder().decode([Reminder].self, from: $0) } ?? [])
+                .sorted { $0.sortKey > $1.sortKey }
+        }
+        set {
+            let unique = Array(Set(newValue))
+            remindersData = unique.isEmpty ? nil : try? JSONEncoder().encode(unique.sorted { $0.sortKey > $1.sortKey })
+        }
+    }
+
+    /// Whether an alarm will ring for it: it has alarms and a date, and isn't a completed task.
+    public var hasActiveReminders: Bool {
+        guard remindersData != nil, !reminders.isEmpty else { return false }
+        switch role {
+        case .board: return false
+        case .task: return !isCompleted && dueDate != nil
+        case .event: return startDate != nil
+        }
     }
 
     /// Shows 📝 when something was written inside.

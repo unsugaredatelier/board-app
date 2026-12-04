@@ -54,7 +54,7 @@ struct ScheduleInspector: View {
             get: { board.dueDate != nil },
             set: { on in
                 board.dueDate = on ? Calendar.current.startOfDay(for: .now) : nil
-                if !on { board.hasDueTime = false; board.recurrence = nil }
+                if !on { board.hasDueTime = false; board.recurrence = nil; board.reminders = [] }
                 touch()
             }
         ))
@@ -64,6 +64,7 @@ struct ScheduleInspector: View {
                 get: { board.hasDueTime },
                 set: { on in
                     board.hasDueTime = on
+                    board.reminders = board.reminders.map { $0.converted(toAllDay: !on) }
                     if let due = board.dueDate {
                         board.dueDate = on
                             ? Calendar.current.date(bySettingHour: 9, minute: 0, second: 0, of: due)
@@ -73,6 +74,7 @@ struct ScheduleInspector: View {
                 }
             ))
             RecurrencePicker(recurrence: Binding(get: { board.recurrence }, set: { board.recurrence = $0; touch() }))
+            ReminderEditor(board: board, allDay: !board.hasDueTime)
         }
     }
 
@@ -84,7 +86,11 @@ struct ScheduleInspector: View {
 
     @ViewBuilder
     private var eventFields: some View {
-        Toggle("종일", isOn: Binding(get: { board.isAllDay }, set: { board.isAllDay = $0; touch() }))
+        Toggle("종일", isOn: Binding(get: { board.isAllDay }, set: { allDay in
+            board.isAllDay = allDay
+            board.reminders = board.reminders.map { $0.converted(toAllDay: allDay) }
+            touch()
+        }))
         let parts: DatePickerComponents = board.isAllDay ? [.date] : [.date, .hourAndMinute]
         DatePicker("시작", selection: Binding(
             get: { board.startDate ?? .now },
@@ -100,6 +106,9 @@ struct ScheduleInspector: View {
             get: { board.endDate ?? board.startDate ?? .now },
             set: { board.endDate = max($0, board.startDate ?? $0); touch() }
         ), in: (board.startDate ?? .distantPast)..., displayedComponents: parts)
+        if board.startDate != nil {
+            ReminderEditor(board: board, allDay: board.isAllDay)
+        }
     }
 
     private func touch() { board.updatedAt = .now }

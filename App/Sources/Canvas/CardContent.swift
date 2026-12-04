@@ -468,7 +468,7 @@ private struct BoardCardContent: View {
     }
 
     private var hasMeta: Bool {
-        ScheduleFormat.detail(for: board) != nil || board.recurrence != nil || board.hasNotes
+        ScheduleFormat.detail(for: board) != nil || board.recurrence != nil || board.hasActiveReminders || board.hasNotes
     }
 
     @ViewBuilder
@@ -478,6 +478,12 @@ private struct BoardCardContent: View {
                 .font(.system(size: 10 * s))
                 .foregroundStyle(Palette.ink3)
                 .accessibilityLabel("반복")
+        }
+        if board.hasActiveReminders {
+            Image(systemName: "bell")
+                .font(.system(size: 10 * s))
+                .foregroundStyle(Palette.ink3)
+                .accessibilityLabel("알림")
         }
         if board.hasNotes {
             Image(systemName: "text.alignleft")
