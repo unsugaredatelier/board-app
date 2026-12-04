@@ -95,6 +95,7 @@ struct BoardCanvasScreen: View {
                 .onDisappear { viewport.panelFrame = .zero }
         }
         .overlay(alignment: .bottom) { bottomBar }
+        .overlay(alignment: .bottom) { zoomControl }
         .navigationTitle(board.displayTitle)
         #if os(macOS)
         .navigationSubtitle(board.locationPath ?? "")
@@ -195,11 +196,13 @@ struct BoardCanvasScreen: View {
 
     // MARK: Chrome
 
-    /// Board title block, top-left on the canvas: path, title (tap to rename), meta, and the connecting banner.
+    /// Board title block, centered over the visible canvas (between the sidebar and the panel):
+    /// path, title (tap to rename), meta, and the connecting banner.
     private var header: some View {
-        VStack(alignment: .leading, spacing: metrics.spacing.xs) {
+        VStack(alignment: .center, spacing: metrics.spacing.xs) {
             Breadcrumb(board: board, select: actions.select, includeSelf: true)
                 .fixedSize(horizontal: DeviceClass.current != .phone, vertical: true)
+                .defaultScrollAnchor(.center, for: .alignment)
             titleView
             if let meta = headerMeta {
                 Text(meta)
@@ -211,7 +214,8 @@ struct BoardCanvasScreen: View {
                 connectBanner(from: card)
             }
         }
-        .padding(.trailing, 12)
+        .multilineTextAlignment(.center)
+        .padding(.horizontal, 12)
         .padding(.bottom, metrics.spacing.xs)
         // Paper behind the block with a soft bottom edge, so cards scrolled under it stay out of the way.
         .background(alignment: .top) {
@@ -220,15 +224,14 @@ struct BoardCanvasScreen: View {
                 LinearGradient(colors: [Palette.paper, Palette.paper.opacity(0)], startPoint: .top, endPoint: .bottom)
                     .frame(height: 24)
             }
-            .padding(.leading, -12)
             .padding(.top, -metrics.spacing.m)
             .padding(.bottom, -24)
             .ignoresSafeArea(edges: .top)
             .allowsHitTesting(false)
         }
-        .padding(.leading, metrics.margin + viewport.insets.leading)
+        .padding(.horizontal, metrics.margin)
         .padding(.top, metrics.spacing.m)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .uncovered(sidebar: chrome.sidebar, panel: viewport.panelFrame)
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
             if !viewport.userMoved { viewport.titleHeight = height }
         }
@@ -250,7 +253,7 @@ struct BoardCanvasScreen: View {
                 .onAppear { titleFocused = true }
                 .padding(.bottom, metrics.spacing.xxs)
                 .overlay(alignment: .bottom) { Rectangle().fill(Palette.ink).frame(height: 1) }
-                .frame(minWidth: 200, maxWidth: 520, alignment: .leading)
+                .frame(minWidth: 200, maxWidth: 520, alignment: .center)
                 .fixedSize(horizontal: false, vertical: true)
         } else {
             Button { renamingTitle = true } label: {
@@ -258,7 +261,7 @@ struct BoardCanvasScreen: View {
                     .typed(.display)
                     .foregroundStyle(board.title.isEmpty ? Palette.ink3 : Palette.ink)
                     .lineLimit(2)
-                    .multilineTextAlignment(.leading)
+                    .multilineTextAlignment(.center)
             }
             .buttonStyle(.plain)
             .help("이름 변경")
@@ -297,7 +300,7 @@ struct BoardCanvasScreen: View {
     }
 
     private func connectBanner(from card: CanvasCard) -> some View {
-        VStack(alignment: .leading, spacing: metrics.spacing.xs) {
+        VStack(alignment: .center, spacing: metrics.spacing.xs) {
             HStack(alignment: .firstTextBaseline, spacing: metrics.spacing.m) {
                 Text("‘\(card.trayTitle)’에서 이을 카드를 누르세요")
                     .typed(.meta)
@@ -340,7 +343,19 @@ struct BoardCanvasScreen: View {
             .frame(maxWidth: 720)
             .padding(.bottom, metrics.spacing.m)
             .padding(.horizontal, metrics.margin)
+            .uncovered(sidebar: chrome.sidebar, panel: viewport.panelFrame)
         }
+    }
+
+    /// Zoom readout and view commands, bottom-right of the visible canvas. Steps aside while the tray is open.
+    private var zoomControl: some View {
+        ZoomControl(viewport: viewport, content: contentBounds, fitAll: fitAllContent, recenter: recenterOnContent)
+            .padding(.trailing, metrics.margin)
+            .padding(.bottom, metrics.spacing.m + (DeviceClass.current == .phone ? 0 : (metrics.minHitTarget - (DeviceClass.current == .mac ? 26 : 36)) / 2))
+            .uncovered(sidebar: chrome.sidebar, panel: viewport.panelFrame, alignment: .trailing)
+            .opacity(trayOpen && !trayCards.isEmpty ? 0 : 1)
+            .allowsHitTesting(!(trayOpen && !trayCards.isEmpty))
+            .animation(Motion.quick, value: trayOpen)
     }
 
     private func trayStrip(_ tray: [CanvasCard]) -> some View {
@@ -450,7 +465,7 @@ struct BoardCanvasScreen: View {
     /// The ellipsis menu: view commands, then the board's own menu.
     @ViewBuilder
     private var moreMenuItems: some View {
-        Button("내용에 맞추기", systemImage: "scope") { centerOnContent() }
+        Button("전체 보기", systemImage: "arrow.up.left.and.arrow.down.right") { fitAllContent() }
             .help("내용이 있는 곳으로 이동 (⌘0)")
         Button("로컬 그래프", systemImage: "point.3.connected.trianglepath.dotted") { localGraphOpen = true }
             .help("이 보드와 가까운 보드 (⇧⌘G)")
@@ -488,7 +503,7 @@ struct BoardCanvasScreen: View {
         CanvasCommands(
             zoomIn: { viewport.zoomRequest = min(CanvasViewport.maxZoom, viewport.zoom * 1.25) },
             zoomOut: { viewport.zoomRequest = max(CanvasViewport.minZoom, viewport.zoom / 1.25) },
-            fit: { centerOnContent() },
+            fit: { fitAllContent() },
             togglePanel: { withAnimation(Motion.standard) { panelOpen.toggle() } },
             localGraph: { localGraphOpen = true },
             togglePen: canWrite ? { withAnimation(Motion.standard) { penPalette.toggle() } } : nil,
@@ -850,7 +865,37 @@ struct BoardCanvasScreen: View {
         if !viewport.userMoved && !openedOnFocus { centerOnContent() }
     }
 
+    /// World bounds of every placed card, or `nil` on an empty board.
+    private var contentBounds: CGRect? {
+        let frames = placedCards.map(\.frame)
+        guard let first = frames.first else { return nil }
+        return frames.dropFirst().reduce(first) { $0.union($1) }
+    }
+
+    /// "전체 보기" (⌘0): everything on the board at once, however small that makes it (down to 20%).
+    private func fitAllContent() {
+        viewport.userMoved = true
+        guard let bounds = contentBounds else {
+            viewport.fitFloor = nil
+            viewport.zoomRequest = 1
+            viewport.centerRequest = .zero
+            return
+        }
+        viewport.fitFloor = CanvasViewport.minZoom
+        viewport.fitRequest = bounds.size
+        viewport.centerRequest = CGPoint(x: bounds.midX, y: bounds.midY)
+    }
+
+    /// "가운데로": back to the middle of the content at the current zoom.
+    private func recenterOnContent() {
+        viewport.userMoved = true
+        let bounds = contentBounds
+        viewport.centerRequest = bounds.map { CGPoint(x: $0.midX, y: $0.midY) } ?? .zero
+    }
+
+    /// The opening view: everything if it is readable, else the latest work.
     private func centerOnContent() {
+        viewport.fitFloor = nil
         let frames = placedCards.map(\.frame)
         guard let first = frames.first else {
             viewport.centerRequest = .zero
