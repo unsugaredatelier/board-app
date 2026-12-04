@@ -41,5 +41,11 @@ for spec in "iPhone 1[0-9] Pro$|iphone" "iPad Pro 13|ipad"; do
   done
   xcrun simctl shutdown "$udid" || true
 done
+# Crash reports of the app, if it died during a run.
+mkdir -p "$OUT/crashes"
+find ~/Library/Logs/DiagnosticReports -name '*Board*' -newer "$OUT" -exec cp {} "$OUT/crashes/" \; 2>/dev/null
+for r in build/*.xcresult; do
+  xcrun xcresulttool get test-results tests --path "$r" 2>/dev/null | head -c 20000 > "$OUT/crashes/$(basename "$r" .xcresult)-tests.json" || true
+done
 find "$OUT" -type f | sort
 exit 0
