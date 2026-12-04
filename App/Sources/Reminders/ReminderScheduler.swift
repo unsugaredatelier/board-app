@@ -66,7 +66,7 @@ final class ReminderScheduler: NSObject {
                   event.type == .import, event.endDate != nil, event.succeeded else { return }
             MainActor.assumeIsolated { self?.setNeedsReschedule() }
         })
-        setNeedsReschedule(after: 0)
+        setNeedsReschedule(after: .zero)
     }
 
     /// Plans again shortly; bursts of saves collapse into one run.
@@ -89,7 +89,7 @@ final class ReminderScheduler: NSObject {
         }
         let status = await center.notificationSettings().authorizationStatus
         authorization = status
-        setNeedsReschedule(after: 0)
+        setNeedsReschedule(after: .zero)
         return Self.allows(status)
     }
 
@@ -206,7 +206,7 @@ final class ReminderScheduler: NSObject {
             // Like "이것만 완료": subtasks stay open. A repeating task moves to its next occurrence.
             store.complete(task, includingSubtasks: false)
             try? store.save()
-            setNeedsReschedule(after: 0)
+            setNeedsReschedule(after: .zero)
         case ID.snooze:
             let content = UNMutableNotificationContent()
             content.title = title
