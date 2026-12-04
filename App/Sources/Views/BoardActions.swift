@@ -28,6 +28,8 @@ struct BoardActions {
     var toggleTask: (Board) -> Void
     /// Shows the task list, the calendar, the graph or a board.
     var show: (Destination) -> Void = { _ in }
+    /// iPad: shows or hides the sidebar (the system toggle is replaced by ours so it never goes missing).
+    var toggleSidebar: () -> Void = {}
 }
 
 /// What the open board's canvas can do from the menu bar and the iPad keyboard menu.
@@ -113,6 +115,11 @@ struct BoardCommands: Commands {
             Button("그래프") { actions?.show(.graph) }
                 .keyboardShortcut("3")
                 .disabled(actions == nil)
+            #if os(iOS)
+            Button("사이드바 보기/숨기기") { actions?.toggleSidebar() }
+                .keyboardShortcut("s", modifiers: [.command, .control])
+                .disabled(actions == nil)
+            #endif
             Divider()
             Button("확대") { canvas?.zoomIn() }
                 .keyboardShortcut("=")

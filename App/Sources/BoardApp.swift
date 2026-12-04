@@ -45,7 +45,12 @@ struct BoardApp: App {
             .onChange(of: sync.importCount) { repairTree() }
         }
         .modelContainer(container)
-        .commands { BoardCommands() }
+        .commands {
+            #if os(macOS)
+            SidebarCommands()
+            #endif
+            BoardCommands()
+        }
         .onChange(of: scenePhase) { _, phase in
             // Leaving the app: write everything now; iOS may end the process without warning.
             if phase != .active { try? container.mainContext.save() }

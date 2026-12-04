@@ -56,6 +56,15 @@ struct Sidebar: View {
         .listStyle(.sidebar)
         .navigationTitle("보드")
         .toolbar {
+            #if os(iOS)
+            if DeviceClass.current == .pad {
+                // Replaces the system toggle, which could go missing once the sidebar was hidden.
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("사이드바 숨기기", systemImage: "sidebar.left") { actions.toggleSidebar() }
+                        .help("사이드바 숨기기 (⌃⌘S)")
+                }
+            }
+            #endif
             ToolbarItem(placement: .primaryAction) {
                 if DeviceClass.current == .phone {
                     Menu {
