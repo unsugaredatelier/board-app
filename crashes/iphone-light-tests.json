@@ -1,0 +1,59 @@
+{
+  "devices" : [
+    {
+      "architecture" : "arm64",
+      "deviceId" : "C63527D5-E40A-4625-BBF1-1DD8637CF522",
+      "deviceName" : "iPhone 16 Pro",
+      "modelName" : "iPhone 16 Pro",
+      "osBuildNumber" : "23C54",
+      "osVersion" : "26.2",
+      "platform" : "iOS Simulator"
+    }
+  ],
+  "testNodes" : [
+    {
+      "children" : [
+        {
+          "children" : [
+            {
+              "children" : [
+                {
+                  "children" : [
+                    {
+                      "name" : "Multiple Runtime Warnings",
+                      "nodeType" : "Runtime Warning"
+                    }
+                  ],
+                  "duration" : "3m 39s",
+                  "durationInSeconds" : 219.2468249797821,
+                  "name" : "testPersonaJourney()",
+                  "nodeIdentifier" : "PersonaUsabilityTests/testPersonaJourney()",
+                  "nodeIdentifierURL" : "test://com.apple.xcode/BoardApp/BoardAppUITests/PersonaUsabilityTests/testPersonaJourney",
+                  "nodeType" : "Test Case",
+                  "result" : "Passed"
+                }
+              ],
+              "name" : "PersonaUsabilityTests",
+              "nodeIdentifierURL" : "test://com.apple.xcode/BoardApp/BoardAppUITests/PersonaUsabilityTests",
+              "nodeType" : "Test Suite",
+              "result" : "Passed"
+            }
+          ],
+          "name" : "BoardAppUITests",
+          "nodeIdentifierURL" : "test://com.apple.xcode/BoardApp/BoardAppUITests",
+          "nodeType" : "UI test bundle",
+          "result" : "Passed"
+        }
+      ],
+      "name" : "BoardApp",
+      "nodeType" : "Test Plan",
+      "result" : "Passed"
+    }
+  ],
+  "testPlanConfigurations" : [
+    {
+      "configurationId" : "1",
+      "configurationName" : "Test Scheme Action"
+    }
+  ]
+}
