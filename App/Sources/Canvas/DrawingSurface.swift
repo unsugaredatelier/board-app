@@ -10,7 +10,9 @@ import UIKit
 struct DrawingSurface: UIViewRepresentable {
     let board: Board
     let viewport: CanvasViewport
-    /// False while a text field on a card is being edited, so the tool picker steps aside.
+    /// The pen palette (system PKToolPicker, the same one as Notes) is on, and no card text is
+    /// being edited. iPad: Pencil writes either way, the palette only picks the tool. iPhone has
+    /// no Pencil, so a finger writes only while this is on; two fingers still pan and zoom.
     let isActive: Bool
     /// A finger tap on empty canvas.
     var onBackgroundTap: () -> Void = {}
@@ -48,6 +50,8 @@ struct DrawingSurface: UIViewRepresentable {
         canvas.addGestureRecognizer(tap)
 
         let picker = PKToolPicker()
+        // Remember the chosen tool, width and colour across boards and launches, like Notes.
+        picker.stateAutosaveName = "board.pen"
         picker.addObserver(canvas)
         context.coordinator.toolPicker = picker
         return canvas
@@ -69,10 +73,15 @@ struct DrawingSurface: UIViewRepresentable {
             coordinator.zoom(to: zoom)
         }
 
-        let showPicker = isActive && UIDevice.current.userInterfaceIdiom == .pad
+        let showPicker = isActive
+        if UIDevice.current.userInterfaceIdiom == .phone {
+            canvas.drawingPolicy = showPicker ? .anyInput : .pencilOnly
+        }
         coordinator.toolPicker?.setVisible(showPicker, forFirstResponder: canvas)
         if showPicker, !canvas.isFirstResponder {
             DispatchQueue.main.async { canvas.becomeFirstResponder() }
+        } else if !showPicker, canvas.isFirstResponder {
+            DispatchQueue.main.async { canvas.resignFirstResponder() }
         }
     }
 
@@ -167,9 +176,20 @@ struct DrawingSurface: UIViewRepresentable {
             guard let opening = settling else { return }
             settledLayout = layout
             isApplying = true
-            if let fit = opening.fit { canvas.setZoomScale(viewport.fittingZoom(fit), animated: false) }
-            viewport.zoom = canvas.zoomScale
-            canvas.setContentOffset(viewport.offset(centering: opening.target), animated: animated)
+            if animated, let fit = opening.fit {
+                // "전체 보기" and the like: glide zoom and position together.
+                let scale = viewport.fittingZoom(fit)
+                viewport.zoom = scale
+                let offset = viewport.offset(centering: opening.target)
+                UIView.animate(withDuration: 0.32, delay: 0, options: [.curveEaseInOut, .allowUserInteraction]) {
+                    canvas.zoomScale = scale
+                    canvas.contentOffset = offset
+                }
+            } else {
+                if let fit = opening.fit { canvas.setZoomScale(viewport.fittingZoom(fit), animated: false) }
+                viewport.zoom = canvas.zoomScale
+                canvas.setContentOffset(viewport.offset(centering: opening.target), animated: animated)
+            }
             isApplying = false
             hasCentered = true
         }

@@ -27,6 +27,10 @@ struct GraphView: View {
     @AppStorage("graph.hiddenCategories") private var hiddenCategoriesRaw = ""
     @State private var graphState = ForceDirectedGraphState(initialIsRunning: true)
     @State private var selected: UUID?
+    /// Pointer hover (Mac, iPad with a pointer): the node and its form+label box.
+    @State private var hovered: GraphHitTarget?
+    /// Dynamic Type factor for the `caption` labels, to size their hit boxes.
+    @ScaledMetric(relativeTo: .caption) private var captionScale: CGFloat = 1
 
 
     private var hiddenCategories: Set<BoardCategory> {
@@ -65,7 +69,7 @@ struct GraphView: View {
                                 .foregroundStyle(node.fill)
                                 .stroke(node.stroke, StrokeStyle(lineWidth: node.strokeWidth))
                                 .annotation("\(node.id)", alignment: .leading,
-                                            offset: CGVector(dx: node.radius + 4, dy: 0)) {
+                                            offset: CGVector(dx: node.radius + Self.labelGap, dy: 0)) {
                                     // Rasterised once per node by Grape, so it only depends on static data.
                                     Text(node.title)
                                         .typed(.caption)
@@ -85,16 +89,39 @@ struct GraphView: View {
                         .position(direction: .y, targetOnDirection: .constant(0), strength: .constant(0.04))
                     }
                     .graphOverlay { proxy in
-                        Rectangle()
-                            .fill(.clear)
-                            .contentShape(Rectangle())
-                            .withGraphDragGesture(proxy, of: UUID.self)
-                            .onTapGesture(count: 2) { location in
-                                if let id = proxy.node(of: UUID.self, at: location) { open(id) }
+                        // A node's form and its label are one target (≥ min hit target), for taps,
+                        // double-taps, drags and pointer hover alike.
+                        let tester = hitTester(proxy, model: model)
+                        ZStack(alignment: .topLeading) {
+                            if let hovered {
+                                RoundedRectangle(cornerRadius: metrics.rowRadius, style: .continuous)
+                                    .fill(Palette.fill)
+                                    .frame(width: hovered.rect.width, height: hovered.rect.height)
+                                    .offset(x: hovered.rect.minX, y: hovered.rect.minY)
+                                    .allowsHitTesting(false)
+                                    .transition(.opacity)
                             }
-                            .withGraphTapGesture(proxy, of: UUID.self) { id in
-                                withAnimation(Motion.respecting(reduceMotion, Motion.standard)) { selected = id }
-                            }
+                            Rectangle()
+                                .fill(.clear)
+                                .contentShape(Rectangle())
+                                .modifier(GraphNodeDrag(proxy: proxy, tester: tester) { setHover(nil) })
+                                .onTapGesture(count: 2) { location in
+                                    if let target = tester.target(at: location) { open(target.id) }
+                                }
+                                .onTapGesture { location in
+                                    guard let target = tester.target(at: location) else { return }
+                                    withAnimation(Motion.respecting(reduceMotion, Motion.standard)) { selected = target.id }
+                                }
+                                .onContinuousHover { phase in
+                                    switch phase {
+                                    case .active(let location): setHover(tester.target(at: location))
+                                    case .ended: setHover(nil)
+                                    }
+                                }
+                                #if os(macOS)
+                                .pointerStyle(hovered == nil ? nil : .link)
+                                #endif
+                        }
                     }
                     .ignoresSafeArea(edges: .bottom)
                 }
@@ -264,6 +291,27 @@ struct GraphView: View {
         }
     }
 
+    /// Space between a node's form and its label.
+    private static let labelGap: CGFloat = 4
+
+    private func hitTester(_ proxy: GraphProxy, model: Model) -> GraphHitTester {
+        var geometry: [UUID: GraphHitTester.Geometry] = [:]
+        for node in model.nodes {
+            geometry[node.id] = .init(radius: node.drawnSize.width / 2, labelSize: node.labelSize)
+        }
+        return GraphHitTester(proxy: proxy, geometry: geometry,
+                              minHit: metrics.minHitTarget, labelGap: Self.labelGap)
+    }
+
+    private func setHover(_ target: GraphHitTarget?) {
+        guard target != hovered else { return }
+        if target?.id == hovered?.id {
+            hovered = target
+        } else {
+            withAnimation(Motion.respecting(reduceMotion, Motion.quick)) { hovered = target }
+        }
+    }
+
     private func open(_ id: UUID) {
         if focus != nil { dismiss() }
         actions.select(id)
@@ -333,6 +381,8 @@ struct GraphView: View {
         /// The local graph's own board; drawn label in `ink`.
         let isFocus: Bool
         let completed: Bool
+        /// The label as drawn, for the node's hit box.
+        let labelSize: CGSize
 
         var shape: AnyShape {
             switch form {
@@ -385,7 +435,10 @@ struct GraphView: View {
             degree[link.to, default: 0] += 1
         }
 
-        let emphasis = selected.flatMap { ids.contains($0) ? $0 : nil } ?? focus
+        // Selection wins; otherwise pointer hover previews a node's neighbours.
+        let emphasis = selected.flatMap { ids.contains($0) ? $0 : nil }
+            ?? hovered.flatMap { ids.contains($0.id) ? $0.id : nil }
+            ?? focus
         var neighbours: Set<UUID> = []
         if let emphasis {
             neighbours.insert(emphasis)
@@ -395,6 +448,7 @@ struct GraphView: View {
             }
         }
         let minHit: CGFloat = metrics.minHitTarget * 0.4
+        let labelFontSize = TextRole.caption.spec.size * captionScale
 
         let nodes = visible.map { board -> Node in
             let d = Double(degree[board.id] ?? 0)
@@ -422,7 +476,8 @@ struct GraphView: View {
                 strokeWidth: style.strokeWidth,
                 hitRadius: max(radius + 4, minHit),
                 isFocus: board.id == focus,
-                completed: board.isCompleted
+                completed: board.isCompleted,
+                labelSize: GraphLabelMetrics.size(of: board.displayTitle, fontSize: labelFontSize)
             )
         }
         return Model(nodes: nodes, links: links, emphasis: emphasis)

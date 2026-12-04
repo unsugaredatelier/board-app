@@ -19,7 +19,9 @@ struct RootView: View {
 
     @Query(filter: plainBoards, sort: sidebarOrder) private var boards: [Board]
 
-    @State private var columns: NavigationSplitViewVisibility = DemoData.isEnabled ? .all : .automatic
+    /// iPad starts with the sidebar shown and only ever switches between `.all` and `.detailOnly`,
+    /// so our own toggle always knows whether the sidebar is out.
+    @State private var columns: NavigationSplitViewVisibility = DemoData.isEnabled || DeviceClass.current == .pad ? .all : .automatic
     @State private var destination: Destination?
     /// The open board, if a board is open.
     private var selection: UUID? {
@@ -60,28 +62,23 @@ struct RootView: View {
             }
             .searchable(text: $searchText, placement: .sidebar, prompt: "전체 검색")
                 .navigationSplitViewColumnWidth(min: 220, ideal: max(metrics.sidebarWidth, 220), max: 380)
+                #if os(iOS)
+                // iPad: the system toggle could vanish once the sidebar was hidden. Ours stays put.
+                .toolbar(removing: DeviceClass.current == .pad ? .sidebarToggle : nil)
+                #endif
         } detail: {
-            if destination == .tasks {
-                TaskListView(actions: actions)
-            } else if destination == .calendar {
-                CalendarView(actions: actions)
-            } else if destination == .graph {
-                GraphView(actions: actions)
-            } else if let board = selectedBoard {
-                BoardCanvasScreen(board: board, actions: actions)
-                    .id(board.id)
-            } else {
-                // Text-only empty state on paper, left-aligned at the content column.
-                EmptyNote(
-                    title: "보드를 선택하세요",
-                    message: "사이드바에서 보드를 고르거나 새로 만드세요.",
-                    actionTitle: "새 보드"
-                ) {
-                    actions.newBoard(nil)
+            detail
+                #if os(iOS)
+                .toolbar {
+                    if DeviceClass.current == .pad, columns == .detailOnly {
+                        ToolbarItem(placement: .topBarLeading) {
+                            Button("사이드바 보기", systemImage: "sidebar.left") { toggleSidebar() }
+                                .help("사이드바 보기 (⌃⌘S)")
+                        }
+                    }
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                .background(Palette.paper)
-            }
+                .overlay(alignment: .leading) { sidebarEdgeSwipe }
+                #endif
         }
         .navigationSplitViewStyle(.balanced)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { windowWidth = $0 }
@@ -159,6 +156,50 @@ struct RootView: View {
         }
     }
 
+    private func toggleSidebar() {
+        withAnimation(Motion.standard) { columns = columns == .detailOnly ? .all : .detailOnly }
+    }
+
+    /// iPad: a swipe in from the left edge brings the hidden sidebar back.
+    @ViewBuilder
+    private var sidebarEdgeSwipe: some View {
+        if DeviceClass.current == .pad, columns == .detailOnly {
+            Color.clear
+                .frame(width: 16)
+                .contentShape(Rectangle())
+                .gesture(DragGesture(minimumDistance: 12).onEnded { value in
+                    if value.translation.width > 40 { toggleSidebar() }
+                })
+                .ignoresSafeArea()
+                .accessibilityHidden(true)
+        }
+    }
+
+    @ViewBuilder
+    private var detail: some View {
+            if destination == .tasks {
+                TaskListView(actions: actions)
+            } else if destination == .calendar {
+                CalendarView(actions: actions)
+            } else if destination == .graph {
+                GraphView(actions: actions)
+            } else if let board = selectedBoard {
+                BoardCanvasScreen(board: board, actions: actions)
+                    .id(board.id)
+            } else {
+                // Text-only empty state on paper, left-aligned at the content column.
+                EmptyNote(
+                    title: "보드를 선택하세요",
+                    message: "사이드바에서 보드를 고르거나 새로 만드세요.",
+                    actionTitle: "새 보드"
+                ) {
+                    actions.newBoard(nil)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .background(Palette.paper)
+            }
+    }
+
     // MARK: Actions
 
     private var actions: BoardActions {
@@ -210,7 +251,8 @@ struct RootView: View {
                     complete(task, includingSubtasks: false)
                 }
             },
-            show: { destination = $0 }
+            show: { destination = $0 },
+            toggleSidebar: { toggleSidebar() }
         )
     }
 

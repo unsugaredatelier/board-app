@@ -56,6 +56,15 @@ struct Sidebar: View {
         .listStyle(.sidebar)
         .navigationTitle("보드")
         .toolbar {
+            #if os(iOS)
+            if DeviceClass.current == .pad {
+                // Replaces the system toggle, which could go missing once the sidebar was hidden.
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("사이드바 숨기기", systemImage: "sidebar.left") { actions.toggleSidebar() }
+                        .help("사이드바 숨기기 (⌃⌘S)")
+                }
+            }
+            #endif
             ToolbarItem(placement: .primaryAction) {
                 if DeviceClass.current == .phone {
                     Menu {
@@ -108,7 +117,8 @@ private struct CategoryHeader: View {
             #if !os(iOS)
             addButton.opacity(hovering ? 1 : 0)
             #else
-            if DeviceClass.current == .pad { addButton.opacity(hovering ? 1 : 0.0) }
+            // iPad: always there, so a finger can add a board (hover only exists with a Pencil or pointer).
+            if DeviceClass.current == .pad { addButton }
             #endif
         }
         .padding(.top, metrics.spacing.l)
@@ -119,12 +129,13 @@ private struct CategoryHeader: View {
     }
 
     private var addButton: some View {
-        Button(action: add) {
+        let pad = DeviceClass.current == .pad
+        return Button(action: add) {
             Image(systemName: "plus")
-                .font(.system(size: 12, weight: .medium))
+                .font(.system(size: pad ? 14 : 12, weight: .medium))
                 .foregroundStyle(hovering ? Palette.accent : Palette.ink3)
-                .frame(width: 20, height: 20)
-                .contentShape(Rectangle())
+                .frame(width: pad ? 36 : 20, height: pad ? 28 : 20)
+                .contentShape(Rectangle().inset(by: pad ? -8 : 0))
         }
         .buttonStyle(.plain)
         .help("\(category.displayName)에 새 보드")
@@ -248,18 +259,36 @@ struct SidebarNode: View {
 
 struct SyncStatusBadge: View {
     let sync: SyncMonitor
+    @State private var showingDetails = false
 
     var body: some View {
-        HStack(spacing: 6) {
-            Image(systemName: symbol)
-            Text(sync.summary)
-                .lineLimit(1)
-                .truncationMode(.middle)
-            Spacer(minLength: 0)
+        Button {
+            if sync.issue != nil { showingDetails = true }
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: symbol)
+                Text(sync.summary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Spacer(minLength: 0)
+                if sync.issue != nil {
+                    Image(systemName: "info.circle")
+                }
+            }
+            .typed(.caption)
+            .foregroundStyle(isFailed ? Palette.accent : Palette.ink3)
+            .contentShape(Rectangle())
         }
-        .typed(.caption)
-        .foregroundStyle(isFailed ? Palette.accent : Palette.ink3)
+        .buttonStyle(.plain)
+        .disabled(sync.issue == nil)
         .accessibilityElement(children: .combine)
+        .accessibilityHint(sync.issue != nil ? "자세히 보기" : "")
+        .popover(isPresented: $showingDetails, arrowEdge: .top) {
+            if let issue = sync.issue {
+                SyncIssueDetails(issue: issue)
+                    .presentationDetents([.medium, .large])
+            }
+        }
     }
 
     private var isFailed: Bool {
@@ -271,8 +300,56 @@ struct SyncStatusBadge: View {
         case .idle: "icloud"
         case .syncing: "arrow.triangle.2.circlepath.icloud"
         case .succeeded: "checkmark.icloud"
+        case .waiting: "icloud.slash"
         case .failed: "exclamationmark.icloud"
         }
     }
+}
 
+/// What a sync problem means and what to do, with CloudKit's own detail to copy for the developer.
+private struct SyncIssueDetails: View {
+    let issue: SyncIssue
+    @State private var copied = false
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                Text(issue.message)
+                    .typed(.title)
+                    .foregroundStyle(Palette.ink)
+                Text(issue.advice)
+                    .typed(.row)
+                    .foregroundStyle(Palette.ink2)
+                    .fixedSize(horizontal: false, vertical: true)
+                Hairline()
+                Text("자세한 내용")
+                    .typed(.label)
+                    .foregroundStyle(Palette.ink3)
+                Text(issue.detail)
+                    .font(.system(.caption, design: .monospaced))
+                    .foregroundStyle(Palette.ink2)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button(copied ? "복사했어요" : "자세한 내용 복사", systemImage: copied ? "checkmark" : "doc.on.doc") {
+                    copy(issue.detail)
+                    copied = true
+                }
+                .typed(.button)
+                .foregroundStyle(Palette.ink)
+            }
+            .padding(20)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .frame(idealWidth: 360, maxWidth: 420, idealHeight: 320)
+        .background(Palette.surface)
+    }
+
+    private func copy(_ text: String) {
+        #if os(macOS)
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        #else
+        UIPasteboard.general.string = text
+        #endif
+    }
 }
