@@ -38,6 +38,7 @@ struct DrawingSurface: UIViewRepresentable {
         context.coordinator.canvas = canvas
         context.coordinator.showDrawing(context.coordinator.loadDrawing())
         context.coordinator.observeAppLifecycle()
+        context.coordinator.observeTextEditing()
         canvas.delegate = context.coordinator
         canvas.onLayout = { [weak coordinator = context.coordinator] in
             coordinator?.publish()
@@ -78,8 +79,14 @@ struct DrawingSurface: UIViewRepresentable {
             canvas.drawingPolicy = showPicker ? .anyInput : .pencilOnly
         }
         coordinator.toolPicker?.setVisible(showPicker, forFirstResponder: canvas)
-        if showPicker, !canvas.isFirstResponder {
-            DispatchQueue.main.async { canvas.becomeFirstResponder() }
+        // The palette shows only while the canvas is first responder, but the canvas must never take
+        // focus from a text field (the panel's quick input, the title, search): that closed the
+        // keyboard the moment it opened. So claim focus only when the palette is switched on, and
+        // again once typing ends elsewhere; never on an ordinary update.
+        let wasActive = coordinator.isActive
+        coordinator.isActive = showPicker
+        if showPicker, !wasActive {
+            DispatchQueue.main.async { coordinator.claimFocusIfFree() }
         } else if !showPicker, canvas.isFirstResponder {
             DispatchQueue.main.async { canvas.resignFirstResponder() }
         }
@@ -149,6 +156,30 @@ struct DrawingSurface: UIViewRepresentable {
 
         deinit {
             for observer in observers { NotificationCenter.default.removeObserver(observer) }
+        }
+
+        /// The pen palette is meant to be showing (see `DrawingSurface.isActive`).
+        var isActive = false
+
+        /// Makes the canvas first responder so the palette shows, unless someone is typing.
+        func claimFocusIfFree() {
+            guard isActive, let canvas, canvas.window != nil, !canvas.isFirstResponder else { return }
+            if let responder = UIResponder.current, responder !== canvas, responder is UIKeyInput { return }
+            canvas.becomeFirstResponder()
+        }
+
+        /// When a text field or view stops editing (keyboard closed, or focus moved), bring the
+        /// palette back if nothing else took the focus.
+        func observeTextEditing() {
+            let center = NotificationCenter.default
+            for name in [UITextField.textDidEndEditingNotification, UITextView.textDidEndEditingNotification] {
+                observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                    // Let a field that is taking over the focus finish becoming first responder.
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                        MainActor.assumeIsolated { self?.claimFocusIfFree() }
+                    }
+                })
+            }
         }
 
         /// The opening view, re-applied while layout settles (sidebar, panel, toolbar) until the user moves the board.
@@ -299,6 +330,20 @@ final class LayoutReportingCanvas: PKCanvasView {
         super.layoutSubviews()
         onLayout?()
     }
+}
+
+@MainActor
+extension UIResponder {
+    private static weak var found: UIResponder?
+
+    /// The current first responder, found by sending an action to nil (UIKit routes it there).
+    static var current: UIResponder? {
+        found = nil
+        UIApplication.shared.sendAction(#selector(reportAsFirstResponder), to: nil, from: nil, for: nil)
+        return found
+    }
+
+    @objc private func reportAsFirstResponder() { UIResponder.found = self }
 }
 
 #elseif os(macOS)
