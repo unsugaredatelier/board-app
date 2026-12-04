@@ -172,7 +172,7 @@ final class ScheduleTests: XCTestCase {
 
     func testRepeatingTaskAdvancesDueDate() {
         let due = cal.at(2026, 12, 1)
-        XCTAssertEqual(TaskRules.nextDueDate(current: due, recurrence: Recurrence(frequency: .daily), calendar: cal), cal.at(2026, 12, 2))
+        XCTAssertEqual(TaskRules.nextDueDate(current: due, recurrence: Recurrence(frequency: .daily), now: due, calendar: cal), cal.at(2026, 12, 2))
         XCTAssertNil(TaskRules.nextDueDate(current: due, recurrence: nil, calendar: cal))
     }
 
