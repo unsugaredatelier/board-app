@@ -35,8 +35,17 @@ struct BoardCanvasScreen: View {
     /// The canvas title is being renamed in place.
     @State private var renamingTitle = false
     @FocusState private var titleFocused: Bool
-    /// iPad: whether the Pencil tool palette is showing. Writing with the Pencil works either way.
-    @AppStorage("pen.palette") private var penPalette = false
+    /// iPad: whether the pen palette is showing (on by default, like Notes). Writing with the Pencil works either way.
+    @AppStorage("pen.palette.shown") private var padPenPalette = true
+    /// iPhone: finger-writing mode with the palette. Off on every open, so fingers scroll by default.
+    @State private var phonePen = false
+    private var penPalette: Bool {
+        get { DeviceClass.current == .phone ? phonePen : padPenPalette }
+        nonmutating set {
+            if DeviceClass.current == .phone { phonePen = newValue } else { padPenPalette = newValue }
+        }
+    }
+    private var canWrite: Bool { DeviceClass.current != .mac }
     @Environment(CanvasFocus.self) private var focus
     @Environment(ChromeLayout.self) private var chrome
 
@@ -96,6 +105,8 @@ struct BoardCanvasScreen: View {
         #endif
         .toolbar { toolbar }
         #if os(iOS)
+        // iPhone: the pen palette takes the bottom edge; our bottom bar steps aside while writing.
+        .toolbar(DeviceClass.current == .phone && penPalette ? .hidden : .automatic, for: .bottomBar)
         // While a sticky or text card is being typed in, the keyboard covers most of an iPhone:
         // give it a plain way out instead of hunting for empty canvas.
         .toolbar {
@@ -374,6 +385,16 @@ struct BoardCanvasScreen: View {
         #endif
 
         ToolbarItemGroup(placement: .primaryAction) {
+            if canWrite {
+                Button {
+                    withAnimation(Motion.standard) { penPalette.toggle() }
+                } label: {
+                    Label(penPalette ? "펜 도구 숨기기" : "펜 도구",
+                          systemImage: penPalette ? "pencil.tip.crop.circle.fill" : "pencil.tip.crop.circle")
+                }
+                .help("펜·마커·연필·지우개·올가미·자와 색상 (⇧⌘P)")
+                .accessibilityAddTraits(penPalette ? .isSelected : [])
+            }
             if DeviceClass.current != .phone {
                 Menu {
                     addMenuItems
@@ -433,13 +454,6 @@ struct BoardCanvasScreen: View {
             .help("내용이 있는 곳으로 이동 (⌘0)")
         Button("로컬 그래프", systemImage: "point.3.connected.trianglepath.dotted") { localGraphOpen = true }
             .help("이 보드와 가까운 보드 (⇧⌘G)")
-        if DeviceClass.current == .pad {
-            Button(penPalette ? "펜 도구 막대 숨기기" : "펜 도구 막대 보기",
-                   systemImage: penPalette ? "pencil.tip.crop.circle.fill" : "pencil.tip.crop.circle") {
-                withAnimation(Motion.standard) { penPalette.toggle() }
-            }
-            .help("펜 도구 막대 (⇧⌘P). 펜슬로는 언제든 바로 쓸 수 있어요.")
-        }
         if DeviceClass.current == .phone {
             Button("태스크·일정 패널", systemImage: "sidebar.right") { withAnimation(Motion.standard) { panelOpen.toggle() } }
         }
@@ -477,7 +491,7 @@ struct BoardCanvasScreen: View {
             fit: { centerOnContent() },
             togglePanel: { withAnimation(Motion.standard) { panelOpen.toggle() } },
             localGraph: { localGraphOpen = true },
-            togglePen: DeviceClass.current == .pad ? { withAnimation(Motion.standard) { penPalette.toggle() } } : nil,
+            togglePen: canWrite ? { withAnimation(Motion.standard) { penPalette.toggle() } } : nil,
             add: { add($0) },
             addChild: { addChild($0) }
         )
