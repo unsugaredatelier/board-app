@@ -120,7 +120,7 @@ struct BoardCommands: Commands {
             Button("축소") { canvas?.zoomOut() }
                 .keyboardShortcut("-")
                 .disabled(canvas == nil)
-            Button("내용에 맞추기") { canvas?.fit() }
+            Button("전체 보기") { canvas?.fit() }
                 .keyboardShortcut("0")
                 .disabled(canvas == nil)
             Divider()

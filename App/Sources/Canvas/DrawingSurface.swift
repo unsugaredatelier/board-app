@@ -167,9 +167,20 @@ struct DrawingSurface: UIViewRepresentable {
             guard let opening = settling else { return }
             settledLayout = layout
             isApplying = true
-            if let fit = opening.fit { canvas.setZoomScale(viewport.fittingZoom(fit), animated: false) }
-            viewport.zoom = canvas.zoomScale
-            canvas.setContentOffset(viewport.offset(centering: opening.target), animated: animated)
+            if animated, let fit = opening.fit {
+                // "전체 보기" and the like: glide zoom and position together.
+                let scale = viewport.fittingZoom(fit)
+                viewport.zoom = scale
+                let offset = viewport.offset(centering: opening.target)
+                UIView.animate(withDuration: 0.32, delay: 0, options: [.curveEaseInOut, .allowUserInteraction]) {
+                    canvas.zoomScale = scale
+                    canvas.contentOffset = offset
+                }
+            } else {
+                if let fit = opening.fit { canvas.setZoomScale(viewport.fittingZoom(fit), animated: false) }
+                viewport.zoom = canvas.zoomScale
+                canvas.setContentOffset(viewport.offset(centering: opening.target), animated: animated)
+            }
             isApplying = false
             hasCentered = true
         }

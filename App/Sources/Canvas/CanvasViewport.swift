@@ -48,6 +48,8 @@ final class CanvasViewport {
     var panelFrame: CGRect = .zero
     /// World size the surface should zoom to fit (never above 100%) with the next center request.
     var fitRequest: CGSize?
+    /// Smallest zoom a fit may use. `nil`: the readable zoom (opening view). "전체 보기" lowers it to `minZoom`.
+    var fitFloor: CGFloat?
     /// The window's chrome; set by the board screen.
     var chrome: ChromeLayout?
     /// A zoom the surface should animate to, keeping the middle of the screen in place, then clear.
@@ -83,7 +85,7 @@ final class CanvasViewport {
         let w = size.width - insets.leading - insets.trailing
         let h = size.height - insets.top - insets.bottom
         guard w > 0, h > 0, fit.width > 0, fit.height > 0 else { return zoom }
-        return min(1, max(Self.readableZoom, rawFittingZoom(fit, w: w, h: h)))
+        return min(1, max(fitFloor ?? Self.readableZoom, rawFittingZoom(fit, w: w, h: h)))
     }
 
     /// Whether `fit` fits on screen at a zoom where text is still readable.
@@ -114,6 +116,14 @@ final class CanvasViewport {
     }
 
     var centerWorld: CGPoint { world(CGPoint(x: size.width / 2, y: size.height / 2)) }
+
+    /// The part of the world not hidden under the sidebar, panel, toolbar or title.
+    var uncoveredWorldRect: CGRect {
+        let topLeft = world(CGPoint(x: insets.leading, y: insets.top))
+        let bottomRight = world(CGPoint(x: size.width - insets.trailing, y: size.height - insets.bottom))
+        return CGRect(x: topLeft.x, y: topLeft.y,
+                      width: max(0, bottomRight.x - topLeft.x), height: max(0, bottomRight.y - topLeft.y))
+    }
 
     /// Content offset that puts `world` in the middle of the screen at the current zoom.
     func offset(centering world: CGPoint) -> CGPoint {

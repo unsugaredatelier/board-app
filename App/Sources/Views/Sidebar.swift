@@ -108,7 +108,8 @@ private struct CategoryHeader: View {
             #if !os(iOS)
             addButton.opacity(hovering ? 1 : 0)
             #else
-            if DeviceClass.current == .pad { addButton.opacity(hovering ? 1 : 0.0) }
+            // iPad: always there, so a finger can add a board (hover only exists with a Pencil or pointer).
+            if DeviceClass.current == .pad { addButton }
             #endif
         }
         .padding(.top, metrics.spacing.l)
@@ -119,12 +120,13 @@ private struct CategoryHeader: View {
     }
 
     private var addButton: some View {
-        Button(action: add) {
+        let pad = DeviceClass.current == .pad
+        return Button(action: add) {
             Image(systemName: "plus")
-                .font(.system(size: 12, weight: .medium))
+                .font(.system(size: pad ? 14 : 12, weight: .medium))
                 .foregroundStyle(hovering ? Palette.accent : Palette.ink3)
-                .frame(width: 20, height: 20)
-                .contentShape(Rectangle())
+                .frame(width: pad ? 36 : 20, height: pad ? 28 : 20)
+                .contentShape(Rectangle().inset(by: pad ? -8 : 0))
         }
         .buttonStyle(.plain)
         .help("\(category.displayName)에 새 보드")
