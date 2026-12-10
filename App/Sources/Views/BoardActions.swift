@@ -116,8 +116,10 @@ struct BoardCommands: Commands {
                 .keyboardShortcut("3")
                 .disabled(actions == nil)
             #if os(iOS)
+            // No ⌃⌘S here: the system's own sidebar command already owns it, and two key commands
+            // with the same keys make UIKit throw while building the menu (the app quit on launch
+            // with a hardware keyboard, or when the on-screen keyboard came up).
             Button("사이드바 보기/숨기기") { actions?.toggleSidebar() }
-                .keyboardShortcut("s", modifiers: [.command, .control])
                 .disabled(actions == nil)
             #endif
             Divider()
