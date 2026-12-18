@@ -28,7 +28,8 @@ if e.get('get-task-allow') or p.get('ProvisionedDevices') or p.get('ProvisionsAl
     sys.exit('Expected an App Store distribution profile')
 if 'iCloud.com.unsugaredatelier.boardapp' not in e.get('com.apple.developer.icloud-container-identifiers',[]):
     sys.exit('Missing iCloud container')
-print(str(uuid.UUID(p['UUID'])).upper())
+uuid.UUID(p['UUID'])
+print(p['UUID'])
 PY
 )
 keychain="$dir/signing.keychain-db"
@@ -41,7 +42,9 @@ security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$pw" "$ke
 security list-keychains -d user -s "$keychain" "$HOME/Library/Keychains/login.keychain-db"
 security find-identity -v -p codesigning "$keychain" | grep -q 'Apple Distribution:' || exit 1
 profiles="$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
-mkdir -p "$profiles"
+legacy="$HOME/Library/MobileDevice/Provisioning Profiles"
+mkdir -p "$profiles" "$legacy"
+cp "$dir/app.mobileprovision" "$legacy/$uuid.mobileprovision"
 cp "$dir/app.mobileprovision" "$profiles/$uuid.mobileprovision"
 printf 'IOS_PROFILE_UUID=%s\n' "$uuid" >> "$GITHUB_ENV"
 buddy=/usr/libexec/PlistBuddy
