@@ -90,7 +90,8 @@ jobs:
         run: |
           if [ "${{ matrix.platform }}" = ios ]; then
             DEST='generic/platform=iOS'
-            SIGN=(CODE_SIGN_STYLE=Manual "CODE_SIGN_IDENTITY=Apple Distribution" "PROVISIONING_PROFILE_SPECIFIER=${IOS_PROFILE_UUID:?}")
+            PROFILE_NAME=$(/usr/libexec/PlistBuddy -c "Print :Name" "$RUNNER_TEMP/board-signing/profile.plist")
+            SIGN=(CODE_SIGN_STYLE=Manual "CODE_SIGN_IDENTITY=Apple Distribution" "PROVISIONING_PROFILE_SPECIFIER=${PROFILE_NAME:?}")
           else
             DEST='generic/platform=macOS'
             SIGN=(-allowProvisioningUpdates -authenticationKeyPath "$RUNNER_TEMP/keys/AuthKey.p8" -authenticationKeyID "$KEY_ID" -authenticationKeyIssuerID "$ISSUER")
@@ -121,6 +122,7 @@ jobs:
           if [ -d "$RUNNER_TEMP/board-signing" ]; then
             security delete-keychain "$RUNNER_TEMP/board-signing/signing.keychain-db" || true
             if [ -n "$IOS_PROFILE_UUID" ]; then
+              rm -f "$HOME/Library/MobileDevice/Provisioning Profiles/$IOS_PROFILE_UUID.mobileprovision"
               rm -f "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles/$IOS_PROFILE_UUID.mobileprovision"
             fi
           fi
