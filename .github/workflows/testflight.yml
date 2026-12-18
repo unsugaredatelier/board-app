@@ -94,7 +94,8 @@ jobs:
             SIGN=(CODE_SIGN_STYLE=Manual "CODE_SIGN_IDENTITY=Apple Distribution" "PROVISIONING_PROFILE_SPECIFIER=${PROFILE_NAME:?}")
           else
             DEST='generic/platform=macOS'
-            SIGN=(-allowProvisioningUpdates -authenticationKeyPath "$RUNNER_TEMP/keys/AuthKey.p8" -authenticationKeyID "$KEY_ID" -authenticationKeyIssuerID "$ISSUER")
+            # Use local signing for the archive and Apple cloud signing at export.
+            SIGN=(CODE_SIGN_STYLE=Automatic CODE_SIGN_IDENTITY=-)
           fi
           xcodebuild archive -project BoardApp.xcodeproj -scheme BoardApp \
             -destination "$DEST" -archivePath "$RUNNER_TEMP/BoardApp.xcarchive" \
