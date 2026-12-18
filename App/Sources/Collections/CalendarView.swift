@@ -21,7 +21,11 @@ struct CalendarView: View {
     @State private var selectedDay = Calendar.current.startOfDay(for: .now)
     @State private var selection: UUID?
     @State private var inspectorOpen = false
-    @State private var importedIDs: Set<String> = []
+    @State private var composing = false
+    @State private var importError: String?
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var availableWidth: CGFloat = 0
     @State private var hovered: UUID?
 
     private let calendar = Calendar.current
@@ -35,15 +39,20 @@ struct CalendarView: View {
 
     var body: some View {
         let grid = monthDays()
-        let items = visibleItems()
+        let items = visibleItems(in: grid)
         let outside = externalEvents(grid)
         Group {
-            if sizeClass == .compact {
+            if sizeClass == .compact || (availableWidth > 0 && availableWidth < 700) {
                 ScrollView {
                     VStack(alignment: .leading, spacing: metrics.spacing.l) {
                         monthHeader(compact: true)
                         MonthGrid(days: grid, month: month, selectedDay: $selectedDay, items: items, external: outside, compact: true)
                             .padding(.horizontal, metrics.spacing.s)
+                            .simultaneousGesture(DragGesture(minimumDistance: 32).onEnded { value in
+                                let delta = value.translation
+                                guard abs(delta.width) > 50, abs(delta.width) > 2 * abs(delta.height) else { return }
+                                shift(delta.width < 0 ? 1 : -1)
+                            })
                         agenda(items, outside, compact: true).padding(.horizontal, metrics.margin)
                     }
                     .padding(.bottom, metrics.spacing.xl)
@@ -68,6 +77,7 @@ struct CalendarView: View {
             }
         }
         .background(Palette.paper)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { availableWidth = $0 }
         .navigationTitle("캘린더")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
@@ -88,10 +98,21 @@ struct CalendarView: View {
                     .background(Palette.surface)
                 }
             }
+            .presentationDetents([.medium, .large])
             .inspectorColumnWidth(min: 280, ideal: 320, max: 420)
         }
+        .onChange(of: inspectorOpen) { _, open in if !open { selection = nil } }
         .onChange(of: selection) { _, new in inspectorOpen = new != nil }
-        .task(id: schedule.count) { importedIDs = (try? store.importedExternalIDs()) ?? [] }
+        .sheet(isPresented: $composing) { EventComposer(day: selectedDay, commit: addEvent) }
+        .onChange(of: scenePhase) { _, phase in if phase == .active { external.refresh() } }
+        .onChange(of: selectedDay) { _, day in
+            if !calendar.isDate(day, equalTo: month, toGranularity: .month),
+               let first = calendar.dateInterval(of: .month, for: day)?.start { month = first }
+            selection = nil
+        }
+        .alert("가져오지 못했어요", isPresented: Binding(get: { importError != nil }, set: { if !$0 { importError = nil } })) {
+            Button("확인", role: .cancel) {}
+        } message: { Text(importError ?? "") }
     }
 
     @ToolbarContentBuilder
@@ -121,7 +142,7 @@ struct CalendarView: View {
             } label: {
                 Label("보기 옵션", systemImage: "line.3.horizontal.decrease.circle")
             }
-            Button("새 일정", systemImage: "plus") { addEvent() }
+            Button("새 일정", systemImage: "plus") { composing = true }
                 .keyboardShortcut("e", modifiers: [.command, .shift])
         }
     }
@@ -135,10 +156,10 @@ struct CalendarView: View {
                 .contentTransition(.numericText())
             Text(verbatim: String(calendar.component(.year, from: month)))
                 .typed(.title)
-                .foregroundStyle(Palette.ink3)
+                .foregroundStyle(Palette.ink2)
                 .contentTransition(.numericText())
         }
-        .animation(Motion.standard, value: month)
+        .animation(Motion.respecting(reduceMotion, Motion.standard), value: month)
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, metrics.margin)
         .padding(.top, compact ? metrics.spacing.s : metrics.spacing.l)
@@ -152,11 +173,17 @@ struct CalendarView: View {
 
     private func agenda(_ items: [Board], _ outside: [ExternalCalendar.Event], compact: Bool) -> some View {
         let dayItems = items.filter { occurs($0, on: selectedDay) }
-            .sorted { sortDate($0) < sortDate($1) }
         let dayOutside = outside.filter { ExternalCalendar.occurs($0, on: selectedDay) }.sorted { $0.start < $1.start }
         return VStack(alignment: .leading, spacing: 0) {
-            agendaHeader
-                .padding(.bottom, metrics.spacing.m)
+            HStack(spacing: metrics.spacing.s) {
+                agendaHeader
+                Button("일정 추가") { composing = true }
+                    .accessibilityIdentifier("calendar.compose")
+                    .buttonStyle(.text(Palette.accent))
+                    .frame(minHeight: metrics.minHitTarget)
+                    .fixedSize()
+            }
+            .padding(.bottom, metrics.spacing.m)
             Rectangle().fill(Palette.hairlineStrong).frame(height: 1)
             if dayItems.isEmpty && dayOutside.isEmpty {
                 Text("일정이 없어요")
@@ -167,7 +194,8 @@ struct CalendarView: View {
             ForEach(dayItems) { item in
                 AgendaLine(item: item, day: selectedDay,
                            showPath: compact || selection == item.id || hovered == item.id,
-                           toggle: actions.toggleTask)
+                           toggle: actions.toggleTask, preview: { selection = item.id },
+                           open: { actions.select(item.id) })
                     .padding(.horizontal, metrics.spacing.s)
                     .background(selection == item.id ? Palette.fill : Color.clear,
                                 in: RoundedRectangle(cornerRadius: metrics.rowRadius, style: .continuous))
@@ -175,8 +203,6 @@ struct CalendarView: View {
                     .onHover { inside in
                         if inside { hovered = item.id } else if hovered == item.id { hovered = nil }
                     }
-                    .onTapGesture(count: 2) { actions.select(item.id) }
-                    .simultaneousGesture(TapGesture().onEnded { selection = item.id })
                     .contextMenu {
                         Button("보드 열기", systemImage: "arrow.up.forward.square") { actions.select(item.id) }
                         Button("이동…", systemImage: "folder") { actions.move(item) }
@@ -226,37 +252,43 @@ struct CalendarView: View {
     /// Copies an outside event into this app as an event board under 잡무. Importing the
     /// same event again opens the board made the first time.
     private func importEvent(_ event: ExternalCalendar.Event) {
-        if let existing = try? store.importedEvent(externalID: event.id) {
-            actions.select(existing.id)
-            return
-        }
-        guard let board = try? store.createFromCollection(title: event.title, role: .event) else { return }
-        board.startDate = event.start
-        board.endDate = event.end
-        board.isAllDay = event.isAllDay
-        board.externalEventID = event.id
-        try? store.save()
-        importedIDs.insert(event.id)
-        actions.select(board.id)
+        do {
+            if let existing = try store.importedEvent(externalID: event.id) {
+                actions.select(existing.id)
+                return
+            }
+            let board = try store.createEvent(title: event.title, start: event.start, end: event.end,
+                                              allDay: event.isAllDay, externalID: event.id)
+            SaveStatus.shared.flush(store)
+            actions.select(board.id)
+        } catch { importError = error.localizedDescription }
     }
 
     /// Outside events, minus the ones already imported (their board shows instead).
     private func externalEvents(_ grid: [Date]) -> [ExternalCalendar.Event] {
         guard showExternal, let first = grid.first, let last = grid.last,
               let end = calendar.date(byAdding: .day, value: 1, to: last) else { return [] }
+        let importedIDs = Set(schedule.compactMap(\.externalEventID))
         return external.events(in: DateInterval(start: first, end: end)).filter { !importedIDs.contains($0.id) }
     }
 
     // MARK: Data
 
-    private func visibleItems() -> [Board] {
-        schedule.filter { item in
-            if !includeArchives, item.category?.isHiddenByDefault == true { return false }
+    private func visibleItems(in grid: [Date]) -> [Board] {
+        guard let first = grid.first, let last = grid.last,
+              let limit = calendar.date(byAdding: .day, value: 1, to: last) else { return [] }
+        return schedule.filter { item in
             switch item.role {
-            case .event: return item.startDate != nil
-            case .task: return showTasks && item.dueDate != nil
+            case .event:
+                guard let start = item.startDate, start < limit,
+                      start >= first || (item.endDate ?? start) > first else { return false }
+            case .task:
+                guard showTasks, let due = item.dueDate, due >= first, due < limit else { return false }
             case .board: return false
             }
+            return includeArchives || item.category?.isHiddenByDefault != true
+        }.sorted {
+            (sortDate($0), $0.createdAt) < (sortDate($1), $1.createdAt)
         }
     }
 
@@ -299,20 +331,21 @@ struct CalendarView: View {
     }
 
     private func shift(_ months: Int) {
-        if let next = calendar.date(byAdding: .month, value: months, to: month) {
-            withAnimation(Motion.standard) { month = next }
+        guard let next = calendar.date(byAdding: .month, value: months, to: selectedDay),
+              let first = calendar.dateInterval(of: .month, for: next)?.start else { return }
+        withAnimation(Motion.respecting(reduceMotion, Motion.standard)) {
+            month = first
             selectedDay = next
         }
     }
 
-    /// Events made here are stored under 잡무, like everything made outside a board.
-    private func addEvent() {
-        guard let event = try? store.createFromCollection(title: "", role: .event) else { return }
-        let start = calendar.date(bySettingHour: 9, minute: 0, second: 0, of: selectedDay) ?? selectedDay
-        event.startDate = start
-        event.endDate = start.addingTimeInterval(3600)
-        try? store.save()
-        selection = event.id
+    private func addEvent(_ title: String, _ span: DateInterval, _ allDay: Bool) -> Bool {
+        do {
+            _ = try store.createEvent(title: title, start: span.start, end: span.end, allDay: allDay)
+            SaveStatus.shared.flush(store)
+            selectedDay = calendar.startOfDay(for: span.start)
+            return true
+        } catch { return false }
     }
 }
 
@@ -334,7 +367,7 @@ private struct MonthGrid: View {
                 ForEach(0..<7, id: \.self) { column in
                     Text(weekdaySymbol(column))
                         .typed(.label)
-                        .foregroundStyle(isSunday(column) ? Palette.ink2 : Palette.ink3)
+                        .foregroundStyle(isSunday(column) ? Palette.ink : Palette.ink2)
                         .padding(.horizontal, compact ? 0 : 6)
                         .frame(maxWidth: .infinity, alignment: compact ? .center : .leading)
                 }
@@ -400,7 +433,7 @@ private struct DayCell: View {
 
     @Environment(\.metrics) private var metrics
     @ScaledMetric(relativeTo: .callout) private var numeralHeight: CGFloat = 22
-    @ScaledMetric(relativeTo: .caption) private var chipHeight: CGFloat = 32
+    @ScaledMetric(relativeTo: .caption) private var chipHeight: CGFloat = 18
 
     /// Lines that fit in the cell's height; the rest become "+N".
     private var chipLimit: Int {
@@ -439,12 +472,13 @@ private struct DayCell: View {
         .padding(.bottom, compact ? metrics.spacing.s : 4)
         .frame(maxWidth: .infinity, minHeight: compact ? 52 : 72, alignment: compact ? .top : .topLeading)
         .frame(height: height, alignment: .top)
-        .background(isSelected ? Palette.fill : Color.clear)
+        .background(isSelected ? Palette.accentWash : Color.clear)
         .overlay(alignment: .top) {
             Rectangle().fill(Palette.hairlineStrong).frame(height: 1)
         }
         .overlay(alignment: .top) {
             if isToday { Rectangle().fill(Palette.accent).frame(height: 2) }
+            else if isSelected { Rectangle().fill(Palette.ink2).frame(height: 2) }
         }
         .overlay(alignment: .leading) {
             if !firstColumn { Hairline(vertical: true) }
@@ -479,15 +513,15 @@ private struct DayCell: View {
                 Rectangle().fill(Palette.ink).frame(width: 2).frame(maxHeight: .infinity)
             } else {
                 Circle()
-                    .strokeBorder(TaskQuery.isOverdue(item) ? Palette.accent : (item.isCompleted ? Palette.ink4 : Palette.ink3),
+                    .strokeBorder(TaskQuery.isOverdue(item) ? Palette.accent : (item.isCompleted ? Palette.ink4 : Palette.ink2),
                                   lineWidth: 1)
                     .frame(width: 6, height: 6)
             }
             Text(item.displayTitle)
-                .typed(.caption)
+                .typed(.meta)
                 .strikethrough(item.isCompleted, color: Palette.ink4)
-                .foregroundStyle(item.isCompleted ? Palette.ink3 : Palette.ink)
-                .lineLimit(2)
+                .foregroundStyle(item.isCompleted ? Palette.ink2 : Palette.ink)
+                .lineLimit(1)
                 .truncationMode(.tail)
         }
         .fixedSize(horizontal: false, vertical: true)
@@ -499,9 +533,9 @@ private struct DayCell: View {
         HStack(spacing: 4) {
             Rectangle().fill(Palette.ink4).frame(width: 2).frame(maxHeight: .infinity)
             Text(event.title)
-                .typed(.caption)
-                .foregroundStyle(Palette.ink3)
-                .lineLimit(2)
+                .typed(.meta)
+                .foregroundStyle(Palette.ink2)
+                .lineLimit(1)
                 .truncationMode(.tail)
         }
         .fixedSize(horizontal: false, vertical: true)
@@ -530,6 +564,8 @@ private struct AgendaLine: View {
     let day: Date
     let showPath: Bool
     let toggle: (Board) -> Void
+    let preview: () -> Void
+    let open: () -> Void
 
     @Environment(\.metrics) private var metrics
     private let calendar = Calendar.current
@@ -540,6 +576,7 @@ private struct AgendaLine: View {
             if item.role == .task {
                 Button { toggle(item) } label: {
                     Checkbox(done: item.isCompleted, overdue: overdue)
+                        .frame(minWidth: metrics.minHitTarget, minHeight: metrics.minHitTarget)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -549,42 +586,50 @@ private struct AgendaLine: View {
                 RoundedRectangle(cornerRadius: 1, style: .continuous)
                     .fill(Palette.ink)
                     .frame(width: 8, height: 8)
-                    .frame(width: metrics.checkbox)
+                    .frame(width: metrics.minHitTarget)
                     .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 }
                     .accessibilityHidden(true)
             }
-            VStack(alignment: .leading, spacing: metrics.spacing.xxs) {
-                HStack(alignment: .firstTextBaseline, spacing: metrics.spacing.xs) {
-                    Text(item.displayTitle)
-                        .typed(.row)
-                        .strikethrough(item.isCompleted, color: Palette.ink4)
-                        .foregroundStyle(item.isCompleted || item.title.isEmpty ? Palette.ink3 : Palette.ink)
-                        .lineLimit(2)
-                    if item.recurrence != nil {
-                        Image(systemName: "repeat").font(.system(size: 10)).foregroundStyle(Palette.ink3)
-                            .accessibilityLabel("반복")
+            HStack(alignment: .firstTextBaseline, spacing: metrics.spacing.s) {
+                VStack(alignment: .leading, spacing: metrics.spacing.xxs) {
+                    HStack(alignment: .firstTextBaseline, spacing: metrics.spacing.xs) {
+                        Text(item.displayTitle)
+                            .typed(.row)
+                            .strikethrough(item.isCompleted, color: Palette.ink4)
+                            .foregroundStyle(item.isCompleted || item.title.isEmpty ? Palette.ink3 : Palette.ink)
+                            .lineLimit(2)
+                        if item.recurrence != nil {
+                            Image(systemName: "repeat").font(.system(size: 10)).foregroundStyle(Palette.ink3)
+                                .accessibilityLabel("반복")
+                        }
+                        if item.hasActiveReminders {
+                            Image(systemName: "bell").font(.system(size: 10)).foregroundStyle(Palette.ink3)
+                                .accessibilityLabel("알림")
+                        }
+                        if item.hasNotes {
+                            Image(systemName: "text.alignleft").font(.system(size: 10)).foregroundStyle(Palette.ink3)
+                                .accessibilityLabel("메모 있음")
+                        }
                     }
-                    if item.hasActiveReminders {
-                        Image(systemName: "bell").font(.system(size: 10)).foregroundStyle(Palette.ink3)
-                            .accessibilityLabel("알림")
-                    }
-                    if item.hasNotes {
-                        Image(systemName: "text.alignleft").font(.system(size: 10)).foregroundStyle(Palette.ink3)
-                            .accessibilityLabel("메모 있음")
+                    if showPath, let place = item.locationPath {
+                        Text(place.replacingOccurrences(of: " › ", with: " / "))
+                            .typed(.meta)
+                            .foregroundStyle(Palette.ink2)
+                            .lineLimit(1)
+                            .truncationMode(.head)
                     }
                 }
-                if showPath, let place = item.locationPath {
-                    Text(place.replacingOccurrences(of: " › ", with: " / "))
-                        .typed(.meta)
-                        .foregroundStyle(Palette.ink3)
-                        .lineLimit(1)
-                        .truncationMode(.head)
-                }
+                Spacer(minLength: metrics.spacing.s)
+                timeColumn(overdue: overdue)
             }
-            Spacer(minLength: metrics.spacing.s)
-            timeColumn(overdue: overdue)
+            .frame(minHeight: metrics.minHitTarget)
+            .contentShape(Rectangle())
+            .onTapGesture(count: 2, perform: open)
+            .simultaneousGesture(TapGesture().onEnded { preview() })
+            .accessibilityAction(named: "미리보기", preview)
+            .accessibilityAction(named: "보드 열기", open)
         }
-        .padding(.vertical, metrics.rowVerticalPadding)
+        .padding(.vertical, metrics.spacing.s)
         .frame(minHeight: metrics.listRowHeight)
         .contentShape(Rectangle())
     }
@@ -594,10 +639,8 @@ private struct AgendaLine: View {
         let pair = times
         if let first = pair.0 {
             let second = pair.1
-            VStack(alignment: .trailing, spacing: 0) {
-                Text(first).foregroundStyle(overdue ? Palette.accent : Palette.ink2)
-                if let second { Text(second).foregroundStyle(Palette.ink3) }
-            }
+            Text(second.map { first + "–" + $0 } ?? first)
+                .foregroundStyle(overdue ? Palette.accent : Palette.ink2)
             .typed(.meta)
             .lineLimit(1)
             .fixedSize()
@@ -664,7 +707,7 @@ private struct ExternalEventRow: View {
                 .fixedSize()
                 .frame(minWidth: DeviceClass.current == .mac ? 56 : 72, alignment: .trailing)
         }
-        .padding(.vertical, metrics.rowVerticalPadding)
+        .padding(.vertical, metrics.spacing.s)
         .frame(minHeight: metrics.listRowHeight)
         .contentShape(Rectangle())
     }

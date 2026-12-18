@@ -18,6 +18,65 @@ final class BoardStoreTests: XCTestCase {
         container = nil
     }
 
+    func testRejectedBatchLeavesPlacementAndArrowsIntact() throws {
+        let root = try store.createRoot(title: "A", in: .projects)
+        let a = store.createChild(title: "B", in: root, at: (1, 2))
+        let b = store.createChild(title: "C", in: root, at: (3, 4))
+        let child = store.createChild(title: "D", in: b)
+        let arrow = store.addItem(.arrow, to: root)
+        arrow.fromID = a.id
+        arrow.toID = b.id
+        try store.save()
+        XCTAssertThrowsError(try store.move([a, b], to: .board(child)))
+        try store.save()
+        XCTAssertTrue(a.parent === root && b.parent === root)
+        XCTAssertTrue(a.isPlaced && b.isPlaced)
+        XCTAssertEqual(root.items?.count, 1)
+        try store.move(a, to: .board(root))
+        XCTAssertTrue(a.isPlaced)
+    }
+
+    func testMovingParentWithChildKeepsHierarchy() throws {
+        let root = try store.createRoot(title: "A", in: .projects)
+        let child = store.createChild(title: "B", in: root)
+        try store.move([child, root, child], to: .category(.areas))
+        XCTAssertTrue(child.parent === root)
+        XCTAssertEqual(child.category, .areas)
+    }
+
+    func testMovingCardCleansOnlyItsConnectors() throws {
+        let a = try store.createRoot(title: "A", in: .projects)
+        let b = try store.createRoot(title: "B", in: .areas)
+        let card = store.addItem(.sticky, to: a)
+        let arrow = store.addItem(.arrow, to: a)
+        arrow.toID = card.id
+        let other = store.addItem(.arrow, to: a)
+        let id = other.id
+        try store.save()
+        store.move(card, to: b)
+        try store.save()
+        XCTAssertEqual(a.items?.map(\.id), [id])
+        XCTAssertTrue(card.board === b)
+    }
+
+    func testGroupUndoAndConcurrentChange() throws {
+        let task = try store.createRoot(title: "A", in: .projects, role: .task)
+        let sub = store.createChild(title: "B", in: task, role: .task)
+        task.dueDate = .now
+        task.recurrence = Recurrence(frequency: .monthly)
+        let original = task.dueDate
+        let receipt = store.completeWithUndo(task, includingSubtasks: true)
+        try store.save()
+        XCTAssertTrue(try store.undoCompletion(receipt))
+        XCTAssertFalse(sub.isCompleted)
+        XCTAssertEqual(task.dueDate, original)
+        let second = store.completeWithUndo(task, includingSubtasks: true)
+        sub.dueDate = .now
+        XCTAssertFalse(try store.undoCompletion(second))
+        XCTAssertTrue(sub.isCompleted)
+        XCTAssertNotEqual(task.dueDate, original)
+    }
+
     func testTreeAndCategoryInheritance() throws {
         let move = try store.createRoot(title: "이사 준비", in: .projects)
         let compare = store.createChild(title: "업체 비교", in: move, at: (x: 10, y: 20))

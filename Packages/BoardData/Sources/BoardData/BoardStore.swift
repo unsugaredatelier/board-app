@@ -84,7 +84,7 @@ public struct BoardStore {
     @discardableResult
     public func createChild(title: String, in parent: Board, role: BoardRole = .board, at position: (x: Double, y: Double)? = nil) -> Board {
         let board = Board(title: title, role: role)
-        board.sortIndex = Double(parent.children?.count ?? 0)
+        board.sortIndex = ((parent.children ?? []).map(\.sortIndex).max() ?? -1) + 1
         if let position {
             board.isPlaced = true
             board.canvasX = position.x
@@ -118,6 +118,15 @@ public struct BoardStore {
         return item
     }
 
+    public func createEvent(title: String, start: Date, end: Date, allDay: Bool, externalID: String? = nil) throws -> Board {
+        let event = try createFromCollection(title: title, role: .event)
+        event.startDate = start
+        event.endDate = max(start, end)
+        event.isAllDay = allDay
+        event.externalEventID = externalID
+        return event
+    }
+
     // MARK: Moving
 
     public enum Destination {
@@ -129,24 +138,44 @@ public struct BoardStore {
 
     /// Moves a board with everything under it.
     public func move(_ board: Board, to destination: Destination) throws {
-        removeArrows(touching: board, on: board.parent)
-        switch destination {
-        case .category(let category):
-            board.parent = nil
-            board.categoryRaw = category.rawValue
-            board.sortIndex = try nextRootSortIndex(in: category)
-        case .board(let newParent):
-            try TreeRules.validateMove(board, under: newParent)
-            board.categoryRaw = nil
-            board.parent = newParent
-            board.sortIndex = Double(newParent.children?.count ?? 0)
-        }
-        board.isPlaced = false
-        board.updatedAt = Date()
+        try move([board], to: destination)
     }
 
-    /// Moves a card to another board. The card keeps its id, so shortcuts to it keep working.
+    /// Validate the entire drop before mutating any card or connector.
+    public func move(_ boards: [Board], to destination: Destination) throws {
+        var seen = Set<UUID>()
+        let unique = boards.filter { seen.insert($0.id).inserted }
+        let roots = unique.filter { !$0.ancestors.contains { seen.contains($0.id) } }
+        let firstIndex: Double
+        switch destination {
+        case .category(let category):
+            firstIndex = try nextRootSortIndex(in: category)
+        case .board(let parent):
+            for board in unique { try TreeRules.validateMove(board, under: parent) }
+            firstIndex = ((parent.children ?? []).map(\.sortIndex).max() ?? -1) + 1
+        }
+        for (index, board) in roots.enumerated() {
+            switch destination {
+            case .category(let category):
+                if board.parent == nil && board.rootCategory == category { continue }
+                removeArrows(touching: board, on: board.parent)
+                board.parent = nil
+                board.categoryRaw = category.rawValue
+            case .board(let parent):
+                if board.parent === parent { continue }
+                removeArrows(touching: board, on: board.parent)
+                board.categoryRaw = nil
+                board.parent = parent
+            }
+            board.sortIndex = firstIndex + Double(index)
+            board.isPlaced = false
+            board.updatedAt = Date()
+        }
+    }
+
     public func move(_ item: CanvasItem, to board: Board) {
+        guard item.board !== board, item.kind != .arrow else { return }
+        removeArrows(id: item.id, on: item.board)
         item.board = board
         item.isPlaced = false
         item.updatedAt = Date()
@@ -165,6 +194,53 @@ public struct BoardStore {
             for subtask in TaskRules.openSubtasks(of: task) { markCompleted(subtask, now: now, calendar: calendar) }
         }
         markCompleted(task, now: now, calendar: calendar)
+    }
+
+    public struct CompletionReceipt {
+        fileprivate struct State: Equatable {
+            let id: UUID
+            let completed: Bool
+            let completedAt: Date?
+            let due: Date?
+            let recurrence: Data?
+            let timed: Bool
+
+            init(_ board: Board) {
+                id = board.id
+                completed = board.isCompleted
+                completedAt = board.completedAt
+                due = board.dueDate
+                recurrence = board.recurrenceData
+                timed = board.hasDueTime
+            }
+        }
+        fileprivate let before: [State]
+        fileprivate let after: [State]
+    }
+
+    public func completeWithUndo(_ task: Board, includingSubtasks: Bool) -> CompletionReceipt {
+        let affected = [task] + (includingSubtasks ? TaskRules.openSubtasks(of: task) : [])
+        let before = affected.map(CompletionReceipt.State.init)
+        complete(task, includingSubtasks: includingSubtasks)
+        return CompletionReceipt(before: before, after: affected.map(CompletionReceipt.State.init))
+    }
+
+    /// Do not overwrite another window's edits or restore only part of a group.
+    public func undoCompletion(_ receipt: CompletionReceipt) throws -> Bool {
+        var targets: [Board] = []
+        for state in receipt.after {
+            guard let current = try board(id: state.id), current.role == .task,
+                  CompletionReceipt.State(current) == state else { return false }
+            targets.append(current)
+        }
+        for (target, previous) in zip(targets, receipt.before) {
+            target.isCompleted = previous.completed
+            target.completedAt = previous.completedAt
+            target.dueDate = previous.due
+            target.recurrenceData = previous.recurrence
+            target.updatedAt = .now
+        }
+        return true
     }
 
     public func reopen(_ task: Board) {
@@ -196,18 +272,17 @@ public struct BoardStore {
     }
 
     public func delete(_ item: CanvasItem) {
-        if let board = item.board {
-            for arrow in board.items ?? [] where arrow.kind == .arrow && (arrow.fromID == item.id || arrow.toID == item.id) {
-                context.delete(arrow)
-            }
-        }
+        removeArrows(id: item.id, on: item.board)
         context.delete(item)
     }
 
-    /// Arrows on `canvas` that end at `board`'s card leave with it.
     private func removeArrows(touching board: Board, on canvas: Board?) {
+        removeArrows(id: board.id, on: canvas)
+    }
+
+    private func removeArrows(id: UUID, on canvas: Board?) {
         guard let canvas else { return }
-        for arrow in canvas.items ?? [] where arrow.kind == .arrow && (arrow.fromID == board.id || arrow.toID == board.id) {
+        for arrow in canvas.items ?? [] where arrow.kind == .arrow && (arrow.fromID == id || arrow.toID == id) {
             context.delete(arrow)
         }
     }

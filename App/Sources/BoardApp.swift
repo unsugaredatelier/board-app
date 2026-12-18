@@ -43,7 +43,7 @@ struct BoardApp: App {
                 if let storeError {
                     StoreErrorView(message: storeError)
                 } else {
-                    RootView()
+                    RootView().safeAreaInset(edge: .top, spacing: 0) { SaveNotice() }
                 }
             }
             .environment(sync)
@@ -63,7 +63,7 @@ struct BoardApp: App {
         }
         .onChange(of: scenePhase) { _, phase in
             // Leaving the app: write everything now; iOS may end the process without warning.
-            if phase != .active { try? container.mainContext.save() }
+            if phase != .active { SaveStatus.shared.flush(BoardStore(context: container.mainContext)) }
             // Back in the app: permission may have changed in Settings, alarms may have passed.
             if phase == .active { ReminderScheduler.shared.setNeedsReschedule() }
         }
@@ -77,7 +77,8 @@ struct BoardApp: App {
     /// Sync can merge edits from two devices into shapes one device would never allow.
     @MainActor private func repairTree() {
         guard storeError == nil else { return }
-        _ = try? BoardStore(context: container.mainContext).repairTree()
+        do { try BoardStore(context: container.mainContext).repairTree() }
+        catch { SaveStatus.shared.report(error) }
     }
 
     private static func makeContainer() throws -> ModelContainer {

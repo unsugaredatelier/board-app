@@ -30,6 +30,18 @@ final class ExternalCalendar {
         }
     }
 
+    deinit {
+        if let observer { NotificationCenter.default.removeObserver(observer) }
+    }
+
+    @ObservationIgnored private var cached: (interval: DateInterval, revision: Int, events: [Event])?
+
+    func refresh() {
+        access = Self.currentAccess()
+        changeCount += 1
+        cached = nil
+    }
+
     private static func currentAccess() -> Access {
         switch EKEventStore.authorizationStatus(for: .event) {
         case .fullAccess: .granted
@@ -48,12 +60,13 @@ final class ExternalCalendar {
     }
 
     func events(in interval: DateInterval) -> [Event] {
-        _ = changeCount
         guard access == .granted else { return [] }
+        let revision = changeCount
+        if let cached, cached.interval == interval, cached.revision == revision { return cached.events }
         let predicate = store.predicateForEvents(withStart: interval.start, end: interval.end, calendars: nil)
-        return store.events(matching: predicate).map { event in
+        let events = store.events(matching: predicate).map { event in
             Event(
-                id: (event.eventIdentifier ?? UUID().uuidString) + "@" + String(event.startDate.timeIntervalSince1970),
+                id: (event.eventIdentifier ?? event.calendarItemIdentifier) + "@" + String(event.startDate.timeIntervalSince1970),
                 title: event.title ?? "(제목 없음)",
                 start: event.startDate,
                 end: event.endDate ?? event.startDate,
@@ -61,6 +74,8 @@ final class ExternalCalendar {
                 calendarTitle: event.calendar?.title ?? ""
             )
         }
+        cached = (interval, revision, events)
+        return events
     }
 
     static func occurs(_ event: Event, on day: Date, calendar: Calendar = .current) -> Bool {

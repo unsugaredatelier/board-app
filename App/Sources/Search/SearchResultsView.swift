@@ -35,13 +35,18 @@ struct SearchResultsView: View {
     let text: String
     let actions: BoardActions
 
+    @Environment(\.metrics) private var metrics
     @Environment(CanvasFocus.self) private var focus
     @Query private var boards: [Board]
     @Query private var items: [CanvasItem]
 
     var body: some View {
         let query = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let boardHits = boards.filter { $0.title.localizedStandardContains(query) }
+        let boardHits = boards.filter { $0.title.localizedStandardContains(query) }.sorted {
+            let a = $0.title.localizedCaseInsensitiveCompare(query) == .orderedSame
+            let b = $1.title.localizedCaseInsensitiveCompare(query) == .orderedSame
+            return a != b ? a : $0.updatedAt > $1.updatedAt
+        }
         let inkHits = boards.filter { !$0.drawingText.isEmpty && $0.drawingText.localizedStandardContains(query) }
         let itemHits = items.filter { $0.kind != .arrow && $0.board != nil && searchable($0).localizedStandardContains(query) }
 
@@ -54,7 +59,7 @@ struct SearchResultsView: View {
             if !boardHits.isEmpty {
                 Section(header: header("보드·태스크·일정", boardHits.count)) {
                     ForEach(boardHits) { board in
-                        result(icon: icon(for: board), title: board.displayTitle, snippet: nil, path: board.breadcrumb, query: query) {
+                        result(kind: CanvasCard.board(board).kindName, title: board.displayTitle, snippet: nil, path: board.locationPath ?? "", query: query) {
                             actions.select(board.id)
                         }
                     }
@@ -64,7 +69,7 @@ struct SearchResultsView: View {
                 Section(header: header("카드", itemHits.count)) {
                     ForEach(itemHits) { item in
                         if let board = item.board {
-                            result(icon: item.kind.symbol, title: CanvasCard.item(item).trayTitle,
+                            result(kind: CanvasCard.item(item).kindName, title: CanvasCard.item(item).trayTitle,
                                    snippet: snippet(searchable(item), query), path: board.breadcrumb, query: query) {
                                 focus.target = item.id
                                 actions.select(board.id)
@@ -76,7 +81,7 @@ struct SearchResultsView: View {
             if !inkHits.isEmpty {
                 Section(header: header("손글씨", inkHits.count)) {
                     ForEach(inkHits) { board in
-                        result(icon: "pencil.and.scribble", title: board.displayTitle,
+                        result(kind: "손글씨", title: board.displayTitle,
                                snippet: snippet(board.drawingText, query), path: board.breadcrumb, query: query) {
                             actions.select(board.id)
                         }
@@ -100,14 +105,6 @@ struct SearchResultsView: View {
         [item.text, item.markdown, item.fileName ?? "", item.urlString ?? ""].joined(separator: "\n")
     }
 
-    private func icon(for board: Board) -> String {
-        switch board.role {
-        case .board: "square.on.square"
-        case .task: "checkmark.circle"
-        case .event: "calendar"
-        }
-    }
-
     /// The line containing the match, shortened around it.
     private func snippet(_ text: String, _ query: String) -> String? {
         guard let line = text.split(separator: "\n").first(where: { $0.localizedStandardContains(query) }) else { return nil }
@@ -119,21 +116,23 @@ struct SearchResultsView: View {
         return (start > s.startIndex ? "…" : "") + middle + (end < s.endIndex ? "…" : "")
     }
 
-    private func result(icon: String, title: String, snippet: String?, path: String, query: String, open: @escaping () -> Void) -> some View {
+    private func result(kind: String, title: String, snippet: String?, path: String, query: String, open: @escaping () -> Void) -> some View {
         Button(action: open) {
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: metrics.spacing.xs) {
+                Text(kind).typed(.label).foregroundStyle(Palette.ink2)
                 Text(highlighted(title, query)).typed(.rowStrong).foregroundStyle(Palette.ink).lineLimit(1)
                 if let snippet {
                     Text(highlighted(snippet, query)).typed(.meta).foregroundStyle(Palette.ink2).lineLimit(2)
                 }
                 Text(path.replacingOccurrences(of: " › ", with: " / "))
-                    .typed(.caption).foregroundStyle(Palette.ink3).lineLimit(1).truncationMode(.middle)
+                    .typed(.caption).foregroundStyle(Palette.ink2).lineLimit(1).truncationMode(.middle)
             }
-            .padding(.vertical, 4)
+            .padding(.vertical, metrics.spacing.s)
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
     }
 
     private func highlighted(_ text: String, _ query: String) -> AttributedString {

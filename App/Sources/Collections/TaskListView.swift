@@ -16,6 +16,8 @@ struct TaskListView: View {
     @AppStorage("tasks.includeArchives") private var includeArchives = false
     @State private var selection: UUID?
     @State private var quickText = ""
+    @State private var pendingQuick = false
+    @State private var creationError: String?
     @State private var inspectorOpen = false
     @FocusState private var quickFocused: Bool
 
@@ -95,11 +97,16 @@ struct TaskListView: View {
                     .background(Palette.surface)
                 }
             }
+            .presentationDetents([.medium, .large])
             .inspectorColumnWidth(min: 280, ideal: max(metrics.panelWidth, 300), max: 420)
         }
+        .onChange(of: inspectorOpen) { _, open in if !open { selection = nil } }
         .onChange(of: selection) { _, new in
             inspectorOpen = new.map { id in boards.contains { $0.id == id && $0.role.isSchedule } } ?? false
         }
+        .alert("태스크를 만들지 못했어요", isPresented: Binding(get: { creationError != nil }, set: { if !$0 { creationError = nil } })) {
+            Button("확인", role: .cancel) {}
+        } message: { Text(creationError ?? "") }
         .animation(Motion.standard, value: filter)
         .animation(Motion.standard, value: hideCompleted)
     }
@@ -111,15 +118,22 @@ struct TaskListView: View {
     // MARK: Header
 
     /// `display` title with today/overdue summary on its baseline, then the date filter.
+    private var taskHeading: some View {
+        Text("태스크").typed(.display).foregroundStyle(Palette.ink).accessibilityAddTraits(.isHeader)
+    }
+
     private var header: some View {
         VStack(alignment: .leading, spacing: metrics.spacing.m) {
-            HStack(alignment: .firstTextBaseline, spacing: metrics.spacing.m) {
-                Text("태스크")
-                    .typed(.display)
-                    .foregroundStyle(Palette.ink)
-                    .accessibilityAddTraits(.isHeader)
-                Spacer(minLength: 0)
-                summary
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: metrics.spacing.m) {
+                    taskHeading.fixedSize()
+                    Spacer(minLength: 0)
+                    summary.fixedSize()
+                }
+                VStack(alignment: .leading, spacing: metrics.spacing.xs) {
+                    taskHeading
+                    summary
+                }
             }
             Picker("기간", selection: $filter) {
                 Text("전체").tag(TaskDateFilter.all)
@@ -286,14 +300,27 @@ struct TaskListView: View {
             Image(systemName: "plus")
                 .imageScale(.small)
                 .foregroundStyle(Palette.ink3)
-                .frame(width: max(metrics.checkbox, metrics.minHitTarget * 0.6))
+                .frame(width: metrics.minHitTarget)
                 .accessibilityHidden(true)
             TextField("잡무에 태스크 추가", text: $quickText)
                 .textFieldStyle(.plain)
                 .typed(.row)
                 .foregroundStyle(Palette.ink)
+                .disabled(pendingQuick)
+                .onChange(of: SaveStatus.shared.issue) { _, issue in
+                    if issue == nil && pendingQuick {
+                        pendingQuick = false
+                        quickText = ""
+                    }
+                }
                 .focused($quickFocused)
                 .onSubmit(addQuick)
+                .submitLabel(.done)
+            if !pendingQuick && !quickText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Button("추가", action: addQuick)
+                    .buttonStyle(.text(Palette.accent))
+                    .frame(minHeight: metrics.minHitTarget)
+            }
         }
         .padding(.horizontal, metrics.margin)
         .frame(minHeight: metrics.listRowHeight)
@@ -305,14 +332,18 @@ struct TaskListView: View {
 
     private func addQuick() {
         let title = quickText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !title.isEmpty, let task = try? store.createFromCollection(title: title, role: .task) else { return }
+        guard !pendingQuick, !title.isEmpty else { return }
+        let task: Board
+        do { task = try store.createFromCollection(title: title, role: .task) }
+        catch { creationError = error.localizedDescription; return }
         let cal = Calendar.current
         switch filter {
         case .today, .overdue: task.dueDate = cal.startOfDay(for: .now)
         case .thisWeek: task.dueDate = cal.startOfDay(for: .now)
         case .all: break
         }
-        try? store.save()
+        guard SaveStatus.shared.flush(store) else { pendingQuick = true; return }
+        if filter == .overdue { filter = .today }
         quickText = ""
     }
 }
@@ -334,7 +365,7 @@ private struct TaskLine: View {
         HStack(alignment: .firstTextBaseline, spacing: metrics.spacing.m) {
             Button { toggle(task) } label: {
                 Checkbox(done: task.isCompleted, overdue: overdue)
-                    .frame(minWidth: metrics.minHitTarget * 0.6)
+                    .frame(minWidth: metrics.minHitTarget, minHeight: metrics.minHitTarget)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -383,9 +414,10 @@ private struct TaskLine: View {
             }
             .contentShape(Rectangle())
             .simultaneousGesture(TapGesture().onEnded { select() })
+            .accessibilityAction(named: "미리보기", select)
         }
         .padding(.leading, CGFloat(indent) * 16)
-        .padding(.vertical, metrics.rowVerticalPadding)
+        .padding(.vertical, metrics.spacing.xs)
         .frame(minHeight: metrics.listRowHeight)
         .contentShape(Rectangle())
     }

@@ -40,8 +40,7 @@ struct RootView: View {
     @State private var errorMessage: String?
     @State private var feedback = 0
     @State private var windowWidth: CGFloat = 0
-    /// A repeating task just moved to its next occurrence; offered for undo for a few seconds.
-    @State private var advanced: (task: Board, previousDue: Date?)?
+    @State private var advanced: (token: UUID, message: String, receipt: BoardStore.CompletionReceipt)?
 
     private var store: BoardStore { BoardStore(context: context) }
     /// Any board, including task and event boards opened from a card or a list.
@@ -145,8 +144,7 @@ struct RootView: View {
         }
         .sheet(item: $moving) { board in
             MoveSheet(board: board, boards: boards) { destination in
-                perform { try store.move(board, to: destination) }
-                reveal(board)
+                if perform({ try store.move(board, to: destination) }) { reveal(board) }
             }
         }
         .alert("문제가 생겼어요", isPresented: isPresent($errorMessage)) {
@@ -231,13 +229,8 @@ struct RootView: View {
             drop: { ids, destination in
                 let dropped = ids.compactMap(UUID.init(uuidString:)).compactMap { id in boards.first { $0.id == id } }
                 guard !dropped.isEmpty else { return false }
-                var moved = false
-                perform {
-                    for board in dropped {
-                        try store.move(board, to: destination)
-                        moved = true
-                    }
-                }
+                let moved = perform { try store.move(dropped, to: destination) }
+                guard moved else { return false }
                 if case .board(let parent) = destination { expanded.formUnion(parent.path.map(\.id)) }
                 return moved
             },
@@ -259,43 +252,46 @@ struct RootView: View {
     /// Completes a task. A repeating task moves to its next date instead, which a stray tap
     /// would make hard to notice, so it shows the new date with an undo.
     private func complete(_ task: Board, includingSubtasks: Bool) {
-        let previousDue = task.dueDate
         let repeats = task.recurrence != nil
-        perform { store.complete(task, includingSubtasks: includingSubtasks) }
-        if repeats, !task.isCompleted {
-            withAnimation(.snappy) { advanced = (task, previousDue) }
-            let id = task.id
-            Task {
-                try? await Task.sleep(for: .seconds(5))
-                if advanced?.task.id == id { withAnimation(.snappy) { advanced = nil } }
-            }
-        }
+        let receipt = store.completeWithUndo(task, includingSubtasks: includingSubtasks)
+        advanced = nil
+        guard SaveStatus.shared.flush(store) else { return }
+        feedback += 1
+        guard repeats || includingSubtasks else { return }
+        let token = UUID()
+        let message = !task.isCompleted ? "다음 회차 " + (task.dueDate.map { ScheduleFormat.relativeDay($0) } ?? "")
+            : (includingSubtasks ? "하위 태스크까지 처리했어요" : "반복을 마쳤어요")
+        withAnimation(Motion.quick) { advanced = (token, message, receipt) }
     }
 
     @ViewBuilder
     private var undoToast: some View {
         if let advanced {
             HStack(spacing: metrics.spacing.m) {
-                Image(systemName: "repeat")
-                Text("다음 회차: \(advanced.task.dueDate.map { ScheduleFormat.relativeDay($0) } ?? "")")
-                    .lineLimit(1)
+                Text(advanced.message).typed(.meta).foregroundStyle(Palette.ink).lineLimit(2)
                 Button("되돌리기") {
-                    perform {
-                        advanced.task.dueDate = advanced.previousDue
-                        advanced.task.completedAt = nil
-                        advanced.task.updatedAt = .now
-                    }
-                    withAnimation(.snappy) { self.advanced = nil }
+                    do {
+                        if try store.undoCompletion(advanced.receipt) {
+                            SaveStatus.shared.flush(store)
+                        } else {
+                            errorMessage = "그사이 태스크가 변경되거나 삭제되어 되돌릴 수 없어요."
+                        }
+                    } catch { errorMessage = error.localizedDescription }
+                    self.advanced = nil
                 }
-                .fontWeight(.semibold)
+                .buttonStyle(.text(Palette.accent))
+                .fixedSize()
             }
-            .font(.callout)
             .padding(.horizontal, metrics.spacing.l)
-            .padding(.vertical, metrics.spacing.m)
-            .background(.regularMaterial, in: Capsule())
-            .shadow(color: .black.opacity(0.12), radius: 10, y: 4)
-            .padding(.bottom, metrics.spacing.xl)
-            .transition(.move(edge: .bottom).combined(with: .opacity))
+            .frame(minHeight: metrics.listRowHeight)
+            .background(Palette.raised, in: RoundedRectangle(cornerRadius: metrics.rowRadius))
+            .overlay { RoundedRectangle(cornerRadius: metrics.rowRadius).strokeBorder(Palette.hairline) }
+            .padding(.bottom, metrics.minHitTarget + metrics.spacing.l)
+            .task(id: advanced.token) {
+                try? await Task.sleep(for: .seconds(7))
+                guard !Task.isCancelled, self.advanced?.token == advanced.token else { return }
+                withAnimation(Motion.quick) { self.advanced = nil }
+            }
         }
     }
 
@@ -326,18 +322,19 @@ struct RootView: View {
     }
 
     /// Runs a change, saves, and shows any error instead of failing silently.
-    private func perform(_ change: () throws -> Void) {
+    @discardableResult
+    private func perform(_ change: () throws -> Void) -> Bool {
         do {
             try change()
-            try store.save()
+            guard SaveStatus.shared.flush(store) else { return false }
             feedback += 1
+            return true
         } catch MoveError.wouldCreateCycle {
-            context.rollback()
             errorMessage = "보드를 자기 자신이나 그 하위 보드 안으로 옮길 수 없어요."
         } catch {
-            context.rollback()
             errorMessage = error.localizedDescription
         }
+        return false
     }
 
     private func isPresent<T>(_ value: Binding<T?>) -> Binding<Bool> {

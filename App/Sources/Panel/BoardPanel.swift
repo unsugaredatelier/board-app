@@ -14,6 +14,7 @@ struct BoardPanel: View {
     @Environment(\.metrics) private var metrics
     @AppStorage("panel.showCompleted") private var showCompleted = false
     @State private var quickText = ""
+    @State private var pendingQuick = false
     @State private var quickRole: BoardRole = .task
     @State private var openGroups: Set<UUID> = []
     @FocusState private var quickFocused: Bool
@@ -36,6 +37,9 @@ struct BoardPanel: View {
     var body: some View {
         let panel = Panel.contents(for: board, hideCompleted: !showCompleted)
         List {
+            if DeviceClass.current == .phone, SaveStatus.shared.issue != nil {
+                SaveNotice().listRowInsets(EdgeInsets())
+            }
             if let selected = selectedSchedule {
                 Section {
                     sectionHeader("미리보기", rule: false)
@@ -182,14 +186,13 @@ struct BoardPanel: View {
 
     private func row(_ item: Board, relativeTo base: Board? = nil, extraIndent: Int = 0) -> some View {
         let indent = max(0, item.depth - (base ?? board).depth - 1) + extraIndent
-        let markColumn = max(metrics.checkbox, metrics.minHitTarget * 0.6)
-        return ScheduleRow(board: item, indent: indent, toggle: actions.toggleTask)
-            .alignmentGuide(.listRowSeparatorLeading) { _ in CGFloat(indent) * 16 + markColumn + metrics.spacing.m }
+        let markColumn = metrics.minHitTarget
+        return ScheduleRow(board: item, indent: min(indent, 4), toggle: actions.toggleTask,
+                           preview: { selection = item.id }, open: { actions.select(item.id) })
+            .alignmentGuide(.listRowSeparatorLeading) { _ in CGFloat(min(indent, 4)) * 16 + markColumn + metrics.spacing.m }
             .listRowInsets(rowInsets)
             .listRowSeparatorTint(Palette.hairline)
             .listRowBackground(selection == item.id ? Palette.fill : Color.clear)
-            .onTapGesture(count: 2) { actions.select(item.id) }
-            .simultaneousGesture(TapGesture().onEnded { selection = item.id })
             .contextMenu {
                 Button("보드 열기", systemImage: "arrow.up.forward.square") { actions.select(item.id) }
                 Button("이름 변경", systemImage: "pencil") { actions.rename(item) }
@@ -260,10 +263,17 @@ struct BoardPanel: View {
                 .textFieldStyle(.plain)
                 .typed(.row)
                 .foregroundStyle(Palette.ink)
+                .disabled(pendingQuick)
+                .onChange(of: SaveStatus.shared.issue) { _, issue in
+                    if issue == nil && pendingQuick {
+                        pendingQuick = false
+                        quickText = ""
+                    }
+                }
                 .focused($quickFocused)
                 .onSubmit(addQuick)
                 .submitLabel(.done)
-            if !quickText.isEmpty {
+            if !pendingQuick && !quickText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 Button("추가", action: addQuick)
                     .buttonStyle(.text(Palette.accent))
             }
@@ -282,7 +292,7 @@ struct BoardPanel: View {
             Text(title)
                 .typed(.meta)
                 .foregroundStyle(active ? Palette.ink : Palette.ink3)
-                .padding(.vertical, metrics.spacing.xs)
+                .frame(minHeight: metrics.minHitTarget)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -292,14 +302,14 @@ struct BoardPanel: View {
     /// Goes to the board's "미배치" tray; drag it onto the canvas whenever.
     private func addQuick() {
         let title = quickText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !title.isEmpty else { return }
+        guard !pendingQuick, !title.isEmpty else { return }
         let item = store.createChild(title: title, in: board, role: quickRole)
         if quickRole == .event {
-            let start = Calendar.current.nextDate(after: .now, matching: DateComponents(minute: 0), matchingPolicy: .nextTime) ?? .now
+            let start = EventTiming.suggestedStart()
             item.startDate = start
             item.endDate = start.addingTimeInterval(3600)
         }
-        try? store.save()
+        guard SaveStatus.shared.flush(store) else { pendingQuick = true; return }
         quickText = ""
         quickFocused = true
     }

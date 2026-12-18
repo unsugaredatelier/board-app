@@ -88,6 +88,7 @@ struct BoardCanvasScreen: View {
         .overlay(alignment: .top) { header }
         .inspector(isPresented: $panelOpen) {
             BoardPanel(board: board, actions: actions, selection: $selection)
+                .presentationDetents([.medium, .large])
                 .inspectorColumnWidth(min: 280, ideal: max(metrics.panelWidth, 300), max: 460)
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
                     if DeviceClass.current != .phone { viewport.panelFrame = frame }
@@ -630,7 +631,7 @@ struct BoardCanvasScreen: View {
         child.canvasHeight = role == .board ? size.height : 72
         child.canvasZ = nextZ()
         if role == .event {
-            let start = Calendar.current.nextDate(after: .now, matching: DateComponents(minute: 0), matchingPolicy: .nextTime) ?? .now
+            let start = EventTiming.suggestedStart()
             child.startDate = start
             child.endDate = start.addingTimeInterval(3600)
         }
@@ -850,7 +851,7 @@ struct BoardCanvasScreen: View {
             child.canvasHeight = 72
             child.canvasZ = nextZ()
             if role == .event {
-                let start = Calendar.current.nextDate(after: .now, matching: DateComponents(minute: 0), matchingPolicy: .nextTime) ?? .now
+                let start = EventTiming.suggestedStart()
                 child.startDate = start
                 child.endDate = start.addingTimeInterval(3600)
             }
@@ -933,11 +934,7 @@ struct BoardCanvasScreen: View {
     /// `touch: false` for layout-only changes (moving or resizing a card), which shouldn't
     /// count as editing the board or wake every list that sorts by it.
     private func save(touch: Bool = true) {
-        do {
-            if touch { board.updatedAt = .now }
-            try store.save()
-        } catch {
-            problem = error.localizedDescription
-        }
+        if touch { board.updatedAt = .now }
+        SaveStatus.shared.flush(store)
     }
 }

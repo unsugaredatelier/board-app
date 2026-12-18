@@ -134,7 +134,7 @@ private struct CategoryHeader: View {
             Image(systemName: "plus")
                 .font(.system(size: pad ? 14 : 12, weight: .medium))
                 .foregroundStyle(hovering ? Palette.accent : Palette.ink3)
-                .frame(width: pad ? 36 : 20, height: pad ? 28 : 20)
+                .frame(width: pad ? 44 : 20, height: pad ? 44 : 20)
                 .contentShape(Rectangle().inset(by: pad ? -8 : 0))
         }
         .buttonStyle(.plain)

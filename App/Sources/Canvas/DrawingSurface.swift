@@ -148,7 +148,7 @@ struct DrawingSurface: UIViewRepresentable {
                     MainActor.assumeIsolated {
                         guard let self, self.pendingSave != nil else { return }
                         self.saveNow()
-                        try? self.board.modelContext?.save()
+                        if let context = self.board.modelContext { SaveStatus.shared.flush(BoardStore(context: context)) }
                     }
                 })
             }

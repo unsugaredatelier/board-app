@@ -7,6 +7,7 @@ struct DocumentEditor: View {
     @Bindable var item: CanvasItem
     @Environment(\.dismiss) private var dismiss
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @State private var width: CGFloat = 0
     @State private var mode: Mode = .write
     @FocusState private var focused: Bool
 
@@ -22,13 +23,14 @@ struct DocumentEditor: View {
                     if sideBySide || mode == .preview { preview }
                 }
             }
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
             .background(Palette.surface)
             .navigationTitle(item.markdown.firstLine ?? "문서")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
-                if sizeClass == .compact {
+                if sizeClass == .compact || width <= 760 {
                     ToolbarItem(placement: .principal) {
                         Picker("보기", selection: $mode) {
                             ForEach(Mode.allCases, id: \.self) { Text($0.rawValue) }
@@ -42,6 +44,7 @@ struct DocumentEditor: View {
                         .keyboardShortcut(.return, modifiers: .command)
                 }
             }
+            .onChange(of: mode) { _, value in focused = value == .write }
             .onAppear { focused = item.markdown.isEmpty }
             .onChange(of: item.markdown) { item.updatedAt = .now }
         }

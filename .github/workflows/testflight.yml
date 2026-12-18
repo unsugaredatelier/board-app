@@ -14,7 +14,10 @@ on:
         description: "Which build to upload"
         type: choice
         options: [both, ios, macos]
-        default: both
+        default: ios
+
+permissions:
+  contents: read
 
 concurrency:
   group: testflight
@@ -63,6 +66,14 @@ jobs:
         run: |
           brew install xcodegen
           xcodegen generate
+      - name: Install existing iOS distribution identity
+        if: steps.gate.outputs.run == 'yes' && matrix.platform == 'ios'
+        env:
+          TEAM: ${{ secrets.APPLE_TEAM_ID }}
+          P12: ${{ secrets.DIST_CERT_P12 }}
+          P12_PASSWORD: ${{ secrets.DIST_CERT_PASSWORD }}
+          PROFILE: ${{ secrets.IOS_APPSTORE_PROFILE }}
+        run: bash ci/ios-signing.sh
       - name: Write API key
         if: steps.gate.outputs.run == 'yes'
         env:
@@ -77,12 +88,16 @@ jobs:
           KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ISSUER: ${{ secrets.ASC_ISSUER_ID }}
         run: |
-          if [ "${{ matrix.platform }}" = ios ]; then DEST='generic/platform=iOS'; else DEST='generic/platform=macOS'; fi
+          if [ "${{ matrix.platform }}" = ios ]; then
+            DEST='generic/platform=iOS'
+            SIGN=(CODE_SIGN_STYLE=Manual "CODE_SIGN_IDENTITY=Apple Distribution" "PROVISIONING_PROFILE_SPECIFIER=${IOS_PROFILE_UUID:?}")
+          else
+            DEST='generic/platform=macOS'
+            SIGN=(-allowProvisioningUpdates -authenticationKeyPath "$RUNNER_TEMP/keys/AuthKey.p8" -authenticationKeyID "$KEY_ID" -authenticationKeyIssuerID "$ISSUER")
+          fi
           xcodebuild archive -project BoardApp.xcodeproj -scheme BoardApp \
             -destination "$DEST" -archivePath "$RUNNER_TEMP/BoardApp.xcarchive" \
-            -allowProvisioningUpdates \
-            -authenticationKeyPath "$RUNNER_TEMP/keys/AuthKey.p8" \
-            -authenticationKeyID "$KEY_ID" -authenticationKeyIssuerID "$ISSUER" \
+            "${SIGN[@]}" \
             DEVELOPMENT_TEAM="$TEAM" CURRENT_PROJECT_VERSION="${{ github.run_number }}" \
             -quiet
       - name: Upload to App Store Connect
@@ -93,11 +108,20 @@ jobs:
           ISSUER: ${{ secrets.ASC_ISSUER_ID }}
         run: |
           /usr/libexec/PlistBuddy -c "Add :teamID string $TEAM" ci/ExportOptions.plist
+          EXPORT_FLAGS=()
+          if [ "${{ matrix.platform }}" = macos ]; then EXPORT_FLAGS=(-allowProvisioningUpdates); fi
           xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/BoardApp.xcarchive" \
             -exportOptionsPlist ci/ExportOptions.plist -exportPath "$RUNNER_TEMP/export" \
-            -allowProvisioningUpdates \
+            "${EXPORT_FLAGS[@]}" \
             -authenticationKeyPath "$RUNNER_TEMP/keys/AuthKey.p8" \
             -authenticationKeyID "$KEY_ID" -authenticationKeyIssuerID "$ISSUER"
       - name: Remove API key
         if: always()
-        run: rm -rf "$RUNNER_TEMP/keys"
+        run: |
+          if [ -d "$RUNNER_TEMP/board-signing" ]; then
+            security delete-keychain "$RUNNER_TEMP/board-signing/signing.keychain-db" || true
+            if [ -n "$IOS_PROFILE_UUID" ]; then
+              rm -f "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles/$IOS_PROFILE_UUID.mobileprovision"
+            fi
+          fi
+          rm -rf "$RUNNER_TEMP/keys" "$RUNNER_TEMP/board-signing"

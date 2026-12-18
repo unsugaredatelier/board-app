@@ -87,6 +87,16 @@ struct ScheduleInspector: View {
     @ViewBuilder
     private var eventFields: some View {
         Toggle("종일", isOn: Binding(get: { board.isAllDay }, set: { allDay in
+            let start = board.startDate ?? .now
+            let last = EventTiming.lastDay(start: start, end: board.endDate)
+            if allDay {
+                apply(EventTiming.allDay(from: start, through: last))
+            } else {
+                let calendar = Calendar.current
+                let first = calendar.date(bySettingHour: 9, minute: 0, second: 0, of: start) ?? start
+                let end = calendar.date(bySettingHour: 10, minute: 0, second: 0, of: last) ?? first.addingTimeInterval(3600)
+                apply(DateInterval(start: first, end: max(first, end)))
+            }
             board.isAllDay = allDay
             board.reminders = board.reminders.map { $0.converted(toAllDay: allDay) }
             touch()
@@ -94,21 +104,30 @@ struct ScheduleInspector: View {
         let parts: DatePickerComponents = board.isAllDay ? [.date] : [.date, .hourAndMinute]
         DatePicker("시작", selection: Binding(
             get: { board.startDate ?? .now },
-            set: { newStart in
-                // Keep the length when the start moves.
-                let length = (board.endDate ?? newStart).timeIntervalSince(board.startDate ?? newStart)
-                board.startDate = newStart
-                board.endDate = newStart.addingTimeInterval(max(0, length))
-                touch()
-            }
+            set: { apply(EventTiming.moving(start: board.startDate ?? $0, end: board.endDate,
+                                           to: $0, allDay: board.isAllDay)) }
         ), displayedComponents: parts)
-        DatePicker("종료", selection: Binding(
-            get: { board.endDate ?? board.startDate ?? .now },
-            set: { board.endDate = max($0, board.startDate ?? $0); touch() }
-        ), in: (board.startDate ?? .distantPast)..., displayedComponents: parts)
+        if board.isAllDay {
+            let start = Calendar.current.startOfDay(for: board.startDate ?? .now)
+            DatePicker("마지막 날", selection: Binding(
+                get: { EventTiming.lastDay(start: start, end: board.endDate) },
+                set: { apply(EventTiming.allDay(from: start, through: $0)) }
+            ), in: start..., displayedComponents: .date)
+        } else {
+            DatePicker("종료", selection: Binding(
+                get: { board.endDate ?? board.startDate ?? .now },
+                set: { board.endDate = max($0, board.startDate ?? $0); touch() }
+            ), in: (board.startDate ?? .distantPast)..., displayedComponents: parts)
+        }
         if board.startDate != nil {
             ReminderEditor(board: board, allDay: board.isAllDay)
         }
+    }
+
+    private func apply(_ span: DateInterval) {
+        board.startDate = span.start
+        board.endDate = span.end
+        touch()
     }
 
     private func touch() { board.updatedAt = .now }

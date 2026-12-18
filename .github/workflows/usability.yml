@@ -5,7 +5,7 @@ name: Usability
 on:
   workflow_dispatch:
   push:
-    branches: ['claude/**']
+    branches: ['claude/**', 'gpt/**']
     paths: ['UITests/**', 'scripts/usability.sh', '.github/workflows/usability.yml', 'App/**']
 
 concurrency:
@@ -37,7 +37,7 @@ jobs:
           git init -q -b usability-shots
           git config user.name "github-actions"
           git config user.email "github-actions@users.noreply.github.com"
-          printf '# Usability run\n\nFrom %s (%s)\n' "$SHA" "${{ github.ref_name }}" > README.md
-          git add -A
+          printf '# Usability run\n\nFrom %s (%s)\n' "$SHA" "$GITHUB_REF_NAME" > README.md
+          find . -type f \( -name '*.png' -o -name '*.md' \) -not -path './crashes/*' -exec git add -- {} +
           git commit -q -m "Usability run for $SHA"
           git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" usability-shots

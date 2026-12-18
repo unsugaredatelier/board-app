@@ -171,6 +171,28 @@ final class PersonaUsabilityTests: XCTestCase {
         sleep(4); shot("d4-그래프")
     }
 
+    func testCalendarDraft() {
+        app.launchArguments += ["-uitestFreshStore", "YES", "-demoDestination", "calendar"]
+        app.launch()
+        let add = app.buttons["calendar.compose"].firstMatch
+        XCTAssertTrue(add.waitForExistence(timeout: 8))
+        add.tap()
+        let field = app.textFields["composer.title"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 4))
+        XCTAssertFalse(app.buttons["composer.save"].isEnabled)
+        field.tap()
+        field.typeText("DraftOnly")
+        app.buttons["composer.cancel"].tap()
+        XCTAssertTrue(add.waitForExistence(timeout: 4))
+        XCTAssertFalse(app.staticTexts["DraftOnly"].firstMatch.exists)
+        add.tap()
+        XCTAssertTrue(field.waitForExistence(timeout: 4))
+        field.tap()
+        field.typeText("BoardEvent")
+        app.buttons["composer.save"].tap()
+        XCTAssertTrue(app.staticTexts["BoardEvent"].firstMatch.waitForExistence(timeout: 5))
+    }
+
     // MARK: Actions a person takes
 
     @discardableResult
