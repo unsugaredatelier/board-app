@@ -219,7 +219,7 @@ final class PersonaUsabilityTests: XCTestCase {
 
         // Resize: the bottom-right handle keeps the proportions and the top-left corner.
         let before = poster.frame
-        drag(from: CGPoint(x: before.maxX + 3, y: before.maxY + 3), by: CGVector(dx: -60, dy: -40))
+        drag(handle: "크기 조절", by: CGVector(dx: -60, dy: -40))
         let smaller = poster.frame
         XCTAssertLessThan(smaller.width, before.width - 20, "크기 조절이 안 됨")
         XCTAssertEqual(smaller.width / smaller.height, before.width / before.height, accuracy: 0.05, "비율이 바뀜")
@@ -235,7 +235,7 @@ final class PersonaUsabilityTests: XCTestCase {
         XCTAssertEqual(turned.height, smaller.width, accuracy: 4)
         shot("p4-90도")
         let reach = smaller.height / 2 + 30
-        drag(from: CGPoint(x: turned.midX + reach, y: turned.midY), by: CGVector(dx: -reach, dy: -reach))
+        drag(handle: "회전", by: CGVector(dx: -reach, dy: -reach))
         XCTAssertEqual(poster.frame.width, smaller.width, accuracy: 4, "회전 손잡이가 안 움직임")
         shot("p5-손잡이로-되돌림")
 
@@ -260,10 +260,19 @@ final class PersonaUsabilityTests: XCTestCase {
         shot("p8-사진-고르기")
         let photo = app.images.matching(NSPredicate(format: "identifier == 'PXGGridLayout-Info'")).firstMatch
         XCTAssertTrue(photo.waitForExistence(timeout: 15), "사진 보관함이 안 열림")
-        photo.tap()
+        // The grid belongs to another process and often reports itself as not hittable.
+        photo.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         sleep(1)
-        let add = app.buttons.matching(NSPredicate(format: "label IN {'추가', '완료', 'Add', 'Done'}")).allElementsBoundByIndex.last { $0.isHittable }
-        add?.tap()
+        // The picker's own button, not the board's "추가" behind it.
+        let height = app.frame.height
+        let add = app.buttons.matching(NSPredicate(format: "label IN {'추가', '완료', 'Add', 'Done'}")).allElementsBoundByIndex
+            .first { $0.frame.midY > height * 0.08 && $0.frame.midY < height * 0.5 }
+        if let add {
+            add.tap()
+        } else {
+            journal.note("사진 선택 창의 버튼: \(app.buttons.allElementsBoundByIndex.map(\.label))")
+            app.coordinate(withNormalizedOffset: isPad ? CGVector(dx: 0.735, dy: 0.22) : CGVector(dx: 0.925, dy: 0.125)).tap()
+        }
         XCTAssertTrue(pictures.firstMatch.waitForExistence(timeout: 15), "고른 사진이 이미지로 안 올라감")
         sleep(1)
         shot("p9-올린-사진")
@@ -273,10 +282,11 @@ final class PersonaUsabilityTests: XCTestCase {
         app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", label)).firstMatch
     }
 
-    private func drag(from start: CGPoint, by delta: CGVector) {
-        let origin = app.coordinate(withNormalizedOffset: .zero)
-        let from = origin.withOffset(CGVector(dx: start.x, dy: start.y))
-        let to = origin.withOffset(CGVector(dx: start.x + delta.dx, dy: start.y + delta.dy))
+    private func drag(handle: String, by delta: CGVector) {
+        let element = card(handle)
+        XCTAssertTrue(element.waitForExistence(timeout: 3), "‘\(handle)’ 손잡이가 없음")
+        let from = element.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        let to = from.withOffset(delta)
         from.press(forDuration: 0.1, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.3)
         sleep(1)
     }

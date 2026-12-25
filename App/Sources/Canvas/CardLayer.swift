@@ -158,13 +158,6 @@ private struct PlacedCard: View, Equatable {
                     .animation(Motion.respecting(reduceMotion, Motion.standard), value: isSelected)
             }
             .contentShape(Rectangle())
-            // After the content shape: the handle's touch area reaches outside the card.
-            .overlay(alignment: .bottomTrailing) {
-                if isSelected && !isEditing { resizeHandle }
-            }
-            .overlay(alignment: .top) {
-                if isSelected && card.isImage { rotationHandle(height: height) }
-            }
             .overlay {
                 if let liveRotation { angleLabel(liveRotation) }
             }
@@ -183,6 +176,14 @@ private struct PlacedCard: View, Equatable {
             .accessibilityLabel(card.accessibilityDescription)
             .accessibilityAddTraits(isSelected ? [.isSelected, .isButton] : .isButton)
             .accessibilityAction(named: "열기") { interaction.doubleTap(card) }
+            // Outside the card's own gestures and menu, which only take touches inside its edges:
+            // the handles reach past them.
+            .overlay(alignment: .bottomTrailing) {
+                if isSelected && !isEditing { resizeHandle }
+            }
+            .overlay(alignment: .top) {
+                if isSelected && card.isImage { rotationHandle(height: height) }
+            }
             .rotationEffect(.degrees(rotation))
             .scaleEffect(isLifted && !reduceMotion ? 1.015 : 1)
             .shadow(color: isLifted ? Palette.lifted : .clear, radius: isLifted ? 24 : 0, y: isLifted ? 8 : 0)
