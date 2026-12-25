@@ -316,6 +316,11 @@ struct BoardCanvasScreen: View {
         .padding(.top, metrics.spacing.s)
     }
 
+    private var trayBottom: CGFloat {
+        let width = viewport.size.width - viewport.insets.leading - viewport.insets.trailing
+        return DeviceClass.current == .mac && !trayOpen && width < 320 ? 60 : metrics.spacing.m
+    }
+
     /// The "미배치" tray: a text button over a short rule; open, a strip of mini-rows.
     @ViewBuilder
     private var bottomBar: some View {
@@ -329,7 +334,7 @@ struct BoardCanvasScreen: View {
                         withAnimation(Motion.standard) { trayOpen.toggle() }
                     } label: {
                         VStack(spacing: metrics.spacing.s) {
-                            Hairline().frame(width: 160)
+                            Hairline().frame(width: DeviceClass.current == .mac ? 76 : 160)
                             Text("미배치 \(tray.count)")
                                 .typed(.meta)
                                 .foregroundStyle(Palette.ink2)
@@ -341,8 +346,8 @@ struct BoardCanvasScreen: View {
                     .accessibilityHint(trayOpen ? "미배치 카드 닫기" : "미배치 카드 보기")
                 }
             }
-            .frame(maxWidth: 720)
-            .padding(.bottom, metrics.spacing.m)
+            .frame(maxWidth: 720, alignment: DeviceClass.current == .mac && !trayOpen ? .leading : .center)
+            .padding(.bottom, trayBottom)
             .padding(.horizontal, metrics.margin)
             .uncovered(sidebar: chrome.sidebar, panel: viewport.panelFrame)
         }
@@ -352,7 +357,7 @@ struct BoardCanvasScreen: View {
     private var zoomControl: some View {
         ZoomControl(viewport: viewport, content: contentBounds, fitAll: fitAllContent, recenter: recenterOnContent)
             .padding(.trailing, metrics.margin)
-            .padding(.bottom, metrics.spacing.m + (DeviceClass.current == .phone ? 0 : (metrics.minHitTarget - (DeviceClass.current == .mac ? 26 : 36)) / 2))
+            .padding(.bottom, DeviceClass.current == .mac ? metrics.spacing.l : metrics.spacing.m + (DeviceClass.current == .phone ? 0 : (metrics.minHitTarget - 36) / 2))
             .uncovered(sidebar: chrome.sidebar, panel: viewport.panelFrame, alignment: .trailing)
             .opacity(trayOpen && !trayCards.isEmpty ? 0 : 1)
             .allowsHitTesting(!(trayOpen && !trayCards.isEmpty))
@@ -419,7 +424,7 @@ struct BoardCanvasScreen: View {
                 }
                 .help("캔버스에 추가")
 
-                Button("패널", systemImage: "sidebar.right") { withAnimation(Motion.standard) { panelOpen.toggle() } }
+                Button(panelOpen ? "패널 닫기" : "패널 열기", systemImage: panelOpen ? "sidebar.right.fill" : "sidebar.right") { withAnimation(Motion.standard) { panelOpen.toggle() } }
                     .help("태스크·일정 패널 (⌥⌘I)")
             }
 
@@ -502,8 +507,8 @@ struct BoardCanvasScreen: View {
 
     private var canvasCommands: CanvasCommands {
         CanvasCommands(
-            zoomIn: { viewport.zoomRequest = min(CanvasViewport.maxZoom, viewport.zoom * 1.25) },
-            zoomOut: { viewport.zoomRequest = max(CanvasViewport.minZoom, viewport.zoom / 1.25) },
+            zoomIn: { viewport.zoomRequest = ZoomStops.next(viewport.zoomRequest ?? viewport.zoom, increasing: true) },
+            zoomOut: { viewport.zoomRequest = ZoomStops.next(viewport.zoomRequest ?? viewport.zoom, increasing: false) },
             fit: { fitAllContent() },
             togglePanel: { withAnimation(Motion.standard) { panelOpen.toggle() } },
             localGraph: { localGraphOpen = true },

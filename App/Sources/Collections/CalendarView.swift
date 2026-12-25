@@ -128,19 +128,28 @@ struct CalendarView: View {
         ToolbarItemGroup(placement: .primaryAction) {
             Button("이전 달", systemImage: "chevron.left") { shift(-1) }
                 .keyboardShortcut(.leftArrow, modifiers: .command)
+                .help("이전 달 (⌘←)")
             Button("오늘") {
                 month = calendar.dateInterval(of: .month, for: .now)!.start
                 selectedDay = calendar.startOfDay(for: .now)
             }
             .keyboardShortcut("t", modifiers: .command)
+                .help("오늘로 이동 (⌘T)")
             Button("다음 달", systemImage: "chevron.right") { shift(1) }
                 .keyboardShortcut(.rightArrow, modifiers: .command)
+                .help("다음 달 (⌘→)")
             Menu {
                 Toggle("마감일 있는 태스크 보기", isOn: $showTasks)
                 Toggle("Archives 포함", isOn: $includeArchives)
                 Toggle("다른 캘린더 보기 (구글·애플)", isOn: $showExternal)
+                Divider()
+                Button("기본 보기로 복원") {
+                    showTasks = true
+                    includeArchives = false
+                    showExternal = false
+                }
             } label: {
-                Label("보기 옵션", systemImage: "line.3.horizontal.decrease.circle")
+                Label("보기 옵션", systemImage: !showTasks || includeArchives || showExternal ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
             }
             Button("새 일정", systemImage: "plus") { composing = true }
                 .keyboardShortcut("e", modifiers: [.command, .shift])

@@ -391,9 +391,10 @@ struct DrawingSurface: NSViewRepresentable {
         _ = viewport.centerRequest // observe it
         if let zoom = viewport.zoomRequest {
             DispatchQueue.main.async {
+                guard viewport.zoomRequest == zoom else { return }
                 viewport.zoomRequest = nil
                 let visible = scroll.documentVisibleRect
-                scroll.animator().setMagnification(zoom, centeredAt: CGPoint(x: visible.midX, y: visible.midY))
+                scroll.setMagnification(zoom, centeredAt: CGPoint(x: visible.midX, y: visible.midY))
             }
         }
         DispatchQueue.main.async { context.coordinator.sync(scroll) }

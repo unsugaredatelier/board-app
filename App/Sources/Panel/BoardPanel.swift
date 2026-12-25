@@ -251,6 +251,12 @@ struct BoardPanel: View {
     /// One line, no box: `태스크 | 일정` toggle, then the field, with a pixel rule beneath.
     private var quickInput: some View {
         HStack(spacing: metrics.spacing.m) {
+            #if os(macOS)
+            Picker("추가 유형", selection: $quickRole) {
+                Text("태스크").tag(BoardRole.task)
+                Text("일정").tag(BoardRole.event)
+            }.labelsHidden().pickerStyle(.menu).fixedSize().help("태스크 또는 일정 선택")
+            #else
             HStack(spacing: metrics.spacing.xs) {
                 roleToggle("태스크", .task)
                 Text("|").typed(.meta).foregroundStyle(Palette.ink4).accessibilityHidden(true)
@@ -259,6 +265,7 @@ struct BoardPanel: View {
             .fixedSize()
             .accessibilityElement(children: .contain)
             .accessibilityLabel(quickRole == .task ? "태스크로 추가 중, 바꾸기" : "일정으로 추가 중, 바꾸기")
+            #endif
             TextField(quickRole == .task ? "태스크 추가" : "일정 추가", text: $quickText)
                 .textFieldStyle(.plain)
                 .typed(.row)

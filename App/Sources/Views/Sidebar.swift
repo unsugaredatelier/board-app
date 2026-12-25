@@ -1,4 +1,5 @@
 import SwiftUI
+import Combine
 import SwiftData
 import BoardCore
 import BoardData
@@ -17,6 +18,8 @@ struct Sidebar: View {
     }
     @Query(filter: openTaskFilter) private var openTasks: [Board]
 
+    @State private var now = Date.now
+
     /// Tasks due today or overdue, outside Archives.
     private var todayCount: Int {
         let query = TaskQuery(dateFilter: .today)
@@ -30,8 +33,20 @@ struct Sidebar: View {
     var body: some View {
         List(selection: $selection) {
             Section {
+                #if os(macOS)
+                ForEach(TaskLens.allCases, id: \.self) { lens in
+                    let count = lens == .completed ? 0 : openTasks.filter {
+                        lens.includes($0, category: $0.category, now: now)
+                    }.count
+                    DestinationRow(title: lens.title, symbol: lens.icon, count: count,
+                                   urgent: lens == .overdue || (lens == .today && overdueCount > 0))
+                        .tag(lens == .all ? Destination.tasks : Destination.smart(lens))
+                }
+                Divider()
+                #else
                 DestinationRow(title: "태스크", symbol: "checklist", count: todayCount, urgent: overdueCount > 0)
                     .tag(Destination.tasks)
+                #endif
                 DestinationRow(title: "캘린더", symbol: "calendar")
                     .tag(Destination.calendar)
                 DestinationRow(title: "그래프", symbol: "point.3.connected.trianglepath.dotted")
@@ -53,6 +68,9 @@ struct Sidebar: View {
         }
         .tint(Palette.ink)
         .environment(\.defaultMinListRowHeight, metrics.sidebarRowHeight)
+        #if os(macOS)
+        .onReceive(Timer.publish(every: 60, on: .main, in: .common).autoconnect()) { now = $0 }
+        #endif
         .listStyle(.sidebar)
         .navigationTitle("보드")
         .toolbar {
@@ -115,7 +133,7 @@ private struct CategoryHeader: View {
                 .foregroundStyle(empty ? Palette.ink4 : Palette.ink2)
             Spacer()
             #if !os(iOS)
-            addButton.opacity(hovering ? 1 : 0)
+            addButton.opacity(hovering ? 1 : 0.72)
             #else
             // iPad: always there, so a finger can add a board (hover only exists with a Pencil or pointer).
             if DeviceClass.current == .pad { addButton }

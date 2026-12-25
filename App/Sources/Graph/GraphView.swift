@@ -257,15 +257,29 @@ struct GraphView: View {
         ToolbarItemGroup(placement: .primaryAction) {
             Menu {
                 Section("카테고리") {
-                    ForEach(BoardCategory.allCases) { category in
+                    ForEach(BoardCategory.allCases.filter { $0 != .archives }) { category in
                         Toggle(category.displayName, isOn: categoryBinding(category))
                     }
                 }
                 Toggle("태스크·일정 숨기기", isOn: $hideSchedule)
                 Toggle("완료 숨기기", isOn: $hideCompleted)
-                Toggle("Archives 숨기기", isOn: $hideArchives)
+                Toggle("Archives 숨기기", isOn: Binding(
+                    get: { hideArchives || hiddenCategories.contains(.archives) },
+                    set: { value in
+                        categoryBinding(.archives).wrappedValue = true
+                        hideArchives = value
+                    }
+                ))
+                Divider()
+                Button("필터 초기화") {
+                    hiddenCategoriesRaw = ""
+                    hideSchedule = false
+                    hideCompleted = true
+                    hideArchives = true
+                }
             } label: {
-                Label("필터", systemImage: "line.3.horizontal.decrease")
+                Label("필터", systemImage: hiddenCategories.isEmpty && !hideSchedule && hideCompleted && hideArchives
+                      ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
             }
             if graphState.isRunning {
                 Button("멈춤", systemImage: "pause") {

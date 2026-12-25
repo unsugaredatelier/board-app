@@ -1,4 +1,5 @@
 import SwiftUI
+import BoardCore
 
 /// Keeps an overlay inside the part of the screen that the floating sidebar (iPad) and the
 /// inspector panel (iPad, Mac) leave uncovered, so "centered" means centered on the visible canvas.
@@ -52,7 +53,7 @@ struct ZoomControl: View {
     /// iPhone: just the percentage (pinch is right there), to keep the bottom edge quiet.
     private var compact: Bool { DeviceClass.current == .phone }
     private var percent: Int { Int((viewport.zoom * 100).rounded()) }
-    private var height: CGFloat { DeviceClass.current == .mac ? 26 : 36 }
+    private var height: CGFloat { DeviceClass.current == .mac ? 32 : 36 }
 
     /// Nothing on the board is in view any more.
     private var lost: Bool {
@@ -62,6 +63,48 @@ struct ZoomControl: View {
 
     var body: some View {
         HStack(spacing: metrics.spacing.s) {
+            #if os(macOS)
+            HStack(spacing: 0) {
+                step(lost ? "scope" : "arrow.up.left.and.arrow.down.right",
+                     lost ? "내용으로 돌아가기" : "전체 보기 (⌘0)", enabled: true, action: lost ? recenter : fitAll)
+                Hairline(vertical: true).frame(height: 16)
+                step("minus", "축소 (⌘−)", enabled: viewport.zoom > CanvasViewport.minZoom) { zoom(by: 0.8) }
+                Button { presets.toggle() } label: {
+                    HStack(spacing: metrics.spacing.xs) {
+                        Text("\(percent)%").typed(.numeral).monospacedDigit()
+                        Image(systemName: "chevron.down").imageScale(.small)
+                    }
+                    .foregroundStyle(Palette.ink).frame(width: 68, height: height).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("확대 비율 및 위치")
+                .accessibilityLabel("확대 비율 \(percent)퍼센트")
+                .popover(isPresented: $presets, arrowEdge: .top) {
+                    VStack(alignment: .leading, spacing: metrics.spacing.s) {
+                        Button("전체 보기") { presets = false; fitAll() }
+                        Button("가운데로") { presets = false; recenter() }
+                        Divider()
+                        ForEach([25, 50, 75, 100, 125, 150, 200, 300, 400], id: \.self) { value in
+                            Button {
+                                presets = false
+                                viewport.zoomRequest = CGFloat(value) / 100
+                            } label: {
+                                HStack {
+                                    Text("\(value)%").monospacedDigit()
+                                    Spacer()
+                                    if percent == value { Image(systemName: "checkmark") }
+                                }.frame(height: metrics.minHitTarget).contentShape(Rectangle())
+                            }
+                        }
+                    }.buttonStyle(.plain).typed(.row).padding(metrics.spacing.m).frame(width: 144)
+                }
+                step("plus", "확대 (⌘+)", enabled: viewport.zoom < CanvasViewport.maxZoom) { zoom(by: 1.25) }
+            }
+            .frame(height: height).fixedSize()
+            .background(Palette.raised, in: shape)
+            .overlay { shape.strokeBorder(Palette.hairlineStrong, lineWidth: 1 / displayScale) }
+            .shadow(color: Palette.lifted, radius: 4, y: 2)
+            #else
             if lost {
                 Button(action: recenter) {
                     Label("내용으로", systemImage: "arrow.uturn.backward")
@@ -79,17 +122,19 @@ struct ZoomControl: View {
                 .transition(.opacity.combined(with: .move(edge: .trailing)))
             }
             readout
+            #endif
         }
         .animation(Motion.standard, value: lost)
     }
 
+    @State private var presets = false
     private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 8, style: .continuous) }
 
     private var readout: some View {
         HStack(spacing: 0) {
             if !compact {
                 step("minus", "축소", enabled: viewport.zoom > CanvasViewport.minZoom + 0.001) { zoom(by: 1 / 1.25) }
-                Hairline(vertical: true).padding(.vertical, 8)
+                Hairline(vertical: true).frame(height: height - 16)
             }
             Menu {
                 Button("전체 보기", systemImage: "arrow.up.left.and.arrow.down.right") { fitAll() }
@@ -114,7 +159,7 @@ struct ZoomControl: View {
             .help("확대 비율 · 전체 보기 (⌘0)")
             .accessibilityLabel("확대 비율 \(percent)퍼센트")
             if !compact {
-                Hairline(vertical: true).padding(.vertical, 8)
+                Hairline(vertical: true).frame(height: height - 16)
                 step("plus", "확대", enabled: viewport.zoom < CanvasViewport.maxZoom - 0.001) { zoom(by: 1.25) }
             }
         }
@@ -127,7 +172,7 @@ struct ZoomControl: View {
             Image(systemName: symbol)
                 .font(.system(size: DeviceClass.current == .mac ? 11 : 13, weight: .medium))
                 .foregroundStyle(enabled ? Palette.ink2 : Palette.ink4)
-                .frame(width: DeviceClass.current == .mac ? 28 : 40, height: height)
+                .frame(width: DeviceClass.current == .mac ? 32 : 40, height: height)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -137,8 +182,6 @@ struct ZoomControl: View {
     }
 
     private func zoom(by factor: CGFloat) {
-        // Snap to round steps (80, 100, 125…) so the readout lands on familiar numbers.
-        let target = (viewport.zoom * factor * 20).rounded() / 20
-        viewport.zoomRequest = min(CanvasViewport.maxZoom, max(CanvasViewport.minZoom, target))
+        viewport.zoomRequest = ZoomStops.next(viewport.zoomRequest ?? viewport.zoom, increasing: factor > 1)
     }
 }

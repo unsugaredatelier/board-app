@@ -7,6 +7,15 @@ import BoardData
 /// What the main area shows.
 enum Destination: Hashable {
     case tasks
+    case smart(TaskLens)
+
+    var taskLens: TaskLens? {
+        switch self {
+        case .tasks: .all
+        case .smart(let lens): lens
+        default: nil
+        }
+    }
     case calendar
     case graph
     case board(UUID)
