@@ -143,6 +143,7 @@ enum DemoData {
         boxes.dueDate = day(0, 21); boxes.hasDueTime = true; boxes.reminders = [.minutesBefore(10)]
         let bills = store.createChild(title: "관리비 정산", in: board, role: .task)
         bills.dueDate = day(4, nil); bills.recurrence = Recurrence(frequency: .monthly)
+        bills.reminders = [.at(day(3, 18)), .daysBefore(0, minuteOfDay: 540)]
         let furniture = store.createChild(title: "버릴 가구 정하기", in: board, role: .task)
         store.createChild(title: "소파 치수 재기", in: furniture, role: .task)
         let measured = store.createChild(title: "새집 도면 받기", in: board, role: .task)

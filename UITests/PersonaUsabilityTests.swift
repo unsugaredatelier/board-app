@@ -212,6 +212,56 @@ final class PersonaUsabilityTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["BoardEvent"].firstMatch.waitForExistence(timeout: 5))
     }
 
+    /// An alarm at a chosen date and time, on a task without a due date.
+    func testChosenAlarmTime() {
+        journal = Journal(name: isPad ? "ipad-alarm" : "iphone-alarm")
+        if isPad { XCUIDevice.shared.orientation = .landscapeLeft }
+        app.launchArguments += ["-demo", "YES", "-demoBoard", "이사 준비", "-demoPanel", "YES", "-demoSelect", "버릴 가구 정하기"]
+        app.launch()
+        let add = card("알림 추가")
+        XCTAssertTrue(add.waitForExistence(timeout: 10), "마감일 없는 태스크에 알림 칸이 없음")
+        add.tap()
+        let custom = app.buttons["날짜·시간 직접 지정"].firstMatch
+        XCTAssertTrue(custom.waitForExistence(timeout: 4))
+        custom.tap()
+        allowNotifications()
+        let pickers = app.datePickers
+        XCTAssertTrue(pickers.firstMatch.waitForExistence(timeout: 4), "날짜·시각 선택 칸이 안 생김")
+        shot("alarm-1-직접지정")
+        // Turning the time wheel must not close the picker (rows keep their identity).
+        pickers.element(boundBy: pickers.count - 1).tap()
+        let wheel = app.pickerWheels.firstMatch
+        XCTAssertTrue(wheel.waitForExistence(timeout: 4), "시각 선택 휠이 안 열림")
+        wheel.swipeUp()
+        sleep(1)
+        XCTAssertTrue(app.pickerWheels.firstMatch.exists, "휠을 돌리자 시각 선택이 닫힘")
+        shot("alarm-2-시각-고르기")
+    }
+
+    /// The morning summary as it looks on the iPhone, rung early with the sample data.
+    func testMorningDigest() throws {
+        try XCTSkipIf(isPad, "아침 요약은 아이폰에만 와요")
+        journal = Journal(name: "iphone-digest")
+        app.launchArguments += ["-demo", "YES", "-demoDigest", "YES"]
+        app.launch()
+        allowNotifications()
+        XCUIDevice.shared.press(.home)
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let banner = springboard.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@", "오늘 일정")).firstMatch
+        XCTAssertTrue(banner.waitForExistence(timeout: 20), "아침 요약 알림이 안 옴")
+        shot("digest-1-배너")
+        banner.tap()
+        XCTAssertTrue(app.buttons["calendar.compose"].firstMatch.waitForExistence(timeout: 8), "요약을 눌러도 캘린더가 안 열림")
+        shot("digest-2-눌러서-캘린더")
+    }
+
+    private func allowNotifications() {
+        let alert = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
+        guard alert.waitForExistence(timeout: 6) else { return }
+        for name in ["Allow", "허용"] where alert.buttons[name].exists { alert.buttons[name].tap(); return }
+    }
+
     /// Pictures: turn, resize, get the file back, and add one from the photo library.
     func testPictures() {
         journal = Journal(name: isPad ? "ipad-picture" : "iphone-picture")

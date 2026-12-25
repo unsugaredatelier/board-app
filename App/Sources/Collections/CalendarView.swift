@@ -234,6 +234,8 @@ struct CalendarView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .task(id: showExternal) {
             if showExternal && external.access == .unknown { await external.requestAccess() }
+            // The morning summary lists the same outside events as the calendar.
+            ReminderScheduler.shared.setNeedsReschedule()
         }
     }
 

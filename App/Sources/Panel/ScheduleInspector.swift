@@ -51,7 +51,7 @@ struct ScheduleInspector: View {
             get: { board.dueDate != nil },
             set: { on in
                 board.dueDate = on ? Calendar.current.startOfDay(for: .now) : nil
-                if !on { board.hasDueTime = false; board.recurrence = nil; board.reminders = [] }
+                if !on { board.hasDueTime = false; board.recurrence = nil; board.reminders = board.reminders.filter(\.isAbsolute) }
                 touch()
             }
         ))
@@ -71,8 +71,8 @@ struct ScheduleInspector: View {
                 }
             ))
             RecurrencePicker(recurrence: Binding(get: { board.recurrence }, set: { board.recurrence = $0; touch() }))
-            ReminderEditor(board: board, allDay: !board.hasDueTime)
         }
+        ReminderEditor(board: board, presets: board.dueDate == nil ? [] : board.hasDueTime ? Reminder.timedPresets : Reminder.allDayPresets)
     }
 
     private var dueBinding: Binding<Date> {
@@ -116,9 +116,7 @@ struct ScheduleInspector: View {
                 set: { board.endDate = max($0, board.startDate ?? $0); touch() }
             ), from: board.startDate ?? .distantPast, parts: parts)
         }
-        if board.startDate != nil {
-            ReminderEditor(board: board, allDay: board.isAllDay)
-        }
+        ReminderEditor(board: board, presets: board.startDate == nil ? [] : board.isAllDay ? Reminder.allDayPresets : Reminder.timedPresets)
     }
 
     private func apply(_ span: DateInterval) {

@@ -30,6 +30,8 @@ for spec in "iPhone 1[0-9] Pro$|iphone" "iPad Pro 13|ipad"; do
     -only-testing:"BoardAppUITests/PersonaUsabilityTests/testCalendarDraft" \
     -only-testing:"BoardAppUITests/PersonaUsabilityTests/testPictures" \
     -only-testing:"BoardAppUITests/PersonaUsabilityTests/testPhotoUpload" \
+    -only-testing:"BoardAppUITests/PersonaUsabilityTests/testChosenAlarmTime" \
+    -only-testing:"BoardAppUITests/PersonaUsabilityTests/testMorningDigest" \
     -resultBundlePath "build/$label-keyboard.xcresult" 2>&1 | grep -E "error|failed|passed|Test Case|XCTAssert" | tail -40 \
     | tee "$OUT/xcodebuild-$label-keyboard.txt"
   [ "${PIPESTATUS[0]}" -ne 0 ] && status=1

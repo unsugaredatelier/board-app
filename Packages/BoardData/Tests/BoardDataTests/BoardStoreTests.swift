@@ -289,4 +289,24 @@ final class BoardStoreTests: XCTestCase {
         fetched.reminders = []
         XCTAssertNil(fetched.remindersData)
     }
+
+    func testChosenAlarmTimeNeedsNoDueDateAndFollowsRepeats() throws {
+        let calendar = Calendar.current
+        let ring = calendar.date(byAdding: .day, value: 2, to: calendar.startOfDay(for: .now))!.addingTimeInterval(9.5 * 3600)
+        let loose = try store.createRoot(title: "날짜 없는 일", in: .projects, role: .task)
+        loose.reminders = [.at(ring)]
+        try store.save()
+        XCTAssertEqual(try store.board(id: loose.id)?.reminders, [.at(ring)])
+        XCTAssertTrue(loose.hasActiveReminders)
+        XCTAssertEqual(ReminderPlanner.plan([loose]).map(\.fireDate), [ring])
+
+        let weekly = try store.createRoot(title: "주간 정리", in: .areas, role: .task)
+        weekly.dueDate = calendar.date(byAdding: .day, value: 2, to: calendar.startOfDay(for: .now))
+        weekly.recurrence = Recurrence(frequency: .weekly)
+        weekly.reminders = [.at(ring)]
+        let receipt = store.completeWithUndo(weekly, includingSubtasks: false)
+        XCTAssertEqual(weekly.reminders, [.at(calendar.date(byAdding: .day, value: 7, to: ring)!)])
+        XCTAssertTrue(try store.undoCompletion(receipt))
+        XCTAssertEqual(weekly.reminders, [.at(ring)])
+    }
 }

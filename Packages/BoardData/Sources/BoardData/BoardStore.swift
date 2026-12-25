@@ -204,6 +204,7 @@ public struct BoardStore {
             let due: Date?
             let recurrence: Data?
             let timed: Bool
+            let reminders: Data?
 
             init(_ board: Board) {
                 id = board.id
@@ -212,6 +213,7 @@ public struct BoardStore {
                 due = board.dueDate
                 recurrence = board.recurrenceData
                 timed = board.hasDueTime
+                reminders = board.remindersData
             }
         }
         fileprivate let before: [State]
@@ -238,6 +240,7 @@ public struct BoardStore {
             target.completedAt = previous.completedAt
             target.dueDate = previous.due
             target.recurrenceData = previous.recurrence
+            target.remindersData = previous.reminders
             target.updatedAt = .now
         }
         return true
@@ -256,6 +259,9 @@ public struct BoardStore {
            let next = TaskRules.nextDueDate(current: task.dueDate, recurrence: rule, now: now, calendar: calendar) {
             let anchored = rule.anchored(to: task.dueDate ?? now, calendar: calendar)
             if anchored != rule { task.recurrence = anchored }
+            if let due = task.dueDate, task.reminders.contains(where: \.isAbsolute) {
+                task.reminders = task.reminders.map { $0.moved(from: due, to: next, calendar: calendar) }
+            }
             task.dueDate = next
             task.isCompleted = false
         } else {
