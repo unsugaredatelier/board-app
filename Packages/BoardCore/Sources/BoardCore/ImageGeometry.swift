@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
 
 /// Resizing and rotating a picture on the canvas. A picture is stored as its unrotated frame plus
 /// an angle around the frame's middle (degrees, clockwise on screen because y points down).
