@@ -94,7 +94,7 @@ enum DemoData {
     }
 
     private static func picture(_ store: BoardStore, _ board: Board, _ name: String, _ pixels: CGSize, _ frame: CGRect, rotation: Double) {
-        let item = store.addItem(.image, to: board, at: (x: frame.minX, y: frame.minY))
+        let item = store.addItem(.image, to: board, at: (x: Double(frame.minX), y: Double(frame.minY)))
         item.width = frame.width; item.height = frame.height
         item.fileName = name
         item.contentType = UTType.png.identifier
