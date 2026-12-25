@@ -5,36 +5,17 @@ import Combine
 import BoardCore
 import BoardData
 
-extension TaskLens {
-    var title: String {
-        switch self {
-        case .today: "오늘"
-        case .tomorrow: "내일"
-        case .week: "다음 7일"
-        case .inbox: "수집함"
-        case .all: "전체 태스크"
-        case .undated: "날짜 없음"
-        case .overdue: "기한 지남"
-        case .completed: "완료됨"
-        }
-    }
-
-    var icon: String {
-        switch self {
-        case .today: "sun.max"
-        case .tomorrow: "sunrise"
-        case .week: "calendar.badge.clock"
-        case .inbox: "tray"
-        case .all: "checklist"
-        case .undated: "calendar.badge.minus"
-        case .overdue: "clock.badge.exclamationmark"
-        case .completed: "checkmark.circle"
-        }
-    }
+private enum DeskGroup {
+    static let overdue = "기한 지남"
+    static let today = "오늘"
+    static let tomorrow = "내일"
+    static let undated = "날짜 없음"
+    static let completed = "완료됨"
 }
 
+/// The Mac's task screen. Grouping and period work as on iPad (same choices, same saved settings);
+/// the composer and the inspector beside the list are the Mac's own.
 struct MacTaskDesk: View {
-    let lens: TaskLens
     let actions: BoardActions
     @Query(sort: \Board.createdAt, order: .reverse) private var boards: [Board]
     @Environment(\.modelContext) private var context
@@ -43,7 +24,9 @@ struct MacTaskDesk: View {
     @State private var selection: UUID?
     @State private var query = ""
     @State private var byBoard = false
-    @State private var archives = false
+    @AppStorage("tasks.filter") private var filter: TaskDateFilter = .all
+    @AppStorage("tasks.hideCompleted") private var hideCompleted = true
+    @AppStorage("tasks.includeArchives") private var includeArchives = false
     @State private var folded = Set<String>()
     @State private var noteDrafts: [UUID: String] = [:]
     @State private var subtaskDrafts: [UUID: String] = [:]
@@ -61,6 +44,9 @@ struct MacTaskDesk: View {
     @State private var failure: String?
     @FocusState private var adding: Bool
 
+    private var taskQuery: TaskQuery {
+        TaskQuery(dateFilter: filter, hideCompleted: hideCompleted, includeArchives: includeArchives)
+    }
     private var store: BoardStore { BoardStore(context: context) }
     private var parent: Board? { boards.first { $0.id == parentID } }
     private var selected: Board? { boards.first { $0.id == selection && $0.role == .task } }
@@ -77,29 +63,39 @@ struct MacTaskDesk: View {
 
     private func groups() -> [SectionData] {
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let matching = taskQuery
         let rows = boards.filter {
-            $0.role == .task && lens.includes($0, category: $0.category, now: now, archives: archives)
+            matching.matches($0, category: $0.category, now: now)
                 && (term.isEmpty || $0.displayTitle.localizedStandardContains(term)
                     || $0.locationPath?.localizedStandardContains(term) == true)
         }.sorted {
-            if lens == .completed { return ($0.completedAt ?? $0.updatedAt) > ($1.completedAt ?? $1.updatedAt) }
+            if $0.isCompleted != $1.isCompleted { return !$0.isCompleted }
+            if $0.isCompleted { return ($0.completedAt ?? $0.updatedAt) > ($1.completedAt ?? $1.updatedAt) }
             return ($0.dueDate ?? .distantFuture) < ($1.dueDate ?? .distantFuture)
         }
         let tomorrow = day(1), later = day(2)
         let buckets = Dictionary(grouping: rows) { task -> String in
             if byBoard { return task.locationPath ?? "기타" }
-            if lens == .completed { return lens.title }
-            guard let due = task.dueDate else { return TaskLens.undated.title }
-            if TaskQuery.isOverdue(task, now: now) { return TaskLens.overdue.title }
-            if due < tomorrow { return TaskLens.today.title }
-            if due < later { return TaskLens.tomorrow.title }
+            if task.isCompleted { return DeskGroup.completed }
+            guard let due = task.dueDate else { return DeskGroup.undated }
+            if TaskQuery.isOverdue(task, now: now) { return DeskGroup.overdue }
+            if due < tomorrow { return DeskGroup.today }
+            if due < later { return DeskGroup.tomorrow }
             return due.formatted(.dateTime.year().month().day().weekday())
         }
+        func areaOrder(_ key: String) -> Int {
+            buckets[key]?.first?.category.flatMap { BoardCategory.allCases.firstIndex(of: $0) } ?? .max
+        }
         let keys = buckets.keys.sorted { lhs, rhs in
-            if byBoard { return lhs.localizedStandardCompare(rhs) == .orderedAscending }
             if lhs == rhs { return false }
-            if lhs == TaskLens.overdue.title { return true }
-            if rhs == TaskLens.overdue.title { return false }
+            if byBoard {
+                let a = areaOrder(lhs), b = areaOrder(rhs)
+                return a == b ? lhs.localizedStandardCompare(rhs) == .orderedAscending : a < b
+            }
+            for (group, first) in [(DeskGroup.overdue, true), (DeskGroup.completed, false)] {
+                if lhs == group { return first }
+                if rhs == group { return !first }
+            }
             let a = buckets[lhs]?.first?.dueDate ?? .distantFuture
             let b = buckets[rhs]?.first?.dueDate ?? .distantFuture
             return a < b
@@ -117,7 +113,7 @@ struct MacTaskDesk: View {
                     composer
                     if sections.isEmpty {
                         ContentUnavailableView {
-                            Label(query.isEmpty ? "태스크가 없어요" : "검색 결과가 없어요", systemImage: lens.icon)
+                            Label(query.isEmpty ? "태스크가 없어요" : "검색 결과가 없어요", systemImage: "checklist")
                         } description: {
                             Text(query.isEmpty ? "⌘⇧A로 새 태스크를 입력하세요." : "다른 제목이나 보드 이름을 검색하세요.")
                         } actions: {
@@ -153,7 +149,7 @@ struct MacTaskDesk: View {
             now = tick
             if changed && !manualDate { date = defaultDate }
         }
-        .onChange(of: lens, initial: true) { _, _ in
+        .onChange(of: filter, initial: true) { _, _ in
             selection = nil
             folded.removeAll()
             query = ""
@@ -169,7 +165,7 @@ struct MacTaskDesk: View {
 
     @ViewBuilder private func header(_ count: Int) -> some View {
         HStack(spacing: metrics.spacing.s) {
-            Text(lens.title).typed(.display).foregroundStyle(Palette.ink).fixedSize()
+            Text("태스크").typed(.display).foregroundStyle(Palette.ink).fixedSize()
             Text("\(count)").typed(.numeral).foregroundStyle(Palette.ink3)
             Spacer(minLength: 0)
             HStack {
@@ -182,17 +178,38 @@ struct MacTaskDesk: View {
             .typed(.row).foregroundStyle(Palette.ink3)
             .padding(metrics.spacing.s).frame(maxWidth: 190)
             .background(Palette.fill, in: RoundedRectangle(cornerRadius: metrics.rowRadius))
-            Toggle(isOn: $archives) {
-                Image(systemName: "archivebox").frame(width: 26, height: 22)
+            Menu {
+                Toggle("완료 숨기기", isOn: $hideCompleted)
+                Toggle("Archives 포함", isOn: $includeArchives)
+            } label: {
+                Image(systemName: "line.3.horizontal.decrease.circle")
             }
-            .toggleStyle(.button)
-            .accessibilityLabel("Archives 포함")
-            .help(archives ? "보관 항목 제외" : "보관 항목 포함")
+            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+            .accessibilityLabel("보기 옵션")
+            .help("보기 옵션")
         }
-        TaskGroupingPicker(byBoard: $byBoard, completed: lens == .completed)
-            .fixedSize()
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: metrics.spacing.m) {
+                grouping
+                Spacer(minLength: 0)
+                period
+            }
+            VStack(alignment: .leading, spacing: metrics.spacing.s) {
+                grouping
+                period
+            }
             .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private var grouping: some View {
+        TaskGroupingPicker(byBoard: $byBoard)
+            .fixedSize()
             .onChange(of: byBoard) { _, _ in folded.removeAll() }
+    }
+
+    private var period: some View {
+        TaskPeriodPicker(filter: $filter).fixedSize()
     }
 
     private var composer: some View {
@@ -293,7 +310,7 @@ struct MacTaskDesk: View {
                         Text(group.id).typed(.rowStrong).lineLimit(1).truncationMode(.middle)
                         Text("\(group.rows.count)").typed(.meta).foregroundStyle(Palette.ink3)
                         Spacer()
-                    }.foregroundStyle(group.id == TaskLens.overdue.title ? Palette.accent : Palette.ink2)
+                    }.foregroundStyle(group.id == DeskGroup.overdue ? Palette.accent : Palette.ink2)
                         .frame(minHeight: 30).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain).selectionDisabled().listRowSeparator(.hidden)
@@ -310,7 +327,7 @@ struct MacTaskDesk: View {
         } primaryAction: { ids in
             if let id = ids.first { actions.select(id) }
         }
-        .id(lens)
+        .id(filter)
     }
 
     private func row(_ task: Board) -> some View {
@@ -405,7 +422,7 @@ struct MacTaskDesk: View {
     }
 
     private func reschedule(_ task: Board, _ offset: Int) {
-        task.dueDate = TaskLens.moving(task, to: day(offset))
+        task.dueDate = TaskDates.moving(task, to: day(offset))
         task.updatedAt = .now
         _ = SaveStatus.shared.flush(store)
     }
@@ -418,11 +435,7 @@ struct MacTaskDesk: View {
     }
 
     private var defaultDate: Date? {
-        switch lens {
-        case .tomorrow: day(1)
-        case .today, .week, .overdue: day(0)
-        default: nil
-        }
+        filter == .all ? nil : day(0)
     }
 
     private func add() {
@@ -444,7 +457,10 @@ struct MacTaskDesk: View {
         draft = ""
         query = ""
         folded.removeAll()
-        if !lens.includes(task, category: task.category, now: now, archives: archives) { actions.show(.tasks) }
+        // A new task is never overdue yet; show the period it landed in.
+        if !taskQuery.matches(task, category: task.category, now: now) {
+            filter = task.dueDate.map { Calendar.current.isDate($0, inSameDayAs: now) } == true ? .today : .all
+        }
         inserted = task.id
         adding = true
     }

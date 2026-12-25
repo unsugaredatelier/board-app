@@ -94,16 +94,16 @@ struct RootView: View {
         .onAppear {
             switch DemoData.initialDestination {
             case "tasks": destination = .tasks
-            case "inbox": destination = .smart(.inbox)
+            case "inbox": destination = .inbox
             case "calendar": destination = .calendar
             case "graph": destination = .graph
             default: break
             }
-            if selection == nil, let title = DemoData.initialBoardTitle {
+            if destination == nil, let title = DemoData.initialBoardTitle {
                 selection = boards.first { $0.title == title }?.id
                 expanded = Set(boards.filter { !$0.subBoards.isEmpty }.map(\.id))
             }
-            if destination == nil, DeviceClass.current == .mac { destination = .smart(.today) }
+            if destination == nil, DeviceClass.current == .mac { destination = .tasks }
         }
         .onChange(of: destination) { _, _ in
             if DeviceClass.current == .mac { searchText = "" }
@@ -180,11 +180,11 @@ struct RootView: View {
 
     @ViewBuilder
     private var detail: some View {
-            if destination == .smart(.inbox) {
+            if destination == .inbox {
                 InboxView(actions: actions)
-            } else if let lens = destination?.taskLens {
+            } else if destination == .tasks {
                 #if os(macOS)
-                MacTaskDesk(lens: lens, actions: actions)
+                MacTaskDesk(actions: actions)
                 #else
                 TaskListView(actions: actions)
                 #endif

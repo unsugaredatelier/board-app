@@ -397,7 +397,7 @@ struct BoardPanel: View {
 
     private func reschedule(_ task: Board, _ offset: Int) {
         guard let day = Calendar.current.date(byAdding: .day, value: offset, to: .now) else { return }
-        withAnimation(Motion.standard) { task.dueDate = TaskLens.moving(task, to: day) }
+        withAnimation(Motion.standard) { task.dueDate = TaskDates.moving(task, to: day) }
         task.updatedAt = .now
         SaveStatus.shared.flush(store)
     }

@@ -6,16 +6,32 @@ import BoardData
 /// Keep both choices visible even when the list is empty.
 struct TaskGroupingPicker: View {
     @Binding var byBoard: Bool
-    var completed = false
 
     var body: some View {
         Picker("묶어 보기", selection: $byBoard) {
-            Text(completed ? "완료 순" : "날짜별").tag(false)
+            Text("날짜별").tag(false)
             Text("보드별").tag(true)
         }
         .labelsHidden()
         .pickerStyle(.segmented)
         .accessibilityIdentifier("tasks.grouping")
+    }
+}
+
+/// Which due dates to show; the same four choices on every device.
+struct TaskPeriodPicker: View {
+    @Binding var filter: TaskDateFilter
+
+    var body: some View {
+        Picker("기간", selection: $filter) {
+            Text("전체").tag(TaskDateFilter.all)
+            Text("오늘").tag(TaskDateFilter.today)
+            Text("이번 주").tag(TaskDateFilter.thisWeek)
+            Text("기한 지남").tag(TaskDateFilter.overdue)
+        }
+        .labelsHidden()
+        .pickerStyle(.segmented)
+        .accessibilityIdentifier("tasks.period")
     }
 }
 
@@ -154,14 +170,7 @@ struct TaskListView: View {
             }
             TaskGroupingPicker(byBoard: $byBoard)
                 .frame(maxWidth: 240, alignment: .leading)
-            Picker("기간", selection: $filter) {
-                Text("전체").tag(TaskDateFilter.all)
-                Text("오늘").tag(TaskDateFilter.today)
-                Text("이번 주").tag(TaskDateFilter.thisWeek)
-                Text("기한 지남").tag(TaskDateFilter.overdue)
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
+            TaskPeriodPicker(filter: $filter)
             .frame(maxWidth: 480, alignment: .leading)
         }
         .padding(.horizontal, metrics.margin)

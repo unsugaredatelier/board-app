@@ -28,32 +28,20 @@ struct Sidebar: View {
     /// Tasks due today or overdue, outside Archives.
     private var todayCount: Int {
         let query = TaskQuery(dateFilter: .today)
-        return openTasks.filter { query.matches($0, category: $0.category) || TaskQuery.isOverdue($0) && $0.category != .archives }.count
+        return openTasks.filter { query.matches($0, category: $0.category, now: now) || TaskQuery.isOverdue($0, now: now) && $0.category != .archives }.count
     }
 
     private var overdueCount: Int {
-        openTasks.filter { TaskQuery.isOverdue($0) && $0.category != .archives }.count
+        openTasks.filter { TaskQuery.isOverdue($0, now: now) && $0.category != .archives }.count
     }
 
     var body: some View {
         List(selection: $selection) {
             Section {
-                #if os(macOS)
-                ForEach(TaskLens.allCases, id: \.self) { lens in
-                    let count = lens == .completed ? 0 : lens == .inbox ? unsortedCount : openTasks.filter {
-                        lens.includes($0, category: $0.category, now: now)
-                    }.count
-                    DestinationRow(title: lens.title, symbol: lens.icon, count: count,
-                                   urgent: lens == .overdue || (lens == .today && overdueCount > 0))
-                        .tag(lens == .all ? Destination.tasks : Destination.smart(lens))
-                }
-                Divider()
-                #else
                 DestinationRow(title: "태스크", symbol: "checklist", count: todayCount, urgent: overdueCount > 0)
                     .tag(Destination.tasks)
                 DestinationRow(title: "수집함", symbol: "tray", count: unsortedCount)
-                    .tag(Destination.smart(.inbox))
-                #endif
+                    .tag(Destination.inbox)
                 DestinationRow(title: "캘린더", symbol: "calendar")
                     .tag(Destination.calendar)
                 DestinationRow(title: "그래프", symbol: "point.3.connected.trianglepath.dotted")
@@ -75,9 +63,7 @@ struct Sidebar: View {
         }
         .tint(Palette.ink)
         .environment(\.defaultMinListRowHeight, metrics.sidebarRowHeight)
-        #if os(macOS)
         .onReceive(Timer.publish(every: 60, on: .main, in: .common).autoconnect()) { now = $0 }
-        #endif
         .listStyle(.sidebar)
         .navigationTitle("보드")
         .toolbar {
