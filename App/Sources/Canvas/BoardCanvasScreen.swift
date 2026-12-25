@@ -948,6 +948,19 @@ struct BoardCanvasScreen: View {
         item.contentType = type?.identifier
         selection = item.id
         save()
+        reveal(CGRect(origin: origin, size: size))
+    }
+
+    /// Scrolls to a new card that landed under the title or past an edge, leaving room above it
+    /// for the picture bar and the rotation handle.
+    private func reveal(_ frame: CGRect) {
+        var clear = viewport.uncoveredWorldRect
+        let top = (viewport.insets.top == 0 ? headerHeight : 0) + 2 * metrics.minHitTarget + 16
+        clear.origin.y += top / viewport.zoom
+        clear.size.height -= top / viewport.zoom
+        guard !clear.contains(frame) else { return }
+        viewport.userMoved = true
+        viewport.centerRequest = CGPoint(x: frame.midX, y: frame.midY)
     }
 
     /// Turns a file card holding a picture into the picture itself, around the same middle.

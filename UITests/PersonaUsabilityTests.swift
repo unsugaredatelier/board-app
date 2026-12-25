@@ -283,8 +283,10 @@ final class PersonaUsabilityTests: XCTestCase {
         let confirm = isPad ? CGVector(dx: 0.735, dy: 0.22) : CGVector(dx: 0.925, dy: 0.125)
         app.coordinate(withNormalizedOffset: confirm).tap()
         XCTAssertTrue(pictures.firstMatch.waitForExistence(timeout: 20), "고른 사진이 이미지로 안 올라감")
-        sleep(1)
+        sleep(2)
         shot("q2-올린-사진")
+        let bar = app.buttons["오른쪽으로 90° 회전"].firstMatch
+        XCTAssertGreaterThan(pictures.firstMatch.frame.minY, bar.frame.maxY, "올린 사진이 제목·버튼에 가려짐")
     }
 
     private func card(_ label: String) -> XCUIElement {
