@@ -84,7 +84,7 @@ struct ZoomControl: View {
                         Button("전체 보기") { presets = false; fitAll() }
                         Button("가운데로") { presets = false; recenter() }
                         Divider()
-                        ForEach([25, 50, 75, 100, 125, 150, 200, 300, 400], id: \.self) { value in
+                        ForEach([20, 25, 75, 100, 125, 150, 200, 300, 400], id: \.self) { value in
                             Button {
                                 presets = false
                                 viewport.zoomRequest = CGFloat(value) / 100
@@ -98,7 +98,7 @@ struct ZoomControl: View {
                         }
                     }.buttonStyle(.plain).typed(.row).padding(metrics.spacing.m).frame(width: 144)
                 }
-                step("plus", "확대 (⌘+)", enabled: viewport.zoom < CanvasViewport.maxZoom) { zoom(by: 1.25) }
+                step("plus", "확대 (⌘=)", enabled: viewport.zoom < CanvasViewport.maxZoom) { zoom(by: 1.25) }
             }
             .frame(height: height).fixedSize()
             .background(Palette.raised, in: shape)

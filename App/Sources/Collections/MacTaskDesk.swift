@@ -45,7 +45,11 @@ struct MacTaskDesk: View {
     @State private var byBoard = false
     @State private var archives = false
     @State private var folded = Set<String>()
+    @State private var noteDrafts: [UUID: String] = [:]
+    @State private var subtaskDrafts: [UUID: String] = [:]
     @State private var draft = ""
+    @State private var inserted: UUID?
+    @State private var manualDate = false
     @State private var date: Date?
     @State private var parentID: UUID?
     @State private var pickingDay = false
@@ -142,7 +146,11 @@ struct MacTaskDesk: View {
         }
         .background(Palette.paper)
         .navigationTitle("태스크")
-        .onReceive(Timer.publish(every: 60, on: .main, in: .common).autoconnect()) { now = $0 }
+        .onReceive(Timer.publish(every: 60, on: .main, in: .common).autoconnect()) { tick in
+            let changed = !Calendar.current.isDate(tick, inSameDayAs: now)
+            now = tick
+            if changed && !manualDate { date = defaultDate }
+        }
         .onChange(of: lens, initial: true) { _, _ in
             selection = nil
             folded.removeAll()
@@ -223,12 +231,12 @@ struct MacTaskDesk: View {
     private var dateOptions: some View {
         VStack {
             HStack {
-                Button("오늘") { date = day(0); pickingDay = false }
-                Button("내일") { date = day(1); pickingDay = false }
-                Button("날짜 없음") { date = nil; pickingDay = false }
+                Button("오늘") { date = day(0); manualDate = true; pickingDay = false }
+                Button("내일") { date = day(1); manualDate = true; pickingDay = false }
+                Button("날짜 없음") { date = nil; manualDate = true; pickingDay = false }
             }
             DatePicker("마감일", selection: Binding(get: { date ?? now }, set: {
-                date = Calendar.current.startOfDay(for: $0); pickingDay = false
+                date = Calendar.current.startOfDay(for: $0); manualDate = true; pickingDay = false
             }), displayedComponents: .date).datePickerStyle(.graphical).labelsHidden()
         }.padding()
     }
@@ -255,6 +263,17 @@ struct MacTaskDesk: View {
     }
 
     private func taskList(_ sections: [SectionData]) -> some View {
+        ScrollViewReader { proxy in
+            rows(sections)
+                .onChange(of: inserted, initial: true) { _, id in
+                    guard let id else { return }
+                    proxy.scrollTo(id, anchor: .center)
+                    inserted = nil
+                }
+        }
+    }
+
+    private func rows(_ sections: [SectionData]) -> some View {
         List(selection: $selection) {
             ForEach(sections) { group in
                 Button {
@@ -272,7 +291,7 @@ struct MacTaskDesk: View {
                 .buttonStyle(.plain).selectionDisabled().listRowSeparator(.hidden)
                 if !folded.contains(group.id) {
                     ForEach(group.rows) { task in
-                        row(task).tag(task.id)
+                        row(task).tag(task.id).id(task.id)
                     }
                 }
             }
@@ -304,24 +323,49 @@ struct MacTaskDesk: View {
             if task.hasNotes { Image(systemName: "text.alignleft").help("메모 있음") }
             if task.recurrence != nil { Image(systemName: "repeat").help("반복") }
             if task.hasActiveReminders { Image(systemName: "bell").help("알림") }
-            if let label = TaskLine.dateLabel(for: task, now: now) {
-                Text(label).typed(.meta).lineLimit(1)
-                    .foregroundStyle(late && !active ? AnyShapeStyle(Palette.accent) : AnyShapeStyle(.primary))
+            if task.isCompleted {
+                if let done = task.completedAt {
+                    Text(done.formatted(date: .abbreviated, time: .omitted)).typed(.meta).lineLimit(1)
+                }
+            } else {
+                Menu {
+                    dates(task)
+                    Divider()
+                    Button("상세 편집") { selection = task.id }
+                } label: {
+                    if let label = TaskLine.dateLabel(for: task, now: now) {
+                        Text(label).typed(.meta).lineLimit(1)
+                            .foregroundStyle(late && !active ? AnyShapeStyle(Palette.accent) : AnyShapeStyle(.primary))
+                    } else {
+                        Image(systemName: "calendar.badge.plus")
+                    }
+                }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                    .help("마감일 변경")
             }
         }.imageScale(.small).padding(.vertical, metrics.spacing.xs)
             .frame(minHeight: 42).contentShape(Rectangle()).help("클릭하여 편집 · 두 번 클릭하여 보드 열기")
     }
 
+    @ViewBuilder private func dates(_ task: Board) -> some View {
+        Button("오늘", systemImage: "sun.max") { reschedule(task, 0) }
+        Button("내일", systemImage: "sunrise") { reschedule(task, 1) }
+        Button("일주일 뒤", systemImage: "calendar") { reschedule(task, 7) }
+    }
+
     @ViewBuilder private func menu(_ task: Board) -> some View {
         if !task.isCompleted {
-            Button("오늘", systemImage: "sun.max") { reschedule(task, 0) }
-            Button("내일", systemImage: "sunrise") { reschedule(task, 1) }
-            Button("일주일 뒤", systemImage: "calendar") { reschedule(task, 7) }
+            dates(task)
             Divider()
         }
         Button("보드 열기", systemImage: "arrow.up.forward.square") { actions.select(task.id) }
         Button("이동…", systemImage: "folder") { actions.move(task) }
         Button("삭제", systemImage: "trash", role: .destructive) { actions.delete(task) }
+    }
+
+    private func draftBinding(_ drafts: Binding<[UUID: String]>, _ id: UUID) -> Binding<String> {
+        Binding(get: { drafts.wrappedValue[id] ?? "" }, set: { value in
+            drafts.wrappedValue[id] = value.isEmpty ? nil : value
+        })
     }
 
     private func inspector(_ task: Board) -> some View {
@@ -342,9 +386,9 @@ struct MacTaskDesk: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: metrics.spacing.l) {
                     ScheduleInspector(board: task, actions: actions)
-                    DeskNotes(task: task)
+                    DeskNotes(task: task, draft: draftBinding($noteDrafts, task.id))
                     Divider()
-                    DeskSubtasks(task: task, actions: actions)
+                    DeskSubtasks(task: task, actions: actions, text: draftBinding($subtaskDrafts, task.id))
                 }.padding(metrics.spacing.l)
             }
         }
@@ -360,10 +404,15 @@ struct MacTaskDesk: View {
 
     private func resetDefaults() {
         parentID = nil
+        manualDate = false
+        date = defaultDate
+    }
+
+    private var defaultDate: Date? {
         switch lens {
-        case .tomorrow: date = day(1)
-        case .today, .week, .overdue: date = day(0)
-        default: date = nil
+        case .tomorrow: day(1)
+        case .today, .week, .overdue: day(0)
+        default: nil
         }
     }
 
@@ -387,6 +436,7 @@ struct MacTaskDesk: View {
         query = ""
         folded.removeAll()
         if !lens.includes(task, category: task.category, now: now, archives: archives) { actions.show(.tasks) }
+        inserted = task.id
         adding = true
     }
 }
@@ -395,7 +445,7 @@ struct MacTaskDesk: View {
 private struct DeskNotes: View {
     let task: Board
     @Environment(\.modelContext) private var context
-    @State private var draft = ""
+    @Binding var draft: String
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -434,7 +484,7 @@ private struct DeskSubtasks: View {
     let task: Board
     let actions: BoardActions
     @Environment(\.modelContext) private var context
-    @State private var text = ""
+    @Binding var text: String
 
     var body: some View {
         let children = task.treeChildren.filter { $0.role == .task }
