@@ -286,7 +286,7 @@ struct BoardCanvasScreen: View {
         if let detail = ScheduleFormat.detail(for: board) {
             parts.append(board.role == .task ? "마감 " + detail : detail)
         }
-        let tasks = (board.children ?? []).filter { $0.role == .task && !$0.isCompleted }.count
+        let tasks = Panel.tasks(of: board).openCount
         let subs = board.subBoards.count
         if tasks > 0 { parts.append("태스크 \(tasks)") }
         if subs > 0 { parts.append("하위 보드 \(subs)") }
@@ -295,7 +295,7 @@ struct BoardCanvasScreen: View {
 
     /// iPhone button for the panel: "태스크 2 · 일정 1".
     private var scheduleButtonTitle: String {
-        let tasks = (board.children ?? []).filter { $0.role == .task && !$0.isCompleted }.count
+        let tasks = Panel.tasks(of: board).openCount
         let events = Panel.agenda(of: board).upcomingCount
         let parts = [tasks > 0 ? "태스크 \(tasks)" : nil, events > 0 ? "일정 \(events)" : nil].compactMap { $0 }
         return parts.isEmpty ? "태스크·일정" : parts.joined(separator: " · ")

@@ -15,6 +15,11 @@ private struct PanelRowBackground: ViewModifier {
     }
 }
 
+private extension Board {
+    /// Something on its canvas besides subtasks: those are listed right below it.
+    var hasWriting: Bool { !(items ?? []).isEmpty || drawingData != nil }
+}
+
 extension View {
     func panelRowHighlight() -> some View { modifier(PanelRowBackground()) }
 }
@@ -49,7 +54,7 @@ struct PanelTaskRow: View {
     var body: some View {
         let overdue = TaskQuery.isOverdue(task)
         let date = dateText
-        let marks = task.recurrence != nil || task.hasActiveReminders || task.hasNotes
+        let marks = task.recurrence != nil || task.hasActiveReminders || task.hasWriting
         HStack(alignment: .firstTextBaseline, spacing: metrics.spacing.xs) {
             Button { toggle(task) } label: {
                 Checkbox(done: task.isCompleted, overdue: overdue)
@@ -73,7 +78,7 @@ struct PanelTaskRow: View {
                         }
                         if task.recurrence != nil { mark("repeat", "반복") }
                         if task.hasActiveReminders { mark("bell", "알림") }
-                        if task.hasNotes { mark("text.alignleft", "메모 있음") }
+                        if task.hasWriting { mark("text.alignleft", "메모 있음") }
                     }
                 }
             }
@@ -130,7 +135,7 @@ struct PanelEventRow: View {
                         Image(systemName: "bell").font(.system(size: 10, weight: .medium)).foregroundStyle(Palette.ink2)
                             .accessibilityLabel("알림")
                     }
-                    if event.hasNotes {
+                    if event.hasWriting {
                         Image(systemName: "text.alignleft").font(.system(size: 10, weight: .medium)).foregroundStyle(Palette.ink2)
                             .accessibilityLabel("메모 있음")
                     }

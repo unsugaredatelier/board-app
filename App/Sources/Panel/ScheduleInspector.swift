@@ -261,6 +261,6 @@ struct RecurrencePicker: View {
         case .monthly: "개월"
         case .yearly: "년"
         }
-        return rule.interval == 1 ? "\(name(rule.frequency))" : "\(rule.interval)\(unit)마다"
+        return "\(rule.interval)\(unit)마다"
     }
 }

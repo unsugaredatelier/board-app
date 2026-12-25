@@ -5,7 +5,7 @@ import BoardData
 
 /// The side panel of a board. Tasks and events each have their own tab: tasks grouped by due date,
 /// events as an agenda by day. Selecting one (here or on the canvas) shows its details in place of
-/// the lists, with a way back.
+/// the lists, with a way back; a sub-board or document is previewed under them.
 struct BoardPanel: View {
     let board: Board
     let actions: BoardActions
@@ -45,14 +45,23 @@ struct BoardPanel: View {
         VStack(spacing: 0) {
             if DeviceClass.current == .phone, SaveStatus.shared.issue != nil { SaveNotice() }
             if let selected = selectedSchedule {
-                detail(selected.role == .task ? "태스크" : "일정", menuFor: selected) {
+                detail(selected.role == .task ? "태스크" : "일정", of: selected) {
                     ScheduleInspector(board: selected, actions: actions)
                 }
                 .id(selected.id)
-            } else if let preview = selectedPreview {
-                detail("목록", menuFor: nil) { CardPreview(card: preview, actions: actions) }
             } else {
                 lists
+                // The lists stay put; the canvas card is previewed under them. On iPhone the sheet is
+                // opened for the lists alone.
+                if DeviceClass.current != .phone, let preview = selectedPreview {
+                    VStack(spacing: 0) {
+                        Hairline()
+                        CardPreview(card: preview, actions: actions)
+                            .padding(metrics.spacing.l)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -71,7 +80,7 @@ struct BoardPanel: View {
 
     // MARK: Details
 
-    private func detail<Content: View>(_ back: String, menuFor item: Board?, @ViewBuilder content: () -> Content) -> some View {
+    private func detail<Content: View>(_ back: String, of item: Board, @ViewBuilder content: () -> Content) -> some View {
         VStack(spacing: 0) {
             HStack(spacing: metrics.spacing.s) {
                 Button { withAnimation(Motion.quick) { selection = nil } } label: {
@@ -86,19 +95,17 @@ struct BoardPanel: View {
                 .accessibilityLabel("목록으로")
                 .accessibilityIdentifier("panel.back")
                 Spacer(minLength: 0)
-                if let item {
-                    Menu { menuItems(item) } label: {
-                        Image(systemName: "ellipsis")
-                            .foregroundStyle(Palette.ink2)
-                            .frame(width: metrics.minHitTarget, height: metrics.minHitTarget)
-                            .contentShape(Rectangle())
-                    }
-                    .menuStyle(.button)
-                    .buttonStyle(.plain)
-                    .menuIndicator(.hidden)
-                    .fixedSize()
-                    .accessibilityLabel("항목 작업")
+                Menu { menuItems(item) } label: {
+                    Image(systemName: "ellipsis")
+                        .foregroundStyle(Palette.ink2)
+                        .frame(width: metrics.minHitTarget, height: metrics.minHitTarget)
+                        .contentShape(Rectangle())
                 }
+                .menuStyle(.button)
+                .buttonStyle(.plain)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .accessibilityLabel("항목 작업")
             }
             .padding(.horizontal, metrics.spacing.l)
             .padding(.top, topPadding)
@@ -540,7 +547,7 @@ private struct CardPreview: View {
                     Text("아직 비어 있어요").typed(.meta).foregroundStyle(Palette.ink3)
                 } else {
                     MarkdownText(markdown: String(item.markdown.prefix(600)), baseSize: 14)
-                        .lineLimit(12)
+                        .lineLimit(8)
                 }
                 Text("두 번 눌러 문서 열기").typed(.caption).foregroundStyle(Palette.ink3)
             }
