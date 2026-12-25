@@ -93,6 +93,15 @@ enum DemoData {
         }
     }
 
+    @discardableResult
+    private static func sticky(_ store: BoardStore, _ board: Board, _ text: String, _ color: StickyColor, x: Double, y: Double) -> CanvasItem {
+        let item = store.addItem(.sticky, to: board, at: (x: x, y: y))
+        item.text = text
+        item.colorHex = color.rawValue
+        item.width = 190; item.height = 170
+        return item
+    }
+
     /// Enough unplaced tasks and events to fill every group of the board panel.
     private static func seedPanel(_ store: BoardStore, _ board: Board, day: (Int, Int?) -> Date) {
         let boxes = store.createChild(title: "포장 상자 주문하기", in: board, role: .task)
@@ -107,14 +116,5 @@ enum DemoData {
         meeting.startDate = day(0, 20); meeting.endDate = day(0, 21)
         let clean = store.createChild(title: "입주 청소", in: board, role: .event)
         clean.startDate = day(5, nil); clean.endDate = day(8, nil); clean.isAllDay = true
-    }
-
-    @discardableResult
-    private static func sticky(_ store: BoardStore, _ board: Board, _ text: String, _ color: StickyColor, x: Double, y: Double) -> CanvasItem {
-        let item = store.addItem(.sticky, to: board, at: (x: x, y: y))
-        item.text = text
-        item.colorHex = color.rawValue
-        item.width = 190; item.height = 170
-        return item
     }
 }
