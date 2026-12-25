@@ -22,7 +22,7 @@ struct CardLayer: View {
 
     var body: some View {
         let offset = viewport.offset
-        let frames = Dictionary(cards.map { ($0.id, $0.frame) }, uniquingKeysWith: { a, _ in a })
+        let frames = Dictionary(cards.map { ($0.id, $0.bounds) }, uniquingKeysWith: { a, _ in a })
 
         ZStack(alignment: .topLeading) {
             ArrowsView(arrows: arrows, frames: frames, viewport: viewport)
@@ -74,7 +74,7 @@ private struct PlacedCards: View, Equatable {
 
     var body: some View {
         ZStack(alignment: .topLeading) {
-            ForEach(cards.filter { $0.frame.intersects(window) }.sorted { $0.z < $1.z }) { card in
+            ForEach(cards.filter { $0.bounds.intersects(window) }.sorted { $0.z < $1.z }) { card in
                 PlacedCard(
                     card: card,
                     zoom: zoom,
@@ -97,10 +97,12 @@ struct CardInteraction {
     var toggle: (Board) -> Void
     var doubleTap: (CanvasCard) -> Void
     var moved: (CanvasCard, CGRect) -> Void
+    var rotated: (CanvasCard, Double) -> Void
     var menu: (CanvasCard) -> AnyView
 }
 
 /// One card at its place, with drag-to-move and a resize handle when selected.
+/// Pictures also get a rotation handle, and keep their proportions when resized.
 private struct PlacedCard: View, Equatable {
     let card: CanvasCard
     let zoom: CGFloat
@@ -116,6 +118,8 @@ private struct PlacedCard: View, Equatable {
 
     @State private var dragOffset: CGSize = .zero
     @State private var resizeDelta: CGSize = .zero
+    /// The angle while the rotation handle is being dragged.
+    @State private var liveRotation: Double?
     @State private var isHovered = false
     @Environment(\.metrics) private var metrics
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -129,12 +133,13 @@ private struct PlacedCard: View, Equatable {
     private var isLifted: Bool { dragOffset != .zero || resizeDelta != .zero }
 
     var body: some View {
-        let frame = card.frame
+        let frame = resized(by: resizeDelta)
+        let rotation = liveRotation ?? card.rotation
         // Unscrolled position; the layer moves all cards together when scrolling.
         let origin = CGPoint(x: (frame.minX + CanvasViewport.half) * zoom,
                              y: (frame.minY + CanvasViewport.half) * zoom)
-        let width = max(Self.minSize.width, frame.width + resizeDelta.width / zoom) * zoom
-        let height = max(Self.minSize.height, frame.height + resizeDelta.height / zoom) * zoom
+        let width = frame.width * zoom
+        let height = frame.height * zoom
         let radius = metrics.cardCornerRadius * zoom
 
         CardContent(card: card, isEditing: isEditing, toggle: interaction.toggle)
@@ -153,9 +158,8 @@ private struct PlacedCard: View, Equatable {
                     .animation(Motion.respecting(reduceMotion, Motion.standard), value: isSelected)
             }
             .contentShape(Rectangle())
-            // After the content shape: the handle's touch area reaches outside the card.
-            .overlay(alignment: .bottomTrailing) {
-                if isSelected && !isEditing { resizeHandle }
+            .overlay {
+                if let liveRotation { angleLabel(liveRotation) }
             }
             .onHover { hovering in
                 withAnimation(Motion.respecting(reduceMotion, Motion.quick)) { isHovered = hovering }
@@ -172,10 +176,31 @@ private struct PlacedCard: View, Equatable {
             .accessibilityLabel(card.accessibilityDescription)
             .accessibilityAddTraits(isSelected ? [.isSelected, .isButton] : .isButton)
             .accessibilityAction(named: "열기") { interaction.doubleTap(card) }
+            // Outside the card's own gestures and menu, which only take touches inside its edges:
+            // the handles reach past them.
+            .overlay(alignment: .bottomTrailing) {
+                if isSelected && !isEditing { resizeHandle }
+            }
+            .overlay(alignment: .top) {
+                if isSelected && card.isImage { rotationHandle(height: height) }
+            }
+            .rotationEffect(.degrees(rotation))
             .scaleEffect(isLifted && !reduceMotion ? 1.015 : 1)
             .shadow(color: isLifted ? Palette.lifted : .clear, radius: isLifted ? 24 : 0, y: isLifted ? 8 : 0)
             .animation(Motion.respecting(reduceMotion, Motion.lift), value: isLifted)
             .offset(x: origin.x + dragOffset.width, y: origin.y + dragOffset.height)
+    }
+
+    /// The card's frame after dragging the resize handle by `translation` (screen points).
+    private func resized(by translation: CGSize) -> CGRect {
+        let frame = card.frame
+        let delta = CGSize(width: translation.width / zoom, height: translation.height / zoom)
+        if card.isImage {
+            return delta == .zero ? frame : ImageGeometry.resized(frame, rotation: card.rotation, translation: delta)
+        }
+        return CGRect(x: frame.minX, y: frame.minY,
+                      width: max(Self.minSize.width, frame.width + delta.width),
+                      height: max(Self.minSize.height, frame.height + delta.height))
     }
 
     /// Free text has no chrome to strengthen.
@@ -227,14 +252,63 @@ private struct PlacedCard: View, Equatable {
                 DragGesture(minimumDistance: 1, coordinateSpace: .global)
                     .onChanged { resizeDelta = $0.translation }
                     .onEnded { value in
-                        var frame = card.frame
-                        frame.size.width = max(Self.minSize.width, frame.width + value.translation.width / zoom)
-                        frame.size.height = max(Self.minSize.height, frame.height + value.translation.height / zoom)
+                        let frame = resized(by: value.translation)
                         resizeDelta = .zero
                         interaction.moved(card, frame)
                     }
             )
             .accessibilityLabel("크기 조절")
+    }
+
+    /// Middle of the rotation handle, above the picture's top edge. The touch area clears the
+    /// picture, so moving it by its top edge still works.
+    private var rotationHandleGap: CGFloat { metrics.minHitTarget / 2 + 8 }
+
+    /// A round handle on a short stem over the top edge; drag it around the picture.
+    private func rotationHandle(height: CGFloat) -> some View {
+        let gap = rotationHandleGap
+        return Circle()
+            .fill(Palette.surface)
+            .overlay { Circle().strokeBorder(Palette.accent, lineWidth: Self.outlineWidth) }
+            .frame(width: 10, height: 10)
+            .frame(width: metrics.minHitTarget, height: metrics.minHitTarget)
+            .contentShape(Rectangle())
+            .background(alignment: .top) {
+                Rectangle().fill(Palette.accent)
+                    .frame(width: Self.outlineWidth, height: gap - 5 - Self.outlineGap)
+                    .offset(y: metrics.minHitTarget / 2 + 5)
+                    .allowsHitTesting(false)
+            }
+            .offset(y: -gap - metrics.minHitTarget / 2)
+            .gesture(
+                DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                    .onChanged { liveRotation = turned(by: $0.translation, height: height) }
+                    .onEnded { value in
+                        let degrees = turned(by: value.translation, height: height)
+                        liveRotation = nil
+                        interaction.rotated(card, degrees)
+                    }
+            )
+            .help("돌리기")
+            .accessibilityLabel("회전")
+    }
+
+    private func turned(by translation: CGSize, height: CGFloat) -> Double {
+        ImageGeometry.rotated(from: card.rotation, radius: height / 2 + rotationHandleGap, translation: translation)
+    }
+
+    /// The angle, upright in the middle of the picture while it turns.
+    private func angleLabel(_ degrees: Double) -> some View {
+        Text("\(Int(degrees.rounded()))°")
+            .typed(.meta)
+            .monospacedDigit()
+            .foregroundStyle(Palette.ink)
+            .fixedSize()
+            .padding(.horizontal, metrics.spacing.s)
+            .padding(.vertical, metrics.spacing.xs)
+            .background(Palette.raised, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .rotationEffect(.degrees(-degrees))
+            .allowsHitTesting(false)
     }
 }
 

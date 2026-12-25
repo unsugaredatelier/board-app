@@ -62,6 +62,24 @@ extension CanvasItem {
         set { kindRaw = newValue.rawValue }
     }
 
+    /// How far a picture is turned: degrees clockwise, in (-180, 180]. Always 0 for other cards.
+    ///
+    /// Kept in `urlString`, which pictures don't otherwise use, as "image:?rotation=90". A new
+    /// field would stop every card from syncing until its CloudKit schema is deployed to Production.
+    public var rotation: Double {
+        get {
+            guard kind == .image, let urlString,
+                  let value = URLComponents(string: urlString)?.queryItems?.first(where: { $0.name == "rotation" })?.value
+            else { return 0 }
+            return ImageGeometry.normalized(Double(value) ?? 0)
+        }
+        set {
+            guard kind == .image else { return }
+            let degrees = ImageGeometry.normalized(newValue)
+            urlString = degrees == 0 ? nil : "image:?rotation=\(degrees)"
+        }
+    }
+
     var ref: ItemRef? {
         guard let boardID = board?.id else { return nil }
         return ItemRef(id: id, boardID: boardID, kind: kind, markdown: markdown,

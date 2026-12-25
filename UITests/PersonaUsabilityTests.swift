@@ -201,6 +201,107 @@ final class PersonaUsabilityTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["BoardEvent"].firstMatch.waitForExistence(timeout: 5))
     }
 
+    /// Pictures: turn, resize, get the file back, and add one from the photo library.
+    func testPictures() {
+        journal = Journal(name: isPad ? "ipad-picture" : "iphone-picture")
+        if isPad { XCUIDevice.shared.orientation = .landscapeLeft }
+        app.launchArguments += ["-demo", "YES", "-demoBoard", "디자인 레퍼런스", "-panel.open", "NO", "-pen.palette.shown", "NO"]
+        app.launch()
+        let poster = card("이미지, 포스터.png")
+        XCTAssertTrue(poster.waitForExistence(timeout: 10), "이미지가 보드에 안 보임")
+        sleep(2)
+        shot("p1-보드의-이미지")
+
+        poster.tap()
+        let right = app.buttons["오른쪽으로 90° 회전"].firstMatch
+        XCTAssertTrue(right.waitForExistence(timeout: 4), "이미지를 골라도 회전 버튼이 없음")
+        shot("p2-선택")
+
+        // Resize: the bottom-right handle keeps the proportions and the top-left corner.
+        let before = poster.frame
+        drag(handle: "크기 조절", by: CGVector(dx: -60, dy: -40))
+        let smaller = poster.frame
+        XCTAssertLessThan(smaller.width, before.width - 20, "크기 조절이 안 됨")
+        XCTAssertEqual(smaller.width / smaller.height, before.width / before.height, accuracy: 0.05, "비율이 바뀜")
+        XCTAssertEqual(smaller.minX, before.minX, accuracy: 3)
+        XCTAssertEqual(smaller.minY, before.minY, accuracy: 3)
+        shot("p3-크기-조절")
+
+        // Turn by a quarter with the button, then back by hand with the round handle.
+        right.tap()
+        sleep(1)
+        let turned = poster.frame
+        XCTAssertEqual(turned.width, smaller.height, accuracy: 4, "90° 회전이 안 됨")
+        XCTAssertEqual(turned.height, smaller.width, accuracy: 4)
+        shot("p4-90도")
+        let reach = smaller.height / 2 + 30
+        drag(handle: "회전", by: CGVector(dx: -reach, dy: -reach))
+        XCTAssertEqual(poster.frame.width, smaller.width, accuracy: 4, "회전 손잡이가 안 움직임")
+        shot("p5-손잡이로-되돌림")
+
+        // Downloading: both choices, then the original file goes to Files.
+        app.buttons["내려받기"].firstMatch.tap()
+        let export = app.buttons["파일로 저장…"].firstMatch
+        XCTAssertTrue(export.waitForExistence(timeout: 4))
+        XCTAssertTrue(app.buttons["사진 앱에 저장"].firstMatch.exists)
+        shot("p6-내려받기-메뉴")
+        export.tap()
+        // Files opens in its own process and, on a fresh simulator, sometimes at its top level
+        // without a place to save, so whether it got that far is noted rather than asserted.
+        let save = app.buttons.matching(NSPredicate(format: "label IN {'저장', 'Save', '이동', 'Move'}")).firstMatch
+        let canSave = save.waitForExistence(timeout: 20)
+        sleep(1)
+        shot("p7-파일로-저장")
+        if canSave {
+            save.tap()
+            sleep(3)
+            journal.step("파일 앱에 저장", ok: !save.exists)
+            shot("p7b-저장-후")
+        } else {
+            journal.note("파일 앱에 저장할 위치가 안 열림")
+        }
+    }
+
+    /// Upload from the photo library (the simulator ships with sample photos).
+    func testPhotoUpload() {
+        journal = Journal(name: isPad ? "ipad-photo" : "iphone-photo")
+        if isPad { XCUIDevice.shared.orientation = .landscapeLeft }
+        app.launchArguments += ["-demo", "YES", "-demoBoard", "디자인 레퍼런스", "-panel.open", "NO", "-pen.palette.shown", "NO"]
+        app.launch()
+        sleep(3)
+        let pictures = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH '이미지, 사진'"))
+        XCTAssertEqual(pictures.count, 0)
+        XCTAssertTrue(openAddMenu() && tapMenuItem("사진 보관함…"))
+        let photo = app.images.matching(NSPredicate(format: "identifier == 'PXGGridLayout-Info'")).firstMatch
+        XCTAssertTrue(photo.waitForExistence(timeout: 30), "사진 보관함이 안 열림")
+        sleep(5)
+        // The picker belongs to another process: its elements often report themselves as not
+        // hittable, and its ✓ shares the label of the board's "추가" behind it. So tap by place.
+        photo.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        sleep(2)
+        shot("q1-사진-고르기")
+        let confirm = isPad ? CGVector(dx: 0.735, dy: 0.22) : CGVector(dx: 0.925, dy: 0.125)
+        app.coordinate(withNormalizedOffset: confirm).tap()
+        XCTAssertTrue(pictures.firstMatch.waitForExistence(timeout: 20), "고른 사진이 이미지로 안 올라감")
+        sleep(2)
+        shot("q2-올린-사진")
+        let bar = app.buttons["오른쪽으로 90° 회전"].firstMatch
+        XCTAssertGreaterThan(pictures.firstMatch.frame.minY, bar.frame.maxY, "올린 사진이 제목·버튼에 가려짐")
+    }
+
+    private func card(_ label: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", label)).firstMatch
+    }
+
+    private func drag(handle: String, by delta: CGVector) {
+        let element = card(handle)
+        XCTAssertTrue(element.waitForExistence(timeout: 3), "‘\(handle)’ 손잡이가 없음")
+        let from = element.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        let to = from.withOffset(delta)
+        from.press(forDuration: 0.1, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.3)
+        sleep(1)
+    }
+
     // MARK: Actions a person takes
 
     @discardableResult
