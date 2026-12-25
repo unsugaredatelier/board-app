@@ -36,6 +36,25 @@ final class BoardStoreTests: XCTestCase {
         XCTAssertTrue(a.isPlaced)
     }
 
+    func testPictureRotationIsStoredOnPicturesOnly() throws {
+        let root = try store.createRoot(title: "A", in: .projects)
+        let picture = store.addItem(.image, to: root, at: (0, 0))
+        XCTAssertEqual(picture.rotation, 0)
+        picture.rotation = 270
+        try store.save()
+        XCTAssertEqual(picture.rotation, -90)
+        picture.rotation = 12.5
+        XCTAssertEqual(picture.rotation, 12.5)
+        picture.rotation = 360
+        XCTAssertNil(picture.urlString)
+
+        let link = store.addItem(.link, to: root, at: (0, 0))
+        link.urlString = "https://example.com/?rotation=90"
+        link.rotation = 45
+        XCTAssertEqual(link.rotation, 0)
+        XCTAssertEqual(link.urlString, "https://example.com/?rotation=90")
+    }
+
     func testMovingParentWithChildKeepsHierarchy() throws {
         let root = try store.createRoot(title: "A", in: .projects)
         let child = store.createChild(title: "B", in: root)

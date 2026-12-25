@@ -179,6 +179,19 @@ enum CanvasCard: Identifiable {
         }
     }
 
+    var isImage: Bool { image != nil }
+
+    /// The item, if this card is a picture.
+    var image: CanvasItem? {
+        if case .item(let i) = self, i.kind == .image { i } else { nil }
+    }
+
+    /// Degrees clockwise; only pictures turn.
+    var rotation: Double { image?.rotation ?? 0 }
+
+    /// The upright area the card covers, counting its rotation.
+    var bounds: CGRect { ImageGeometry.bounds(of: frame, rotation: rotation) }
+
     var z: Double {
         get {
             switch self {
@@ -261,7 +274,7 @@ enum CanvasCard: Identifiable {
             switch i.kind {
             case .document: i.markdown.firstLine ?? "문서"
             case .link: i.text.isEmpty ? (i.urlString ?? "링크") : i.text
-            case .image: "이미지"
+            case .image: i.fileName ?? "이미지"
             case .file: i.fileName ?? "파일"
             default: i.text.firstLine ?? "포스트잇"
             }

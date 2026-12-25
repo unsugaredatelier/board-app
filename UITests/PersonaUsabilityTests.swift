@@ -201,6 +201,86 @@ final class PersonaUsabilityTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["BoardEvent"].firstMatch.waitForExistence(timeout: 5))
     }
 
+    /// Pictures: turn, resize, get the file back, and add one from the photo library.
+    func testPictures() {
+        journal = Journal(name: isPad ? "ipad-picture" : "iphone-picture")
+        if isPad { XCUIDevice.shared.orientation = .landscapeLeft }
+        app.launchArguments += ["-demo", "YES", "-demoBoard", "디자인 레퍼런스", "-panel.open", "NO", "-pen.palette.shown", "NO"]
+        app.launch()
+        let poster = card("이미지, 포스터.png")
+        XCTAssertTrue(poster.waitForExistence(timeout: 10), "이미지가 보드에 안 보임")
+        sleep(2)
+        shot("p1-보드의-이미지")
+
+        poster.tap()
+        let right = app.buttons["오른쪽으로 90° 회전"].firstMatch
+        XCTAssertTrue(right.waitForExistence(timeout: 4), "이미지를 골라도 회전 버튼이 없음")
+        shot("p2-선택")
+
+        // Resize: the bottom-right handle keeps the proportions and the top-left corner.
+        let before = poster.frame
+        drag(from: CGPoint(x: before.maxX + 3, y: before.maxY + 3), by: CGVector(dx: -60, dy: -40))
+        let smaller = poster.frame
+        XCTAssertLessThan(smaller.width, before.width - 20, "크기 조절이 안 됨")
+        XCTAssertEqual(smaller.width / smaller.height, before.width / before.height, accuracy: 0.05, "비율이 바뀜")
+        XCTAssertEqual(smaller.minX, before.minX, accuracy: 3)
+        XCTAssertEqual(smaller.minY, before.minY, accuracy: 3)
+        shot("p3-크기-조절")
+
+        // Turn by a quarter with the button, then back by hand with the round handle.
+        right.tap()
+        sleep(1)
+        let turned = poster.frame
+        XCTAssertEqual(turned.width, smaller.height, accuracy: 4, "90° 회전이 안 됨")
+        XCTAssertEqual(turned.height, smaller.width, accuracy: 4)
+        shot("p4-90도")
+        let reach = smaller.height / 2 + 30
+        drag(from: CGPoint(x: turned.midX + reach, y: turned.midY), by: CGVector(dx: -reach, dy: -reach))
+        XCTAssertEqual(poster.frame.width, smaller.width, accuracy: 4, "회전 손잡이가 안 움직임")
+        shot("p5-손잡이로-되돌림")
+
+        // The file comes back out under its own name.
+        app.buttons["내려받기"].firstMatch.tap()
+        let export = app.buttons["파일로 저장…"].firstMatch
+        XCTAssertTrue(export.waitForExistence(timeout: 4))
+        XCTAssertTrue(app.buttons["사진 앱에 저장"].firstMatch.exists)
+        shot("p6-내려받기-메뉴")
+        export.tap()
+        sleep(4)
+        shot("p7-파일로-저장")
+        let cancel = app.buttons.matching(NSPredicate(format: "label IN {'취소', 'Cancel', '닫기', 'Close'}")).firstMatch
+        if cancel.waitForExistence(timeout: 5) { cancel.tap() }
+        sleep(2)
+
+        // Upload from the photo library (the simulator ships with sample photos).
+        let pictures = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH '이미지, 사진'"))
+        XCTAssertEqual(pictures.count, 0)
+        XCTAssertTrue(openAddMenu() && tapMenuItem("사진 보관함…"))
+        sleep(5)
+        shot("p8-사진-고르기")
+        let photo = app.images.matching(NSPredicate(format: "identifier == 'PXGGridLayout-Info'")).firstMatch
+        XCTAssertTrue(photo.waitForExistence(timeout: 15), "사진 보관함이 안 열림")
+        photo.tap()
+        sleep(1)
+        let add = app.buttons.matching(NSPredicate(format: "label IN {'추가', '완료', 'Add', 'Done'}")).allElementsBoundByIndex.last { $0.isHittable }
+        add?.tap()
+        XCTAssertTrue(pictures.firstMatch.waitForExistence(timeout: 15), "고른 사진이 이미지로 안 올라감")
+        sleep(1)
+        shot("p9-올린-사진")
+    }
+
+    private func card(_ label: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", label)).firstMatch
+    }
+
+    private func drag(from start: CGPoint, by delta: CGVector) {
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        let from = origin.withOffset(CGVector(dx: start.x, dy: start.y))
+        let to = origin.withOffset(CGVector(dx: start.x + delta.dx, dy: start.y + delta.dy))
+        from.press(forDuration: 0.1, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.3)
+        sleep(1)
+    }
+
     // MARK: Actions a person takes
 
     @discardableResult
