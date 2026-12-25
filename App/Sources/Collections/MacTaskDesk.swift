@@ -165,7 +165,7 @@ struct MacTaskDesk: View {
         } message: { Text(failure ?? "") }
     }
 
-    private func header(_ count: Int) -> some View {
+    @ViewBuilder private func header(_ count: Int) -> some View {
         HStack(spacing: metrics.spacing.s) {
             Text(lens.title).typed(.display).foregroundStyle(Palette.ink).fixedSize()
             Text("\(count)").typed(.numeral).foregroundStyle(Palette.ink3)
@@ -180,16 +180,17 @@ struct MacTaskDesk: View {
             .typed(.row).foregroundStyle(Palette.ink3)
             .padding(metrics.spacing.s).frame(maxWidth: 190)
             .background(Palette.fill, in: RoundedRectangle(cornerRadius: metrics.rowRadius))
-            Menu {
-                Picker("묶어 보기", selection: $byBoard) {
-                    Text(lens == .completed ? "완료 순" : "마감일별").tag(false)
-                    Text("보드별").tag(true)
-                }.pickerStyle(.inline)
-                Toggle("Archives 포함", isOn: $archives)
-            } label: {
-                Image(systemName: byBoard || archives ? "slider.horizontal.3.circle.fill" : "slider.horizontal.3")
-            }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("묶어 보기 및 보관 항목")
+            Toggle(isOn: $archives) {
+                Image(systemName: "archivebox").frame(width: 26, height: 22)
+            }
+            .toggleStyle(.button)
+            .accessibilityLabel("Archives 포함")
+            .help(archives ? "보관 항목 제외" : "보관 항목 포함")
         }
+        TaskGroupingPicker(byBoard: $byBoard, completed: lens == .completed)
+            .fixedSize()
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .onChange(of: byBoard) { _, _ in folded.removeAll() }
     }
 
     private var composer: some View {

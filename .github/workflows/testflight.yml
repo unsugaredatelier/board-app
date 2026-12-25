@@ -14,7 +14,7 @@ on:
         description: "Which build to upload"
         type: choice
         options: [both, ios, macos]
-        default: ios
+        default: both
 
 permissions:
   contents: read
@@ -26,7 +26,7 @@ concurrency:
 jobs:
   upload:
     name: Archive and upload (${{ matrix.platform }})
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 60
     strategy:
       fail-fast: false

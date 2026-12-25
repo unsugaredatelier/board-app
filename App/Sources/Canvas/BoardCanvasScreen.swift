@@ -424,8 +424,8 @@ struct BoardCanvasScreen: View {
                 }
                 .help("캔버스에 추가")
 
-                Button(panelOpen ? "패널 닫기" : "패널 열기", systemImage: panelOpen ? "sidebar.right.fill" : "sidebar.right") { withAnimation(Motion.standard) { panelOpen.toggle() } }
-                    .help("태스크·일정 패널 (⌥⌘I)")
+                Button(panelOpen ? "패널 닫기" : "패널 열기", systemImage: "sidebar.right") { withAnimation(Motion.standard) { panelOpen.toggle() } }
+                    .help(panelOpen ? "태스크·일정 패널 닫기 (⌥⌘I)" : "태스크·일정 패널 열기 (⌥⌘I)")
             }
 
             Menu {

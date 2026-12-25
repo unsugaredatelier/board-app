@@ -121,6 +121,14 @@ final class PersonaUsabilityTests: XCTestCase {
         step("태스크 화면 열기") { showSidebar(); return tapSidebar("sidebar.checklist", "태스크") }
         sleep(1); shot("12-태스크")
         step("태스크 화면에서 ‘견적서 보내기’가 보이는지") { app.staticTexts["견적서 보내기"].waitForExistence(timeout: 3) }
+        for mode in ["보드별", "날짜별"] {
+            step("태스크 보기 전환 " + mode) {
+                let button = app.segmentedControls.buttons[mode]
+                guard button.waitForExistence(timeout: 3) else { return false }
+                button.tap()
+                return button.isSelected && app.staticTexts["견적서 보내기"].waitForExistence(timeout: 3)
+            }
+        }
         step("태스크 완료 체크") {
             let box = app.buttons.matching(NSPredicate(format: "label == '완료'")).firstMatch
             guard box.waitForExistence(timeout: 3) else { return false }
