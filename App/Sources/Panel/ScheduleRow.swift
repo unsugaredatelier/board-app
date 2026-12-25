@@ -176,7 +176,7 @@ enum ScheduleFormat {
     }
 
     /// Under a date column: only the hours, or the span when it runs over several days.
-    /// "오후 8:00~9:00", "종일", "12월 30일 – 1월 5일 · 7일간".
+    /// "오후 8:00~9:00", "종일", "12월 30일 – 1월 5일".
     static func agendaTime(for event: Board, calendar: Calendar = .current) -> String {
         guard let start = event.startDate else { return "날짜 없음" }
         let first = calendar.startOfDay(for: start)
@@ -184,7 +184,7 @@ enum ScheduleFormat {
         let days = (calendar.dateComponents([.day], from: first, to: last).day ?? 0) + 1
         if days > 1 {
             let style = Date.FormatStyle.dateTime.month(.abbreviated).day()
-            return first.formatted(style) + " – " + last.formatted(style) + " · \(days)일간"
+            return first.formatted(style) + " – " + last.formatted(style)
         }
         if event.isAllDay { return "종일" }
         guard let end = event.endDate, end > start else { return start.formatted(date: .omitted, time: .shortened) }

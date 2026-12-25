@@ -173,7 +173,8 @@ private struct InspectorToggle: View {
     }
 }
 
-/// Label left, date right; under the label when both don't fit (date and time on a narrow panel).
+/// Label left, date right; under the label when both don't fit, and with date and time on lines of
+/// their own in the narrowest panel (portrait iPad).
 private struct InspectorDate: View {
     let title: String
     var symbol: String?
@@ -195,17 +196,22 @@ private struct InspectorDate: View {
             HStack(spacing: metrics.spacing.s) {
                 InspectorLabel(title: title, symbol: symbol).fixedSize()
                 Spacer(minLength: metrics.spacing.s)
-                picker
+                picker(parts)
             }
-            VStack(alignment: .leading, spacing: metrics.spacing.xs) {
-                InspectorLabel(title: title, symbol: symbol)
-                picker.frame(maxWidth: .infinity, alignment: .trailing)
+            VStack(alignment: .trailing, spacing: metrics.spacing.xs) {
+                HStack { InspectorLabel(title: title, symbol: symbol); Spacer(minLength: 0) }
+                picker(parts)
+            }
+            VStack(alignment: .trailing, spacing: metrics.spacing.xs) {
+                HStack { InspectorLabel(title: title, symbol: symbol); Spacer(minLength: 0) }
+                picker(.date)
+                if parts.contains(.hourAndMinute) { picker(.hourAndMinute) }
             }
         }
         .frame(minHeight: metrics.minHitTarget)
     }
 
-    private var picker: some View {
+    private func picker(_ parts: DatePickerComponents) -> some View {
         DatePicker(title, selection: $selection, in: from..., displayedComponents: parts)
             .datePickerStyle(.compact)
             .labelsHidden()
