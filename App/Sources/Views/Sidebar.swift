@@ -18,7 +18,12 @@ struct Sidebar: View {
     }
     @Query(filter: openTaskFilter) private var openTasks: [Board]
 
+    private static let inboxFilter: Predicate<Board> = #Predicate<Board> { $0.categoryRaw == "inbox" }
+    @Query(filter: inboxFilter) private var inbox: [Board]
+
     @State private var now = Date.now
+
+    private var unsortedCount: Int { inbox.filter(\.isUnsorted).count }
 
     /// Tasks due today or overdue, outside Archives.
     private var todayCount: Int {
@@ -35,7 +40,7 @@ struct Sidebar: View {
             Section {
                 #if os(macOS)
                 ForEach(TaskLens.allCases, id: \.self) { lens in
-                    let count = lens == .completed ? 0 : openTasks.filter {
+                    let count = lens == .completed ? 0 : lens == .inbox ? unsortedCount : openTasks.filter {
                         lens.includes($0, category: $0.category, now: now)
                     }.count
                     DestinationRow(title: lens.title, symbol: lens.icon, count: count,
@@ -46,13 +51,15 @@ struct Sidebar: View {
                 #else
                 DestinationRow(title: "태스크", symbol: "checklist", count: todayCount, urgent: overdueCount > 0)
                     .tag(Destination.tasks)
+                DestinationRow(title: "수집함", symbol: "tray", count: unsortedCount)
+                    .tag(Destination.smart(.inbox))
                 #endif
                 DestinationRow(title: "캘린더", symbol: "calendar")
                     .tag(Destination.calendar)
                 DestinationRow(title: "그래프", symbol: "point.3.connected.trianglepath.dotted")
                     .tag(Destination.graph)
             }
-            ForEach(BoardCategory.allCases) { category in
+            ForEach(BoardCategory.sections) { category in
                 let roots = boards.filter { $0.parent == nil && $0.rootCategory == category }
                 Section {
                     ForEach(roots) { board in
@@ -86,7 +93,7 @@ struct Sidebar: View {
             ToolbarItem(placement: .primaryAction) {
                 if DeviceClass.current == .phone {
                     Menu {
-                        ForEach(BoardCategory.allCases) { category in
+                        ForEach(BoardCategory.sections) { category in
                             Button(category.displayName, systemImage: category.symbol) { actions.newBoard(category) }
                         }
                     } label: {

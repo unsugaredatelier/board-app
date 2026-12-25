@@ -52,6 +52,8 @@ struct MacTaskDesk: View {
     @State private var manualDate = false
     @State private var date: Date?
     @State private var parentID: UUID?
+    /// Top level of this area when no board is chosen.
+    @State private var area = BoardCategory.inbox
     @State private var pickingDay = false
     @State private var pickingBoard = false
     @State private var boardQuery = ""
@@ -210,7 +212,7 @@ struct MacTaskDesk: View {
                     Label(dateLabel, systemImage: "calendar").foregroundStyle(date == nil ? Palette.ink3 : Palette.ink)
                 }.fixedSize().popover(isPresented: $pickingDay) { dateOptions }
                 Button { boardQuery = ""; pickingBoard = true } label: {
-                    Label(parent?.displayTitle ?? "수집함 · 잡무", systemImage: parent == nil ? "tray" : "folder")
+                    Label(parent?.displayTitle ?? area.displayName, systemImage: parent == nil ? area.symbol : "folder")
                         .lineLimit(1).foregroundStyle(Palette.ink2)
                 }.popover(isPresented: $pickingBoard) { boardOptions }
                 Spacer(minLength: 0)
@@ -245,7 +247,12 @@ struct MacTaskDesk: View {
     private var boardOptions: some View {
         VStack(alignment: .leading) {
             TextField("보드 검색", text: $boardQuery)
-            Button("수집함 · 잡무") { parentID = nil; pickingBoard = false }
+            ForEach([BoardCategory.inbox] + BoardCategory.sections.filter { $0 != .archives }) { category in
+                Button { area = category; parentID = nil; pickingBoard = false } label: {
+                    Label(category.displayName, systemImage: category.symbol).typed(.row)
+                        .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                }
+            }
             Divider()
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: metrics.spacing.s) {
@@ -260,7 +267,7 @@ struct MacTaskDesk: View {
                     }
                 }
             }
-        }.buttonStyle(.plain).padding().frame(width: 280, height: 320)
+        }.buttonStyle(.plain).padding().frame(width: 280, height: 420)
     }
 
     private func taskList(_ sections: [SectionData]) -> some View {
@@ -405,6 +412,7 @@ struct MacTaskDesk: View {
 
     private func resetDefaults() {
         parentID = nil
+        area = .inbox
         manualDate = false
         date = defaultDate
     }
@@ -428,7 +436,7 @@ struct MacTaskDesk: View {
             }
             task = store.createChild(title: title, in: parent, role: .task)
         } else {
-            do { task = try store.createFromCollection(title: title, role: .task) }
+            do { task = try store.createRoot(title: title, in: area, role: .task) }
             catch { failure = error.localizedDescription; return }
         }
         task.dueDate = date

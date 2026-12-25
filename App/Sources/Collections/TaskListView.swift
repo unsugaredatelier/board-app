@@ -212,7 +212,7 @@ struct TaskListView: View {
             let categoryRows = rows.filter { $0.category == category }
             if !categoryRows.isEmpty {
                 Section {
-                    SectionLabel(text: category.displayName, index: category.index,
+                    SectionLabel(text: category.displayName, index: category == .inbox ? nil : category.index,
                                  trailing: "\(categoryRows.filter { $0.board.role == .task }.count)")
                         .padding(.top, metrics.spacing.xl)
                         .padding(.bottom, metrics.spacing.xs)
@@ -361,7 +361,7 @@ struct TaskListView: View {
         Button("삭제", systemImage: "trash", role: .destructive) { actions.delete(task) }
     }
 
-    /// New tasks from here go to 잡무 (every record lives in some board).
+    /// New tasks from here wait unsorted in the inbox.
     private var quickAdd: some View {
         HStack(spacing: metrics.spacing.m) {
             Image(systemName: "plus")
@@ -369,7 +369,7 @@ struct TaskListView: View {
                 .foregroundStyle(Palette.ink3)
                 .frame(width: metrics.minHitTarget)
                 .accessibilityHidden(true)
-            TextField("잡무에 태스크 추가", text: $quickText)
+            TextField("수집함에 태스크 추가", text: $quickText)
                 .textFieldStyle(.plain)
                 .typed(.row)
                 .foregroundStyle(Palette.ink)

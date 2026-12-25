@@ -258,7 +258,7 @@ struct CalendarView: View {
         .accessibilityAddTraits(.isHeader)
     }
 
-    /// Copies an outside event into this app as an event board under 잡무. Importing the
+    /// Copies an outside event into this app as an event board in the inbox (수집함). Importing the
     /// same event again opens the board made the first time.
     private func importEvent(_ event: ExternalCalendar.Event) {
         do {
@@ -705,7 +705,7 @@ private struct ExternalEventRow: View {
                     }
                     Button("가져오기", action: importAction)
                         .buttonStyle(.text(Palette.ink2))
-                        .help("이 앱의 일정 보드로 가져오기 (잡무에 저장)")
+                        .help("이 앱의 일정 보드로 가져오기 (수집함에 저장)")
                 }
             }
             Spacer(minLength: metrics.spacing.s)

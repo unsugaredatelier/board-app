@@ -9,7 +9,7 @@ public enum TaskLens: String, CaseIterable, Sendable {
         if self == .completed { return task.isCompleted }
         guard !task.isCompleted else { return false }
         switch self {
-        case .inbox: return category == .chores
+        case .inbox: return category == .inbox
         case .undated: return task.dueDate == nil
         case .overdue: return TaskQuery.isOverdue(task, now: now, calendar: calendar)
         case .all: return true

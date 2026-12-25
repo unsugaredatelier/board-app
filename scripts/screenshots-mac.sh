@@ -42,4 +42,5 @@ shoot mac-2-events-dark dark -panel.tab events
 shoot mac-3-task-detail-dark dark -demoSelect "관리비 정산"
 shoot mac-4-tasks-light light -panel.tab tasks
 shoot mac-5-event-detail-light light -demoSelect "부동산 미팅"
+shoot mac-6-inbox light -demoDestination inbox
 ls -la "$OUT"

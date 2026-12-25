@@ -94,6 +94,7 @@ struct RootView: View {
         .onAppear {
             switch DemoData.initialDestination {
             case "tasks": destination = .tasks
+            case "inbox": destination = .smart(.inbox)
             case "calendar": destination = .calendar
             case "graph": destination = .graph
             default: break
@@ -179,7 +180,9 @@ struct RootView: View {
 
     @ViewBuilder
     private var detail: some View {
-            if let lens = destination?.taskLens {
+            if destination == .smart(.inbox) {
+                InboxView(actions: actions)
+            } else if let lens = destination?.taskLens {
                 #if os(macOS)
                 MacTaskDesk(lens: lens, actions: actions)
                 #else
@@ -212,7 +215,9 @@ struct RootView: View {
         BoardActions(
             selected: selectedBoard,
             newBoard: { category in
-                let category = category ?? selectedBoard?.category ?? .projects
+                // A board made here is deliberate, so it gets an area even next to an unsorted item.
+                let current = selectedBoard?.category
+                let category = category ?? (current == .inbox ? nil : current) ?? .projects
                 perform {
                     let board = try store.createRoot(title: "", in: category)
                     selection = board.id
@@ -235,7 +240,9 @@ struct RootView: View {
             },
             delete: { deleting = $0 },
             drop: { ids, destination in
-                let dropped = ids.compactMap(UUID.init(uuidString:)).compactMap { id in boards.first { $0.id == id } }
+                let dropped = ids.compactMap(UUID.init(uuidString:)).compactMap { id in
+                    boards.first { $0.id == id } ?? (try? store.board(id: id))
+                }
                 guard !dropped.isEmpty else { return false }
                 let moved = perform { try store.move(dropped, to: destination) }
                 guard moved else { return false }

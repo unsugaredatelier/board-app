@@ -26,6 +26,11 @@ public struct BoardStore {
         return try context.fetch(descriptor)
     }
 
+    /// Everything waiting in the inbox, newest first.
+    public func unsorted() throws -> [Board] {
+        try roots(in: .inbox).filter(\.isUnsorted).sorted { $0.createdAt > $1.createdAt }
+    }
+
     public func board(id: UUID) throws -> Board? {
         var descriptor = FetchDescriptor<Board>(predicate: #Predicate { $0.id == id })
         descriptor.fetchLimit = 1
@@ -97,7 +102,7 @@ public struct BoardStore {
     }
 
     /// For tasks and events created straight in the task list or calendar.
-    /// They become top-level boards under 잡무 and can be moved later.
+    /// They wait unsorted in the inbox (수집함) until moved to an area or a board.
     @discardableResult
     public func createFromCollection(title: String, role: BoardRole) throws -> Board {
         try createRoot(title: title, in: .inbox, role: role)
@@ -292,7 +297,7 @@ public struct BoardStore {
     /// Fixes tree shapes that per-device rules can't prevent once sync merges edits:
     /// - a parent cycle (device A moved X under Y while device B moved Y under X)
     /// - a top-level board with no category (e.g. its parent was deleted on another device)
-    /// Each affected board becomes a top-level board under 잡무, so nothing is lost or hidden.
+    /// Each affected board goes to the inbox (수집함), so nothing is lost or hidden.
     /// Returns how many boards it changed. Cheap when nothing is wrong; run after each sync import.
     @discardableResult
     public func repairTree() throws -> Int {

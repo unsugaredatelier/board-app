@@ -212,6 +212,27 @@ final class PersonaUsabilityTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["BoardEvent"].firstMatch.waitForExistence(timeout: 5))
     }
 
+    /// The inbox holds unsorted things only; filing one under 잡무 takes it out, and undo puts it back.
+    func testInboxSorting() {
+        journal = Journal(name: isPad ? "ipad-inbox" : "iphone-inbox")
+        if isPad { XCUIDevice.shared.orientation = .landscapeLeft }
+        app.launchArguments += ["-demo", "YES", "-demoDestination", "inbox"]
+        app.launch()
+        let milk = app.buttons["우유 사기 분류"].firstMatch
+        XCTAssertTrue(milk.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["치과 검진 분류"].firstMatch.exists, "미분류 일정도 수집함에 있어야 함")
+        XCTAssertFalse(app.buttons["전구 갈기 분류"].firstMatch.exists, "잡무의 태스크가 수집함에 섞임")
+        shot("i1-수집함")
+        milk.tap()
+        let chores = app.buttons["잡무"].firstMatch
+        XCTAssertTrue(chores.waitForExistence(timeout: 4))
+        shot("i2-분류-메뉴")
+        chores.tap()
+        XCTAssertTrue(milk.waitForNonExistence(timeout: 4), "분류했는데 수집함에 남아 있음")
+        app.buttons["되돌리기"].firstMatch.tap()
+        XCTAssertTrue(milk.waitForExistence(timeout: 4), "되돌렸는데 수집함에 없음")
+    }
+
     /// Pictures: turn, resize, get the file back, and add one from the photo library.
     func testPictures() {
         journal = Journal(name: isPad ? "ipad-picture" : "iphone-picture")

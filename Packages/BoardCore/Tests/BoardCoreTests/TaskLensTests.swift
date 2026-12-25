@@ -6,12 +6,14 @@ final class TaskLensTests: XCTestCase {
     func testSmartLists() {
         let c = Calendar.test, t = Node("t", role: .task)
         let now = c.at(2026, 12, 31, 12)
-        func inList(_ lens: TaskLens, _ category: BoardCategory = .chores) -> Bool {
+        func inList(_ lens: TaskLens, _ category: BoardCategory = .inbox) -> Bool {
             lens.includes(t, category: category, now: now, calendar: c)
         }
         XCTAssertTrue(inList(.undated))
         XCTAssertTrue(inList(.inbox))
         XCTAssertFalse(inList(.inbox, .projects))
+        XCTAssertFalse(inList(.inbox, .chores), "잡무 is an area, not the inbox")
+        XCTAssertEqual(BoardCategory.sections, [.projects, .areas, .resources, .archives, .worries, .chores])
         XCTAssertFalse(inList(.all, .archives))
         t.dueDate = c.at(2026,12,30)
         XCTAssertTrue(inList(.today))

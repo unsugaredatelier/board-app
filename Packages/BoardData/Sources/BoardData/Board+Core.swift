@@ -86,3 +86,10 @@ extension CanvasItem {
                        fromID: fromID, toID: toID, targetBoardID: targetBoardID, targetItemID: targetItemID)
     }
 }
+
+extension Board {
+    /// Waiting in the inbox: no area and no parent board yet. A finished task needs no sorting.
+    public var isUnsorted: Bool {
+        parent == nil && rootCategory == .inbox && !(role == .task && isCompleted)
+    }
+}

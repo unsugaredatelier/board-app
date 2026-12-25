@@ -13,7 +13,7 @@ enum DemoData {
     static var isEnabled: Bool { UserDefaults.standard.bool(forKey: "demo") }
     /// Title of the board to open at launch (`-demoBoard 이사 준비`).
     static var initialBoardTitle: String? { UserDefaults.standard.string(forKey: "demoBoard") }
-    /// `-demoDestination tasks|calendar|graph`
+    /// `-demoDestination tasks|inbox|calendar|graph`
     static var initialDestination: String? { UserDefaults.standard.string(forKey: "demoDestination") }
 
     /// `-demoPanel YES` opens the panel sheet on iPhone; `-demoSelect 계약서 확인` selects a card.
@@ -92,6 +92,9 @@ enum DemoData {
             let milk = try store.createFromCollection(title: "우유 사기", role: .task)
             milk.dueDate = day(0)
             try store.createFromCollection(title: "세탁소 맡기기", role: .task)
+            try store.createEvent(title: "치과 검진", start: day(3, hour: 11), end: day(3, hour: 12), allDay: false)
+            let home = try store.createRoot(title: "집안일", in: .chores)
+            store.createChild(title: "전구 갈기", in: home, role: .task)
             try store.save()
         } catch {
             assertionFailure("demo seed failed: \(error)")
