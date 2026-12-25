@@ -351,7 +351,7 @@ struct TaskListView: View {
 
 /// A task in the list: checkbox, title, and a right-aligned date column. Overdue tasks get an
 /// accent dot in the gutter, so titles stay aligned.
-private struct TaskLine: View {
+struct TaskLine: View {
     let task: Board
     var indent: Int = 0
     let toggle: (Board) -> Void

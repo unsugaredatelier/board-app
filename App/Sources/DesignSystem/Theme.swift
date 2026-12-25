@@ -93,12 +93,12 @@ struct Typo {
         case .mac:
             Typo(display: TypeRole(size: 22, weight: .semibold, tracking: -0.4, textStyle: .largeTitle),
                  title: TypeRole(size: 15, weight: .semibold, tracking: -0.1, textStyle: .title3),
-                 label: TypeRole(size: 10, weight: .semibold, tracking: 0.8, textStyle: .caption2, caps: true),
-                 index: TypeRole(size: 10, weight: .medium, design: .monospaced, textStyle: .caption2),
+                 label: TypeRole(size: 11, weight: .semibold, tracking: 0.8, textStyle: .caption2, caps: true),
+                 index: TypeRole(size: 11, weight: .medium, design: .monospaced, textStyle: .caption2),
                  row: TypeRole(size: 13, lineSpacing: 2, textStyle: .body),
                  rowStrong: TypeRole(size: 13, weight: .medium, lineSpacing: 2, textStyle: .body),
-                 meta: TypeRole(size: 11, lineSpacing: 1, textStyle: .footnote, monoDigits: true),
-                 caption: TypeRole(size: 10, textStyle: .caption),
+                 meta: TypeRole(size: 12, lineSpacing: 1, textStyle: .footnote, monoDigits: true),
+                 caption: TypeRole(size: 11, textStyle: .caption),
                  numeral: TypeRole(size: 12, weight: .medium, textStyle: .callout, monoDigits: true),
                  numeralDisplay: TypeRole(size: 34, weight: .light, tracking: -1.0, textStyle: .largeTitle, monoDigits: true),
                  button: TypeRole(size: 13, weight: .medium, textStyle: .body))
@@ -226,9 +226,9 @@ struct Metrics {
         switch device {
         case .mac:
             Metrics(spacing: .init(xxs: 2, xs: 4, s: 8, m: 12, l: 16, xl: 24, xxl: 32),
-                    minHitTarget: 22, sidebarWidth: 232, panelWidth: 280,
+                    minHitTarget: 26, sidebarWidth: 244, panelWidth: 306,
                     cardCornerRadius: 6, defaultCardSize: CGSize(width: 240, height: 152),
-                    rowVerticalPadding: 4, margin: 24, sidebarRowHeight: 24, listRowHeight: 28,
+                    rowVerticalPadding: 4, margin: 24, sidebarRowHeight: 29, listRowHeight: 32,
                     rowRadius: 6, checkbox: 16, column: 720, minFitZoom: 1.0)
         case .pad:
             Metrics(spacing: .init(xxs: 2, xs: 4, s: 8, m: 12, l: 20, xl: 32, xxl: 48),

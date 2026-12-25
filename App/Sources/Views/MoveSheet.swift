@@ -11,6 +11,8 @@ struct MoveSheet: View {
 
     @Environment(\.dismiss) private var dismiss
 
+    @State private var query = ""
+
     var body: some View {
         NavigationStack {
             List {
@@ -42,6 +44,9 @@ struct MoveSheet: View {
                 }
             }
             .listStyle(.plain)
+            #if os(macOS)
+            .searchable(text: $query, prompt: "이동할 보드 검색")
+            #endif
             .scrollContentBackground(.hidden)
             .background(Palette.surface)
             .tint(Palette.ink)
@@ -66,6 +71,7 @@ struct MoveSheet: View {
         let roots = boards.filter { $0.parent == nil && $0.rootCategory == category }
         return roots.flatMap { [$0] + $0.descendants.filter { $0.role == .board } }
             .filter { $0 !== board && !$0.isDescendant(of: board) }
+            .filter { query.isEmpty || $0.displayTitle.localizedStandardContains(query) }
     }
 
     private func destinationRow(title: String, icon: String, tint: Color, depth: Int, isCurrent: Bool, action: @escaping () -> Void) -> some View {
@@ -85,7 +91,8 @@ struct MoveSheet: View {
                     Text("현재").typed(.meta).foregroundStyle(Palette.ink3)
                 }
             }
-            .padding(.leading, CGFloat(depth) * 16)
+            .padding(.leading, CGFloat(min(depth, 6)) * 16)
+            .frame(minHeight: 28)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

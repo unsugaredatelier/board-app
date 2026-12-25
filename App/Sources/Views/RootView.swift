@@ -102,6 +102,10 @@ struct RootView: View {
                 selection = boards.first { $0.title == title }?.id
                 expanded = Set(boards.filter { !$0.subBoards.isEmpty }.map(\.id))
             }
+            if destination == nil, DeviceClass.current == .mac { destination = .smart(.today) }
+        }
+        .onChange(of: destination) { _, _ in
+            if DeviceClass.current == .mac { searchText = "" }
         }
         .onChange(of: ReminderScheduler.shared.openRequest, initial: true) { _, id in
             // A tapped alarm opens its task or event board.
@@ -175,8 +179,12 @@ struct RootView: View {
 
     @ViewBuilder
     private var detail: some View {
-            if destination == .tasks {
+            if let lens = destination?.taskLens {
+                #if os(macOS)
+                MacTaskDesk(lens: lens, actions: actions)
+                #else
                 TaskListView(actions: actions)
+                #endif
             } else if destination == .calendar {
                 CalendarView(actions: actions)
             } else if destination == .graph {
@@ -257,10 +265,10 @@ struct RootView: View {
         advanced = nil
         guard SaveStatus.shared.flush(store) else { return }
         feedback += 1
-        guard repeats || includingSubtasks else { return }
+        guard DeviceClass.current == .mac || repeats || includingSubtasks else { return }
         let token = UUID()
         let message = !task.isCompleted ? "다음 회차 " + (task.dueDate.map { ScheduleFormat.relativeDay($0) } ?? "")
-            : (includingSubtasks ? "하위 태스크까지 처리했어요" : "반복을 마쳤어요")
+            : (includingSubtasks ? "하위 태스크까지 처리했어요" : (repeats ? "반복을 마쳤어요" : "완료했어요"))
         withAnimation(Motion.quick) { advanced = (token, message, receipt) }
     }
 
