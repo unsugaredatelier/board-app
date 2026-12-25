@@ -27,8 +27,9 @@ struct BoardCanvasScreen: View {
     @State private var trayOpen = false
     @State private var problem: String?
     /// iPhone shows the panel as a sheet, so it starts closed there; other devices remember the last state.
-    @State private var panelOpen = DeviceClass.current != .phone
-        && (UserDefaults.standard.object(forKey: "panel.open") as? Bool ?? true)
+    @State private var panelOpen = DeviceClass.current == .phone
+        ? DemoData.opensPanel
+        : (UserDefaults.standard.object(forKey: "panel.open") as? Bool ?? true)
     @State private var localGraphOpen = false
     @State private var capturing: BoardRole?
     @State private var openedOnFocus = false
@@ -124,6 +125,7 @@ struct BoardCanvasScreen: View {
         .focusedSceneValue(\.canvasCommands, canvasCommands)
         .onAppear {
             viewport.chrome = chrome
+            if let title = DemoData.selectedTitle { selection = board.descendants.first { $0.title == title }?.id }
             // Wait one layout pass so the sidebar and panel frames are known before fitting.
             viewport.userMoved = false
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
@@ -291,13 +293,12 @@ struct BoardCanvasScreen: View {
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
-    /// Open tasks and events on this board, for the iPhone "일정" button.
-    private var scheduleCount: Int {
-        (board.children ?? []).filter { $0.role != .board && !$0.isCompleted }.count
-    }
-
+    /// iPhone button for the panel: "태스크 2 · 일정 1".
     private var scheduleButtonTitle: String {
-        scheduleCount > 0 ? "일정 \(scheduleCount)" : "일정"
+        let tasks = (board.children ?? []).filter { $0.role == .task && !$0.isCompleted }.count
+        let events = Panel.agenda(of: board).upcomingCount
+        let parts = [tasks > 0 ? "태스크 \(tasks)" : nil, events > 0 ? "일정 \(events)" : nil].compactMap { $0 }
+        return parts.isEmpty ? "태스크·일정" : parts.joined(separator: " · ")
     }
 
     private func connectBanner(from card: CanvasCard) -> some View {
@@ -424,7 +425,9 @@ struct BoardCanvasScreen: View {
                 }
                 .help("캔버스에 추가")
 
-                Button(panelOpen ? "패널 닫기" : "패널 열기", systemImage: "sidebar.right") { withAnimation(Motion.standard) { panelOpen.toggle() } }
+                Button { withAnimation(Motion.standard) { panelOpen.toggle() } } label: {
+                    Label(panelOpen ? "패널 닫기" : "패널 열기", systemImage: "sidebar.right")
+                }
                     .help(panelOpen ? "태스크·일정 패널 닫기 (⌥⌘I)" : "태스크·일정 패널 열기 (⌥⌘I)")
             }
 

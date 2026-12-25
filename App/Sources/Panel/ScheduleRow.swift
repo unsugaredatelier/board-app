@@ -2,76 +2,151 @@ import SwiftUI
 import BoardCore
 import BoardData
 
-/// One task or event in a list: checkbox or calendar mark, title, due/time, 📝 when it has notes.
-/// Used by the board panel and, later, the task list and calendar.
-struct ScheduleRow: View {
-    let board: Board
-    var indent: Int = 0
+/// Rounded highlight behind a panel row: quiet on hover, nothing otherwise.
+private struct PanelRowBackground: ViewModifier {
+    @Environment(\.metrics) private var metrics
+    @State private var hovering = false
+
+    func body(content: Content) -> some View {
+        content
+            .background(hovering ? Palette.fill : .clear, in: RoundedRectangle(cornerRadius: metrics.rowRadius, style: .continuous))
+            .onHover { hovering = $0 }
+            .animation(Motion.fade, value: hovering)
+    }
+}
+
+extension View {
+    func panelRowHighlight() -> some View { modifier(PanelRowBackground()) }
+}
+
+/// A task in the board panel: checkbox, title over the full width, and one quiet line beneath
+/// for the date and marks. `bucket` is the section it sits in, so the date doesn't repeat the header.
+struct PanelTaskRow: View {
+    let task: Board
+    var depth: Int = 0
+    var bucket: DueBucket? = nil
     let toggle: (Board) -> Void
-    var preview: () -> Void = {}
-    var open: () -> Void = {}
+    let preview: () -> Void
+    let open: () -> Void
+
+    @Environment(\.metrics) private var metrics
+
+    /// Lines the checkbox circle (not its larger hit area) up with the section titles.
+    private var leading: CGFloat {
+        max(0, metrics.spacing.l - metrics.spacing.s - (metrics.minHitTarget - metrics.checkbox) / 2)
+    }
+
+    private var dateText: String? {
+        guard let due = task.dueDate else { return nil }
+        // A subtask can be due on another day than the section it is listed in.
+        switch DueBucket.of(task) == bucket ? bucket : nil {
+        case .today, .tomorrow: return task.hasDueTime ? due.formatted(date: .omitted, time: .shortened) : nil
+        case .overdue: return TaskLine.dateLabel(for: task)
+        default: return ScheduleFormat.detail(for: task)
+        }
+    }
+
+    var body: some View {
+        let overdue = TaskQuery.isOverdue(task)
+        let date = dateText
+        let marks = task.recurrence != nil || task.hasActiveReminders || task.hasNotes
+        HStack(alignment: .firstTextBaseline, spacing: metrics.spacing.xs) {
+            Button { toggle(task) } label: {
+                Checkbox(done: task.isCompleted, overdue: overdue)
+                    .frame(width: metrics.minHitTarget, height: metrics.minHitTarget)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 5 }
+            .accessibilityLabel(task.isCompleted ? "완료 취소" : "완료")
+
+            VStack(alignment: .leading, spacing: metrics.spacing.xxs) {
+                Text(task.displayTitle)
+                    .typed(.row)
+                    .strikethrough(task.isCompleted, color: Palette.ink3)
+                    .foregroundStyle(task.isCompleted || task.title.isEmpty ? Palette.ink3 : Palette.ink)
+                    .lineLimit(3)
+                if date != nil || marks {
+                    HStack(spacing: metrics.spacing.s) {
+                        if let date {
+                            Text(date).typed(.meta).foregroundStyle(overdue ? Palette.accent : Palette.ink2)
+                        }
+                        if task.recurrence != nil { mark("repeat", "반복") }
+                        if task.hasActiveReminders { mark("bell", "알림") }
+                        if task.hasNotes { mark("text.alignleft", "메모 있음") }
+                    }
+                }
+            }
+            .padding(.vertical, metrics.rowVerticalPadding)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+            .onTapGesture(count: 2, perform: open)
+            .simultaneousGesture(TapGesture().onEnded { preview() })
+            .accessibilityAction(named: "자세히", preview)
+            .accessibilityAction(named: "보드 열기", open)
+        }
+        .padding(.leading, leading + CGFloat(min(depth, 4)) * 20)
+        .padding(.trailing, metrics.spacing.s)
+        .frame(minHeight: metrics.listRowHeight)
+        .panelRowHighlight()
+    }
+
+    private func mark(_ symbol: String, _ label: String) -> some View {
+        Image(systemName: symbol)
+            .font(.system(size: DeviceClass.current == .mac ? 10 : 11, weight: .medium))
+            .foregroundStyle(Palette.ink2)
+            .accessibilityLabel(label)
+    }
+}
+
+/// An event in the board panel: a tile with a bar, so it never reads as something to check off.
+struct PanelEventRow: View {
+    let event: Board
+    var past = false
+    /// Spell the day out, where no date column says it.
+    var showsDay = false
+    let preview: () -> Void
+    let open: () -> Void
 
     @Environment(\.metrics) private var metrics
 
     var body: some View {
-        let overdue = TaskQuery.isOverdue(board)
-        HStack(alignment: .firstTextBaseline, spacing: metrics.spacing.m) {
-            if board.role == .task {
-                Button { toggle(board) } label: {
-                    Checkbox(done: board.isCompleted, overdue: overdue)
-                        .frame(minWidth: metrics.minHitTarget, minHeight: metrics.minHitTarget)
-                        .contentShape(Rectangle())
-                        .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 5 }
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(board.isCompleted ? "완료 취소" : "완료")
-            } else {
-                RoundedRectangle(cornerRadius: 1, style: .continuous)
-                    .fill(Palette.ink)
-                    .frame(width: 8, height: 8)
-                    .frame(width: metrics.minHitTarget)
-                    .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 }
-                    .accessibilityHidden(true)
-            }
-            HStack(alignment: .firstTextBaseline, spacing: metrics.spacing.s) {
-                VStack(alignment: .leading, spacing: metrics.spacing.xxs) {
-                    HStack(alignment: .firstTextBaseline, spacing: metrics.spacing.xs) {
-                        Text(board.displayTitle)
-                            .typed(.row)
-                            .strikethrough(board.isCompleted, color: Palette.ink4)
-                            .foregroundStyle(board.isCompleted || board.title.isEmpty ? Palette.ink3 : Palette.ink)
-                            .lineLimit(2)
-                        if board.recurrence != nil {
-                            Image(systemName: "repeat").font(.system(size: 10)).foregroundStyle(Palette.ink3)
-                        }
-                        if board.hasActiveReminders {
-                            Image(systemName: "bell").font(.system(size: 10)).foregroundStyle(Palette.ink3)
-                                .accessibilityLabel("알림")
-                        }
-                        if board.hasNotes {
-                            Image(systemName: "text.alignleft").font(.system(size: 10)).foregroundStyle(Palette.ink3)
-                                .accessibilityLabel("메모 있음")
-                        }
+        HStack(spacing: metrics.spacing.s + 2) {
+            Capsule()
+                .fill(past ? Palette.ink4 : Palette.ink)
+                .frame(width: 3)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: metrics.spacing.xxs) {
+                Text(event.displayTitle)
+                    .typed(.rowStrong)
+                    .foregroundStyle(past || event.title.isEmpty ? Palette.ink2 : Palette.ink)
+                    .lineLimit(2)
+                HStack(spacing: metrics.spacing.s) {
+                    Text(showsDay ? (ScheduleFormat.detail(for: event) ?? "날짜 없음") : ScheduleFormat.agendaTime(for: event))
+                        .typed(.meta)
+                        .foregroundStyle(Palette.ink2)
+                        .lineLimit(2)
+                    if event.hasActiveReminders {
+                        Image(systemName: "bell").font(.system(size: 10, weight: .medium)).foregroundStyle(Palette.ink2)
+                            .accessibilityLabel("알림")
                     }
-                    if let detail = ScheduleFormat.detail(for: board) {
-                        Text(detail)
-                            .typed(.meta)
-                            .foregroundStyle(overdue ? Palette.accent : Palette.ink2)
+                    if event.hasNotes {
+                        Image(systemName: "text.alignleft").font(.system(size: 10, weight: .medium)).foregroundStyle(Palette.ink2)
+                            .accessibilityLabel("메모 있음")
                     }
                 }
-                Spacer(minLength: 0)
             }
-            .frame(minHeight: metrics.minHitTarget)
-            .contentShape(Rectangle())
-            .onTapGesture(count: 2, perform: open)
-            .simultaneousGesture(TapGesture().onEnded { preview() })
-            .accessibilityAction(named: "미리보기", preview)
-            .accessibilityAction(named: "보드 열기", open)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(.leading, CGFloat(indent) * 16)
-        .padding(.vertical, metrics.spacing.xs)
-        .frame(minHeight: metrics.listRowHeight)
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.vertical, metrics.spacing.s)
+        .padding(.horizontal, metrics.spacing.s + 2)
+        .background(Palette.fill, in: RoundedRectangle(cornerRadius: metrics.rowRadius, style: .continuous))
         .contentShape(Rectangle())
+        .onTapGesture(count: 2, perform: open)
+        .simultaneousGesture(TapGesture().onEnded { preview() })
+        .accessibilityAction(named: "자세히", preview)
+        .accessibilityAction(named: "보드 열기", open)
     }
 }
 
@@ -93,6 +168,22 @@ enum ScheduleFormat {
             let end = board.endDate.map { "–" + $0.formatted(date: .omitted, time: .shortened) } ?? ""
             return relativeDay(start, now: now) + " " + start.formatted(date: .omitted, time: .shortened) + end
         }
+    }
+
+    /// Under a date column: only the hours, or the span when it runs over several days.
+    /// "오후 8:00~9:00", "종일", "12월 30일 – 1월 5일 · 7일간".
+    static func agendaTime(for event: Board, calendar: Calendar = .current) -> String {
+        guard let start = event.startDate else { return "날짜 없음" }
+        let first = calendar.startOfDay(for: start)
+        let last = EventTiming.lastDay(start: start, end: event.endDate, calendar: calendar)
+        let days = (calendar.dateComponents([.day], from: first, to: last).day ?? 0) + 1
+        if days > 1 {
+            let style = Date.FormatStyle.dateTime.month(.abbreviated).day()
+            return first.formatted(style) + " – " + last.formatted(style) + " · \(days)일간"
+        }
+        if event.isAllDay { return "종일" }
+        guard let end = event.endDate, end > start else { return start.formatted(date: .omitted, time: .shortened) }
+        return (start..<end).formatted(date: .omitted, time: .shortened)
     }
 
     static func relativeDay(_ date: Date, now: Date = .now, calendar: Calendar = .current) -> String {
