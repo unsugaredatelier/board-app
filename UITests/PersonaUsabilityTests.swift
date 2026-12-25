@@ -238,6 +238,68 @@ final class PersonaUsabilityTests: XCTestCase {
         shot("alarm-2-시각-고르기")
     }
 
+    /// Adding from the panel: the same card of fields as an existing item, in every size it has to
+    /// fit, and the working-day repeats.
+    func testPanelAdd() {
+        journal = Journal(name: isPad ? "ipad-add" : "iphone-add")
+        app.launchArguments += ["-demo", "YES", "-demoBoard", "이사 준비", "-demoPanel", "YES", "-panel.open", "YES", "-panel.tab", "tasks"]
+        app.launch()
+        for (index, orientation) in (isPad ? [UIDeviceOrientation.landscapeLeft, .portrait] : [.portrait]).enumerated() {
+            XCUIDevice.shared.orientation = orientation
+            sleep(2)
+            XCTAssertTrue(openPanel(), "패널이 안 열림")
+            let name = orientation == .portrait ? "세로" : "가로"
+            let title = "월세 보내기 \(index + 1)"
+
+            field("태스크 추가").tap()
+            let due = app.switches["마감일"].firstMatch
+            XCTAssertTrue(due.waitForExistence(timeout: 4), "\(name): 입력칸을 눌러도 마감일 칸이 안 나옴")
+            sleep(1)
+            shot("add-\(index)-1-\(name)-입력칸")
+            field("태스크 추가").typeText(title)
+            turnOn(due)
+            XCTAssertTrue(app.switches["시간 지정"].firstMatch.waitForExistence(timeout: 4), "\(name): 마감일을 켜도 날짜 칸이 안 나옴")
+            let rule = index == 0 ? "특정일 포함 첫 번째 평일" : "매월 마지막 평일"
+            chooseRepeat(rule)
+            sleep(1)
+            shot("add-\(index)-2-\(name)-\(rule)")
+            XCTAssertEqual(app.buttons["특정일"].firstMatch.exists, index == 0, "\(name): 특정일 칸은 특정일 규칙에만")
+            for element in [field("태스크 추가"), app.buttons["panel.add.fields"].firstMatch, app.buttons["반복"].firstMatch, app.switches["마감일"].firstMatch] {
+                XCTAssertTrue(app.frame.contains(element.frame), "\(name): 화면 밖으로 나간 칸 \(element)")
+            }
+            app.buttons["추가"].firstMatch.tap()
+            XCTAssertTrue(app.staticTexts[title].firstMatch.waitForExistence(timeout: 4), "\(name): 추가한 태스크가 목록에 없음")
+            XCTAssertFalse(app.switches["마감일"].firstMatch.exists, "\(name): 추가한 뒤에도 창이 안 접힘")
+            shot("add-\(index)-3-\(name)-추가-후")
+
+            XCTAssertTrue(tapPanelTab("events"))
+            field("일정 추가").tap()
+            XCTAssertTrue(app.switches["종일"].firstMatch.waitForExistence(timeout: 4), "\(name): 일정 추가에 종일 칸이 없음")
+            sleep(1)
+            shot("add-\(index)-4-\(name)-일정")
+            app.buttons["panel.add.fields"].firstMatch.tap()
+            XCTAssertTrue(tapPanelTab("tasks"))
+        }
+    }
+
+    private func turnOn(_ toggle: XCUIElement) {
+        guard toggle.value as? String == "0" else { return }
+        // The row is one wide element: the switch itself sits at its right end.
+        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+        sleep(1)
+    }
+
+    private func chooseRepeat(_ rule: String) {
+        let menu = app.buttons["반복"].firstMatch
+        if !menu.isHittable { app.scrollViews.firstMatch.swipeUp() }
+        XCTAssertTrue(menu.waitForExistence(timeout: 4), "반복 칸이 없음")
+        menu.tap()
+        let item = app.buttons[rule].firstMatch
+        XCTAssertTrue(item.waitForExistence(timeout: 4), "반복에 ‘\(rule)’이 없음")
+        shot("add-반복-메뉴")
+        item.tap()
+    }
+
     /// The morning summary as it looks on the iPhone, rung early with the sample data.
     func testMorningDigest() throws {
         try XCTSkipIf(isPad, "아침 요약은 아이폰에만 와요")

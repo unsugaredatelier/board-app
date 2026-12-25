@@ -83,7 +83,14 @@ public struct BoardStore {
     /// without one it waits in the parent's "미배치" tray (quick input).
     @discardableResult
     public func createChild(title: String, in parent: Board, role: BoardRole = .board, at position: (x: Double, y: Double)? = nil) -> Board {
-        let board = Board(title: title, role: role)
+        add(Board(title: title, role: role), to: parent, at: position)
+    }
+
+    /// Puts a board that was filled in before it existed (the panel's add form) inside `parent`.
+    @discardableResult
+    public func add(_ board: Board, to parent: Board, at position: (x: Double, y: Double)? = nil) -> Board {
+        board.createdAt = Date()
+        board.updatedAt = Date()
         board.sortIndex = ((parent.children ?? []).map(\.sortIndex).max() ?? -1) + 1
         if let position {
             board.isPlaced = true
