@@ -42,3 +42,22 @@ jobs:
           git add -A
           git commit -q -m "Screenshots for $SHA"
           git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" ui-shots
+
+  mac:
+    # macOS 26: the toolbar and window chrome people see today.
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install xcodegen && xcodegen generate
+      - run: scripts/screenshots-mac.sh
+      - name: Publish to the ui-shots-mac branch
+        run: |
+          SHA=$(git rev-parse --short HEAD)
+          cd screenshots-mac
+          git init -q -b ui-shots-mac
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add -A
+          git commit -q -m "Mac screenshots for $SHA"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" ui-shots-mac

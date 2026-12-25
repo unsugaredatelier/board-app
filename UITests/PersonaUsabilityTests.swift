@@ -63,13 +63,16 @@ final class PersonaUsabilityTests: XCTestCase {
             quickAdd("클라이언트 피드백 반영") && quickAdd("견적서 보내기")
         }
         step("일정으로 바꿔 추가: 킥오프 미팅") {
-            guard tapAny("일정", in: panelScope) else { return false }
+            guard tapPanelTab("events") else { return false }
             return quickAdd("킥오프 미팅", placeholder: "일정 추가")
         }
         shot("06-패널-항목")
+        step("일정 탭에는 태스크가 섞이지 않음") {
+            !app.staticTexts["클라이언트 피드백 반영"].firstMatch.isHittableIfExists
+        }
 
         step("태스크 선택 후 마감일 켜기") {
-            guard tapAny("견적서 보내기") else { return false }
+            guard tapPanelTab("tasks"), tapAny("견적서 보내기") else { return false }
             sleep(1)
             let toggle = app.switches["마감일"].firstMatch
             guard toggle.waitForExistence(timeout: 3) else { journal.problem("미리보기에 ‘마감일’ 스위치가 안 보임"); return false }
@@ -78,6 +81,14 @@ final class PersonaUsabilityTests: XCTestCase {
             return app.datePickers.firstMatch.waitForExistence(timeout: 3) || app.buttons.matching(NSPredicate(format: "label CONTAINS '2026' OR label CONTAINS '년'")).count > 0
         }
         shot("07-마감일")
+        step("상세에서 목록으로 돌아가면 ‘오늘’ 묶음에 있음") {
+            let back = app.buttons["panel.back"].firstMatch
+            guard back.waitForExistence(timeout: 3) else { return false }
+            back.tap(); sleep(1)
+            return app.staticTexts["견적서 보내기"].firstMatch.waitForExistence(timeout: 3)
+                && app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH '오늘'")).firstMatch.exists
+        }
+        shot("07b-태스크-묶음")
         closePanelIfPhone()
 
         // 3. A personal area, made the way a new user would: new board, then move it.
@@ -415,13 +426,17 @@ final class PersonaUsabilityTests: XCTestCase {
         return true
     }
 
-    private var panelScope: XCUIElement { app }
+    private func tapPanelTab(_ id: String) -> Bool {
+        let tab = app.buttons["panel.tab." + id].firstMatch
+        guard tab.waitForExistence(timeout: 3) else { journal.problem("패널 탭 ‘\(id)’이 없음"); return false }
+        tab.tap(); sleep(1); return true
+    }
 
     private func openPanel() -> Bool {
         if field("태스크 추가").exists || field("일정 추가").exists { return true }
         dismissKeyboard()
         if isPad {
-            guard tapAny("패널") else { return false }
+            guard (tapIfPresent("패널 열기") || tapAny("패널")) else { return false }
         } else {
             // iPhone: the bottom bar's left button opens the panel.
             let height = app.frame.height, width = app.frame.width
@@ -437,6 +452,12 @@ final class PersonaUsabilityTests: XCTestCase {
             journal.problem("패널을 열었는데 ‘태스크 추가’ 입력칸이 없음 (보이는 입력칸: \(fields))")
         }
         return ok
+    }
+
+    private func tapIfPresent(_ label: String) -> Bool {
+        let button = app.buttons[label].firstMatch
+        guard button.exists, button.isHittable else { return false }
+        button.tap(); sleep(1); return true
     }
 
     private func closePanelIfPhone() {
@@ -540,6 +561,7 @@ final class PersonaUsabilityTests: XCTestCase {
 
 private extension XCUIElement {
     func tapIfExists() { if exists { tap() } }
+    var isHittableIfExists: Bool { exists && isHittable }
 }
 
 /// Writes step results and screenshots where the CI job can pick them up.

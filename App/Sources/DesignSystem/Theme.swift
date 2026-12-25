@@ -56,6 +56,8 @@ enum Palette {
     static let raised = Color.dynamic(0xFFFFFF, 0x242423)
     static let fill = Color.dynamic(0x000000, 0xFFFFFF, alpha: 0.05, darkAlpha: 0.07)
     static let fillStrong = Color.dynamic(0x000000, 0xFFFFFF, alpha: 0.09, darkAlpha: 0.12)
+    /// The chosen half of a segmented switch, lifted off its `fill` track in both modes.
+    static let segment = Color.dynamic(0xFFFFFF, 0x3D3D3A)
     static let hairline = Color.dynamic(0x000000, 0xFFFFFF, alpha: 0.10, darkAlpha: 0.10)
     static let hairlineStrong = Color.dynamic(0x000000, 0xFFFFFF, alpha: 0.22, darkAlpha: 0.24)
     static let ink = Color.dynamic(0x161616, 0xEDECE8)

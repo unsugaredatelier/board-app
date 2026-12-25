@@ -10,16 +10,16 @@ struct ScheduleInspector: View {
     @Environment(\.metrics) private var metrics
 
     var body: some View {
-        VStack(alignment: .leading, spacing: metrics.spacing.m) {
+        VStack(alignment: .leading, spacing: metrics.spacing.l) {
             HStack(alignment: .firstTextBaseline, spacing: metrics.spacing.m) {
                 if board.role == .task {
                     Button { actions.toggleTask(board) } label: {
                         Checkbox(done: board.isCompleted, overdue: TaskQuery.isOverdue(board))
+                            .contentShape(Rectangle().inset(by: -8))
                     }
                     .buttonStyle(.plain)
+                    .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 5 }
                     .accessibilityLabel(board.isCompleted ? "완료 취소" : "완료")
-                } else {
-                    Text("일정").typed(.label).foregroundStyle(Palette.ink3)
                 }
                 TextField(board.role == .task ? "태스크" : "일정", text: $board.title, axis: .vertical)
                     .typed(.title)
@@ -32,16 +32,13 @@ struct ScheduleInspector: View {
             }
             .typed(.row)
             .tint(Palette.accent)
+            .padding(metrics.spacing.m)
+            .background(Palette.fill, in: RoundedRectangle(cornerRadius: metrics.rowRadius, style: .continuous))
 
-            HStack(spacing: metrics.spacing.l) {
-                Button("보드 열기") { actions.select(board.id) }
-                    .buttonStyle(.text(Palette.accent))
-                if board.hasNotes {
-                    Label("메모 있음", systemImage: "text.alignleft")
-                        .typed(.meta).foregroundStyle(Palette.ink3)
-                }
+            Button { actions.select(board.id) } label: {
+                Label(board.hasNotes ? "보드 열기 · 메모 있음" : "보드 열기", systemImage: "arrow.up.forward.square")
             }
-            Rectangle().fill(Palette.hairlineStrong).frame(height: 1)
+            .buttonStyle(PanelChipStyle())
         }
         .onChange(of: board.title) { board.updatedAt = .now }
     }
@@ -50,7 +47,7 @@ struct ScheduleInspector: View {
 
     @ViewBuilder
     private var taskFields: some View {
-        Toggle("마감일", isOn: Binding(
+        InspectorToggle("마감일", symbol: "calendar", isOn: Binding(
             get: { board.dueDate != nil },
             set: { on in
                 board.dueDate = on ? Calendar.current.startOfDay(for: .now) : nil
@@ -59,8 +56,8 @@ struct ScheduleInspector: View {
             }
         ))
         if board.dueDate != nil {
-            DatePicker("날짜", selection: dueBinding, displayedComponents: board.hasDueTime ? [.date, .hourAndMinute] : [.date])
-            Toggle("시간 지정", isOn: Binding(
+            InspectorDate("날짜", selection: dueBinding, parts: board.hasDueTime ? [.date, .hourAndMinute] : [.date])
+            InspectorToggle("시간 지정", symbol: "clock", isOn: Binding(
                 get: { board.hasDueTime },
                 set: { on in
                     board.hasDueTime = on
@@ -86,7 +83,7 @@ struct ScheduleInspector: View {
 
     @ViewBuilder
     private var eventFields: some View {
-        Toggle("종일", isOn: Binding(get: { board.isAllDay }, set: { allDay in
+        InspectorToggle("종일", symbol: "sun.max", isOn: Binding(get: { board.isAllDay }, set: { allDay in
             let start = board.startDate ?? .now
             let last = EventTiming.lastDay(start: start, end: board.endDate)
             if allDay {
@@ -102,22 +99,22 @@ struct ScheduleInspector: View {
             touch()
         }))
         let parts: DatePickerComponents = board.isAllDay ? [.date] : [.date, .hourAndMinute]
-        DatePicker("시작", selection: Binding(
+        InspectorDate("시작", symbol: "calendar", selection: Binding(
             get: { board.startDate ?? .now },
             set: { apply(EventTiming.moving(start: board.startDate ?? $0, end: board.endDate,
                                            to: $0, allDay: board.isAllDay)) }
-        ), displayedComponents: parts)
+        ), parts: parts)
         if board.isAllDay {
             let start = Calendar.current.startOfDay(for: board.startDate ?? .now)
-            DatePicker("마지막 날", selection: Binding(
+            InspectorDate("마지막 날", selection: Binding(
                 get: { EventTiming.lastDay(start: start, end: board.endDate) },
                 set: { apply(EventTiming.allDay(from: start, through: $0)) }
-            ), in: start..., displayedComponents: .date)
+            ), from: start, parts: .date)
         } else {
-            DatePicker("종료", selection: Binding(
+            InspectorDate("종료", selection: Binding(
                 get: { board.endDate ?? board.startDate ?? .now },
                 set: { board.endDate = max($0, board.startDate ?? $0); touch() }
-            ), in: (board.startDate ?? .distantPast)..., displayedComponents: parts)
+            ), from: board.startDate ?? .distantPast, parts: parts)
         }
         if board.startDate != nil {
             ReminderEditor(board: board, allDay: board.isAllDay)
@@ -133,10 +130,114 @@ struct ScheduleInspector: View {
     private func touch() { board.updatedAt = .now }
 }
 
-struct RecurrencePicker: View {
-    @Binding var recurrence: Recurrence?
+/// Icon column + label shared by every inspector field, so labels line up.
+struct InspectorLabel: View {
+    let title: String
+    var symbol: String? = nil
+    @Environment(\.metrics) private var metrics
 
     var body: some View {
+        HStack(spacing: metrics.spacing.s) {
+            Group {
+                if let symbol { Image(systemName: symbol).foregroundStyle(Palette.ink2) } else { Color.clear.frame(height: 1) }
+            }
+            .imageScale(.small)
+            .frame(width: metrics.checkbox)
+            .accessibilityHidden(true)
+            Text(title).foregroundStyle(Palette.ink).lineLimit(1)
+        }
+    }
+}
+
+private struct InspectorToggle: View {
+    let title: String
+    let symbol: String
+    @Binding var isOn: Bool
+    @Environment(\.metrics) private var metrics
+
+    init(_ title: String, symbol: String, isOn: Binding<Bool>) {
+        self.title = title
+        self.symbol = symbol
+        _isOn = isOn
+    }
+
+    var body: some View {
+        Toggle(isOn: $isOn.animation(Motion.quick)) {
+            InspectorLabel(title: title, symbol: symbol).frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .toggleStyle(.switch)
+        #if os(macOS)
+        .controlSize(.mini)
+        #endif
+        .frame(minHeight: metrics.minHitTarget)
+    }
+}
+
+/// Label left, date right; under the label when both don't fit, and with date and time on lines of
+/// their own in the narrowest panel (portrait iPad).
+private struct InspectorDate: View {
+    let title: String
+    var symbol: String?
+    @Binding var selection: Date
+    let from: Date
+    let parts: DatePickerComponents
+    @Environment(\.metrics) private var metrics
+
+    init(_ title: String, symbol: String? = nil, selection: Binding<Date>, from: Date = .distantPast, parts: DatePickerComponents) {
+        self.title = title
+        self.symbol = symbol
+        _selection = selection
+        self.from = from
+        self.parts = parts
+    }
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: metrics.spacing.s) {
+                InspectorLabel(title: title, symbol: symbol).fixedSize()
+                Spacer(minLength: metrics.spacing.s)
+                picker(parts)
+            }
+            VStack(alignment: .trailing, spacing: metrics.spacing.xs) {
+                HStack { InspectorLabel(title: title, symbol: symbol); Spacer(minLength: 0) }
+                picker(parts)
+            }
+            VStack(alignment: .trailing, spacing: metrics.spacing.xs) {
+                HStack { InspectorLabel(title: title, symbol: symbol); Spacer(minLength: 0) }
+                picker(.date)
+                if parts.contains(.hourAndMinute) { picker(.hourAndMinute) }
+            }
+        }
+        .frame(minHeight: metrics.minHitTarget)
+    }
+
+    private func picker(_ parts: DatePickerComponents) -> some View {
+        DatePicker(title, selection: $selection, in: from..., displayedComponents: parts)
+            .datePickerStyle(.compact)
+            .labelsHidden()
+            .fixedSize()
+    }
+}
+
+struct RecurrencePicker: View {
+    @Binding var recurrence: Recurrence?
+    @Environment(\.metrics) private var metrics
+
+    var body: some View {
+        HStack(spacing: metrics.spacing.s) {
+            InspectorLabel(title: "반복", symbol: "repeat")
+            Spacer(minLength: metrics.spacing.s)
+            picker.labelsHidden().pickerStyle(.menu).tint(Palette.ink2).fixedSize()
+        }
+        .frame(minHeight: metrics.minHitTarget)
+        if let current = recurrence {
+            Stepper(value: Binding(get: { current.interval }, set: { recurrence?.interval = max(1, $0) }), in: 1...30) {
+                InspectorLabel(title: intervalText(current)).frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+
+    private var picker: some View {
         Picker("반복", selection: Binding(
             get: { recurrence?.frequency },
             set: { frequency in
@@ -146,11 +247,6 @@ struct RecurrencePicker: View {
             Text("안 함").tag(Recurrence.Frequency?.none)
             ForEach(Recurrence.Frequency.allCases, id: \.self) { frequency in
                 Text(name(frequency)).tag(Optional(frequency))
-            }
-        }
-        if let current = recurrence {
-            Stepper(value: Binding(get: { current.interval }, set: { recurrence?.interval = max(1, $0) }), in: 1...30) {
-                Text(intervalText(current))
             }
         }
     }
@@ -171,6 +267,6 @@ struct RecurrencePicker: View {
         case .monthly: "개월"
         case .yearly: "년"
         }
-        return rule.interval == 1 ? "\(name(rule.frequency))" : "\(rule.interval)\(unit)마다"
+        return "\(rule.interval)\(unit)마다"
     }
 }

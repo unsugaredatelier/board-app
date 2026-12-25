@@ -16,11 +16,12 @@ struct ReminderEditor: View {
     var body: some View {
         let reminders = board.reminders
         VStack(alignment: .leading, spacing: metrics.spacing.xs) {
-            HStack(alignment: .firstTextBaseline) {
-                Text("알림")
+            HStack(alignment: .center) {
+                InspectorLabel(title: "알림", symbol: "bell")
                 Spacer(minLength: metrics.spacing.m)
                 addMenu(existing: reminders)
             }
+            .frame(minHeight: metrics.minHitTarget)
             ForEach(reminders, id: \.self) { reminder in
                 row(reminder)
             }
@@ -62,10 +63,7 @@ struct ReminderEditor: View {
     @ViewBuilder
     private func row(_ reminder: Reminder) -> some View {
         HStack(alignment: .center, spacing: metrics.spacing.s) {
-            Image(systemName: "bell")
-                .font(.system(size: 11))
-                .foregroundStyle(Palette.ink3)
-                .accessibilityHidden(true)
+            Color.clear.frame(width: metrics.checkbox, height: 1).accessibilityHidden(true)
             if case .daysBefore(let days, let minuteOfDay) = reminder {
                 Text(ReminderFormat.dayLabel(days))
                     .foregroundStyle(Palette.ink)

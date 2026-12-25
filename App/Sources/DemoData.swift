@@ -16,6 +16,10 @@ enum DemoData {
     /// `-demoDestination tasks|calendar|graph`
     static var initialDestination: String? { UserDefaults.standard.string(forKey: "demoDestination") }
 
+    /// `-demoPanel YES` opens the panel sheet on iPhone; `-demoSelect 계약서 확인` selects a card.
+    static var opensPanel: Bool { isEnabled && UserDefaults.standard.bool(forKey: "demoPanel") }
+    static var selectedTitle: String? { isEnabled ? UserDefaults.standard.string(forKey: "demoSelect") : nil }
+
     static func seed(_ context: ModelContext) {
         let store = BoardStore(context: context)
         let cal = Calendar.current
@@ -70,6 +74,7 @@ enum DemoData {
                 arrow.fromID = from; arrow.toID = to
             }
             store.addItem(.sticky, to: move).text = "관리사무소 연락처"
+            seedPanel(store, move, day: day)
 
             let health = try store.createRoot(title: "건강", in: .areas)
             let gym = store.createChild(title: "주 3회 운동", in: health, role: .task)
@@ -130,5 +135,21 @@ enum DemoData {
         item.colorHex = color.rawValue
         item.width = 190; item.height = 170
         return item
+    }
+
+    /// Enough unplaced tasks and events to fill every group of the board panel.
+    private static func seedPanel(_ store: BoardStore, _ board: Board, day: (Int, Int?) -> Date) {
+        let boxes = store.createChild(title: "포장 상자 주문하기", in: board, role: .task)
+        boxes.dueDate = day(0, 21); boxes.hasDueTime = true; boxes.reminders = [.minutesBefore(10)]
+        let bills = store.createChild(title: "관리비 정산", in: board, role: .task)
+        bills.dueDate = day(4, nil); bills.recurrence = Recurrence(frequency: .monthly)
+        let furniture = store.createChild(title: "버릴 가구 정하기", in: board, role: .task)
+        store.createChild(title: "소파 치수 재기", in: furniture, role: .task)
+        let measured = store.createChild(title: "새집 도면 받기", in: board, role: .task)
+        store.complete(measured, includingSubtasks: false)
+        let meeting = store.createChild(title: "부동산 미팅", in: board, role: .event)
+        meeting.startDate = day(0, 20); meeting.endDate = day(0, 21)
+        let clean = store.createChild(title: "입주 청소", in: board, role: .event)
+        clean.startDate = day(5, nil); clean.endDate = day(8, nil); clean.isAllDay = true
     }
 }
