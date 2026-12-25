@@ -239,43 +239,52 @@ final class PersonaUsabilityTests: XCTestCase {
         XCTAssertEqual(poster.frame.width, smaller.width, accuracy: 4, "회전 손잡이가 안 움직임")
         shot("p5-손잡이로-되돌림")
 
-        // The file comes back out under its own name.
+        // Downloading: both choices, then the original file goes to Files.
         app.buttons["내려받기"].firstMatch.tap()
         let export = app.buttons["파일로 저장…"].firstMatch
         XCTAssertTrue(export.waitForExistence(timeout: 4))
         XCTAssertTrue(app.buttons["사진 앱에 저장"].firstMatch.exists)
         shot("p6-내려받기-메뉴")
         export.tap()
-        sleep(4)
+        // Files opens in its own process and, on a fresh simulator, sometimes at its top level
+        // without a place to save, so whether it got that far is noted rather than asserted.
+        let save = app.buttons.matching(NSPredicate(format: "label IN {'저장', 'Save', '이동', 'Move'}")).firstMatch
+        let canSave = save.waitForExistence(timeout: 20)
+        sleep(1)
         shot("p7-파일로-저장")
-        let cancel = app.buttons.matching(NSPredicate(format: "label IN {'취소', 'Cancel', '닫기', 'Close'}")).firstMatch
-        if cancel.waitForExistence(timeout: 5) { cancel.tap() }
-        sleep(2)
+        if canSave {
+            save.tap()
+            sleep(3)
+            journal.step("파일 앱에 저장", ok: !save.exists)
+            shot("p7b-저장-후")
+        } else {
+            journal.note("파일 앱에 저장할 위치가 안 열림")
+        }
+    }
 
-        // Upload from the photo library (the simulator ships with sample photos).
+    /// Upload from the photo library (the simulator ships with sample photos).
+    func testPhotoUpload() {
+        journal = Journal(name: isPad ? "ipad-photo" : "iphone-photo")
+        if isPad { XCUIDevice.shared.orientation = .landscapeLeft }
+        app.launchArguments += ["-demo", "YES", "-demoBoard", "디자인 레퍼런스", "-panel.open", "NO", "-pen.palette.shown", "NO"]
+        app.launch()
+        sleep(3)
         let pictures = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH '이미지, 사진'"))
         XCTAssertEqual(pictures.count, 0)
         XCTAssertTrue(openAddMenu() && tapMenuItem("사진 보관함…"))
-        sleep(5)
-        shot("p8-사진-고르기")
         let photo = app.images.matching(NSPredicate(format: "identifier == 'PXGGridLayout-Info'")).firstMatch
-        XCTAssertTrue(photo.waitForExistence(timeout: 15), "사진 보관함이 안 열림")
-        // The grid belongs to another process and often reports itself as not hittable.
+        XCTAssertTrue(photo.waitForExistence(timeout: 30), "사진 보관함이 안 열림")
+        sleep(5)
+        // The picker belongs to another process: its elements often report themselves as not
+        // hittable, and its ✓ shares the label of the board's "추가" behind it. So tap by place.
         photo.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        sleep(2)
+        shot("q1-사진-고르기")
+        let confirm = isPad ? CGVector(dx: 0.735, dy: 0.22) : CGVector(dx: 0.925, dy: 0.125)
+        app.coordinate(withNormalizedOffset: confirm).tap()
+        XCTAssertTrue(pictures.firstMatch.waitForExistence(timeout: 20), "고른 사진이 이미지로 안 올라감")
         sleep(1)
-        // The picker's own button, not the board's "추가" behind it.
-        let height = app.frame.height
-        let add = app.buttons.matching(NSPredicate(format: "label IN {'추가', '완료', 'Add', 'Done'}")).allElementsBoundByIndex
-            .first { $0.frame.midY > height * 0.08 && $0.frame.midY < height * 0.5 }
-        if let add {
-            add.tap()
-        } else {
-            journal.note("사진 선택 창의 버튼: \(app.buttons.allElementsBoundByIndex.map(\.label))")
-            app.coordinate(withNormalizedOffset: isPad ? CGVector(dx: 0.735, dy: 0.22) : CGVector(dx: 0.925, dy: 0.125)).tap()
-        }
-        XCTAssertTrue(pictures.firstMatch.waitForExistence(timeout: 15), "고른 사진이 이미지로 안 올라감")
-        sleep(1)
-        shot("p9-올린-사진")
+        shot("q2-올린-사진")
     }
 
     private func card(_ label: String) -> XCUIElement {
