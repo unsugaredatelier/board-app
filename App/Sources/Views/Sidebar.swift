@@ -396,10 +396,11 @@ struct SidebarNode: View {
             .lineLimit(1)
             .foregroundStyle(board.title.isEmpty ? Palette.ink3 : Palette.ink)
             .frame(maxWidth: .infinity, alignment: .leading)
+            // The empty part next to a short title opens the menu and drags too.
+            .contentShape(Rectangle())
             .tag(Destination.board(board.id))
             .sidebarSelection(selection == .board(board.id))
         .contextMenu { BoardMenuItems(board: board, actions: actions, siblings: siblings) }
-        // Not `.draggable`: on iPhone and iPad it kept the long press from opening the menu.
         .onDrag { drag.begin(board) } preview: { dragPreview }
         #if os(macOS)
         // Rows leave a gap between their texts. Reaching into it lets a board be dropped between two others.
