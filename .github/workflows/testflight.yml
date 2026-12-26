@@ -25,7 +25,8 @@ permissions:
   checks: read
 
 concurrency:
-  group: testflight
+  # A build check without upload must not hold up a real deploy.
+  group: ${{ inputs.upload && 'testflight' || 'testflight-check' }}
   cancel-in-progress: false
 
 jobs:
@@ -70,16 +71,27 @@ jobs:
         if: steps.gate.outputs.run == 'yes'
         run: ci/generate-project.sh
       # Deploys can start right after a merge: these tests stand in for CI unless it already passed.
-      - name: Package tests (skipped if CI passed for this commit)
+      - name: Package tests (skipped if CI passed for this code)
         if: steps.gate.outputs.run == 'yes'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # Look at the job, not the run: a CI run that stepped aside for its PR run is green too.
-          passed=$(gh api -X GET "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs" \
-            -f check_name="Packages tests + app build (macOS)" \
-            --jq '[.check_runs[] | select(.conclusion == "success")] | length') || passed=0
-          if [ "$passed" -gt 0 ]; then echo "CI already passed for $GITHUB_SHA."; exit 0; fi
+          api() { gh api -X GET "repos/$GITHUB_REPOSITORY/$1" "${@:2}"; }
+          commits=$GITHUB_SHA
+          # A merge that leaves the PR's files unchanged is the code that PR's CI tested.
+          pr_head=$(api "commits/$GITHUB_SHA" --jq '.parents[1].sha // empty') || pr_head=
+          if [ -n "$pr_head" ]; then
+            merged=$(api "commits/$GITHUB_SHA" --jq .commit.tree.sha) || merged=
+            tested=$(api "commits/$pr_head" --jq .commit.tree.sha) || tested=
+            if [ -n "$merged" ] && [ "$merged" = "$tested" ]; then commits="$commits $pr_head"; fi
+          fi
+          for commit in $commits; do
+            # Look at the job, not the run: a CI run that stepped aside for its PR run is green too.
+            passed=$(api "commits/$commit/check-runs" \
+              -f check_name="Packages tests + app build (macOS)" \
+              --jq '[.check_runs[] | select(.conclusion == "success")] | length') || passed=0
+            if [ "$passed" -gt 0 ]; then echo "CI already passed for $commit."; exit 0; fi
+          done
           swift test --package-path Packages/BoardCore
           swift test --package-path Packages/BoardData
       - uses: actions/cache@v4
