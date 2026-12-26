@@ -320,22 +320,31 @@ final class ReminderScheduler: NSObject {
 }
 
 extension ReminderScheduler: UNUserNotificationCenterDelegate {
+    // Completion handlers, not the async versions: those call back to UIKit from a background
+    // thread, which crashes the app when a notification is tapped.
+
     /// Alarms show as banners even while the app is open.
-    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
-        [.banner, .list, .sound]
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+                                            withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        completionHandler([.banner, .list, .sound])
     }
 
-    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+                                            withCompletionHandler completionHandler: @escaping () -> Void) {
+        let identifier = response.notification.request.identifier
         let content = response.notification.request.content
         let boardID = (content.userInfo["boardID"] as? String).flatMap(UUID.init(uuidString:))
-            ?? Self.boardIDFromRequest(response.notification.request.identifier)
+            ?? Self.boardIDFromRequest(identifier)
         let action = response.actionIdentifier
         let title = content.title, body = content.body, category = content.categoryIdentifier
-        if response.notification.request.identifier.hasPrefix(DailyDigestPlanner.prefix) {
-            if action == UNNotificationDefaultActionIdentifier { await MainActor.run { openCalendarRequest = true } }
-            return
+        Task { @MainActor in
+            if identifier.hasPrefix(DailyDigestPlanner.prefix) {
+                if action == UNNotificationDefaultActionIdentifier { self.openCalendarRequest = true }
+            } else {
+                await self.handle(action: action, boardID: boardID, title: title, body: body, category: category)
+            }
+            completionHandler()
         }
-        await handle(action: action, boardID: boardID, title: title, body: body, category: category)
     }
 
     nonisolated private static func boardIDFromRequest(_ identifier: String) -> UUID? {

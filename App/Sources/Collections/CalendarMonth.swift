@@ -79,7 +79,9 @@ struct CalendarMonth: View {
                 .fontWeight(isToday ? .semibold : nil)
                 .typed(.numeral)
                 .foregroundStyle(isToday ? Palette.accent : (inMonth ? Palette.ink : Palette.ink3))
-            if let holiday {
+                .fixedSize()
+            // A narrow cell has no room for more than the date; the day's list names the holiday.
+            if let holiday, width >= 56 {
                 Text(holiday).typed(.caption).foregroundStyle(Palette.ink2).lineLimit(1).truncationMode(.tail)
             }
             Spacer(minLength: 0)

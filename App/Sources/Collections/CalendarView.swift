@@ -75,8 +75,10 @@ struct CalendarView: View {
     // MARK: Layout
 
     private var compact: Bool { DeviceClass.current == .phone || (size.width > 0 && size.width < 700) }
+    /// An upright iPad with the sidebar open: a side column would crush the days, so it goes below.
+    private var stacked: Bool { !compact && size.width < 860 && size.height > size.width }
     /// Room for the column with the small month, the tray and an item's details.
-    private var showsSide: Bool { !compact && (size.width >= 860 || mode == .month) }
+    private var showsSide: Bool { !compact && !stacked && (size.width >= 860 || mode == .month || mode == .day) }
 
     var body: some View {
         let days = shownDays
@@ -87,6 +89,7 @@ struct CalendarView: View {
             VStack(spacing: 0) {
                 header
                 main(days, entries)
+                if stacked, mode == .month || (mode.isTimeline && !(overdueTasks.isEmpty && undatedTasks.isEmpty)) { below(entries) }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             if showsSide {
@@ -171,7 +174,7 @@ struct CalendarView: View {
         case .list:
             ScrollView {
                 if !showsSide {
-                    CalendarTray(overdue: overdueTasks, undated: undatedTasks, handlers: handlers, drag: drag)
+                    CalendarTray(overdue: overdueTasks, undated: undatedTasks, handlers: handlers, drag: drag, aboveList: true)
                         .padding(.horizontal, metrics.margin)
                         .padding(.bottom, metrics.spacing.s)
                 }
@@ -202,6 +205,20 @@ struct CalendarView: View {
             .padding(.horizontal, metrics.spacing.l)
             .padding(.vertical, metrics.spacing.l)
         }
+    }
+
+    /// The side column's content under the grid.
+    private func below(_ entries: [CalendarEntry]) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: metrics.spacing.xl) {
+                if mode == .month { agenda(entries) }
+                CalendarTray(overdue: overdueTasks, undated: undatedTasks, handlers: handlers, drag: drag)
+            }
+            .padding(.horizontal, metrics.margin)
+            .padding(.vertical, metrics.spacing.l)
+        }
+        .frame(height: size.height * (mode == .month ? 0.4 : 0.26))
+        .overlay(alignment: .top) { Hairline(color: Palette.hairlineStrong) }
     }
 
     // MARK: Header and toolbar

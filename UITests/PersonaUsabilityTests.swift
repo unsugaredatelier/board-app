@@ -315,6 +315,7 @@ final class PersonaUsabilityTests: XCTestCase {
         let banner = springboard.descendants(matching: .any)
             .matching(NSPredicate(format: "label CONTAINS %@", "오늘 일정")).firstMatch
         XCTAssertTrue(banner.waitForExistence(timeout: 40), "아침 요약 알림이 안 옴")
+        sleep(1) // sliding in
         shot("digest-1-배너")
         banner.tap()
         XCTAssertTrue(app.buttons["calendar.compose"].firstMatch.waitForExistence(timeout: 8), "요약을 눌러도 캘린더가 안 열림")
