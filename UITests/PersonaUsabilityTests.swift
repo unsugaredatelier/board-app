@@ -382,22 +382,6 @@ final class PersonaUsabilityTests: XCTestCase {
         undo.tap()
         XCTAssertTrue(waitUntil { books.frame.midY < design.frame.midY }, "되돌렸는데 순서가 그대로임")
 
-        // The menu, three times in a row: down, up and down again. A slow simulator takes a short press for a tap.
-        for (step, name) in ["아래로 옮기기", "위로 옮기기", "아래로 옮기기"].enumerated() {
-            sleep(1)
-            books.press(forDuration: 3)
-            let item = app.buttons[name].firstMatch
-            guard item.waitForExistence(timeout: 12) else {
-                shot("o3-메뉴-안-열림")
-                return XCTFail("\(step + 1)번째: 길게 눌러도 메뉴가 안 열림")
-            }
-            if step == 0 { shot("o3-보드-메뉴") }
-            item.tap()
-            let down = step != 1
-            XCTAssertTrue(waitUntil { (design.frame.midY < books.frame.midY) == down }, "\(name): 순서가 그대로임")
-        }
-        sleep(1)
-
         // By hand, with the rows' handles: up and down twice, since a drag that works once may not again.
         app.buttons["Resources 정렬"].firstMatch.tap()
         let byHand = app.buttons["직접 순서 바꾸기"].firstMatch
@@ -417,6 +401,21 @@ final class PersonaUsabilityTests: XCTestCase {
         XCTAssertTrue(app.buttons["Resources 정렬"].firstMatch.waitForExistence(timeout: 12))
         XCTAssertLessThan(design.frame.midY, books.frame.midY, "완료한 뒤 순서가 달라짐")
         shot("o5-완료한-뒤")
+
+        // The menu, three times in a row: up, down and up again. A slow simulator takes a short press for a tap.
+        for (step, name) in ["위로 옮기기", "아래로 옮기기", "위로 옮기기"].enumerated() {
+            sleep(1)
+            books.press(forDuration: 3)
+            let item = app.buttons[name].firstMatch
+            guard item.waitForExistence(timeout: 12) else {
+                shot("o3-메뉴-안-열림")
+                return XCTFail("\(step + 1)번째: 길게 눌러도 메뉴가 안 열림")
+            }
+            if step == 0 { shot("o3-보드-메뉴") }
+            item.tap()
+            let down = step == 1
+            XCTAssertTrue(waitUntil { (design.frame.midY < books.frame.midY) == down }, "\(name): 순서가 그대로임")
+        }
     }
 
     private func sortResources(_ order: String) {
@@ -443,31 +442,29 @@ final class PersonaUsabilityTests: XCTestCase {
         let board = row("브랜드 리뉴얼")
         XCTAssertTrue(board.waitForExistence(timeout: 15))
         sleep(3)
-        func measure(_ when: String) {
+        // The app before this PR has no sorting; there the presses come right away.
+        if app.buttons["Projects 정렬"].firstMatch.exists {
+            app.buttons["Projects 정렬"].firstMatch.tap()
+            app.buttons["이름순"].firstMatch.tap()
+            app.buttons["되돌리기"].firstMatch.tap()
+            sleep(2)
+        }
+        for seconds in [1.2, 3.0] {
             for (place, dx) in [("제목", 0.12), ("빈 곳", 0.55)] {
-                for seconds in [1.2, 3.0] {
-                    var opened = 0
-                    for _ in 0..<3 {
-                        board.coordinate(withNormalizedOffset: CGVector(dx: dx, dy: 0.5)).press(forDuration: seconds)
-                        if app.buttons["이름 변경"].firstMatch.waitForExistence(timeout: 5) {
-                            opened += 1
-                            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.03)).tap()
-                        } else {
-                            showSidebar()
-                        }
-                        sleep(2)
+                var opened = 0
+                for _ in 0..<3 {
+                    board.coordinate(withNormalizedOffset: CGVector(dx: dx, dy: 0.5)).press(forDuration: seconds)
+                    if app.buttons["이름 변경"].firstMatch.waitForExistence(timeout: 5) {
+                        opened += 1
+                        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.03)).tap()
+                    } else {
+                        showSidebar()
                     }
-                    journal.note("\(when), \(place), \(seconds)초: 메뉴 \(opened)/3")
+                    sleep(2)
                 }
+                journal.note("\(place), \(seconds)초: 메뉴 \(opened)/3")
             }
         }
-        measure("정렬 전")
-        guard app.buttons["Projects 정렬"].firstMatch.exists else { return }
-        app.buttons["Projects 정렬"].firstMatch.tap()
-        let byName = app.buttons["이름순"].firstMatch
-        if byName.waitForExistence(timeout: 12) { byName.tap() }
-        sleep(10)
-        measure("정렬 뒤")
     }
 
     /// A board's row in the sidebar.
