@@ -16,7 +16,14 @@ struct MoveSheet: View {
     var body: some View {
         NavigationStack {
             List {
-                ForEach(BoardCategory.allCases) { category in
+                destinationRow(
+                    title: "수집함 (미분류)",
+                    icon: BoardCategory.inbox.symbol,
+                    tint: BoardCategory.inbox.tint,
+                    depth: 0,
+                    isCurrent: board.parent == nil && board.rootCategory == .inbox
+                ) { onMove(.category(.inbox)) }
+                ForEach(BoardCategory.sections) { category in
                     Section {
                         destinationRow(
                             title: "\(category.displayName) 맨 위",

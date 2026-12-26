@@ -43,6 +43,7 @@ for spec in "iPad Pro 13|ipad" "iPhone 1[0-9] Pro$|iphone"; do
     shoot "$udid" "${label}-4-calendar" light -demoDestination calendar
     shoot "$udid" "${label}-5-graph" light -demoDestination graph
     shoot "$udid" "${label}-6-calendar-dark" dark -demoDestination calendar
+    shoot "$udid" "${label}-9-inbox" light -demoDestination inbox
     shoot "$udid" "${label}-7-panel-events" light -demoBoard "이사 준비" -panel.tab events
     shoot "$udid" "${label}-8-panel-detail" light -demoBoard "이사 준비" -demoSelect "부동산 미팅"
   else
@@ -51,6 +52,7 @@ for spec in "iPad Pro 13|ipad" "iPhone 1[0-9] Pro$|iphone"; do
     shoot "$udid" "${label}-3-calendar" light -demoDestination calendar
     shoot "$udid" "${label}-4-board-dark" dark -demoBoard "이사 준비"
     shoot "$udid" "${label}-5-tasks" light -demoDestination tasks
+    shoot "$udid" "${label}-9-inbox" light -demoDestination inbox
     shoot "$udid" "${label}-6-panel-tasks" light -demoBoard "이사 준비" -demoPanel YES -panel.tab tasks
     shoot "$udid" "${label}-7-panel-events-dark" dark -demoBoard "이사 준비" -demoPanel YES -panel.tab events
     shoot "$udid" "${label}-8-panel-detail" light -demoBoard "이사 준비" -demoPanel YES -demoSelect "관리비 정산"

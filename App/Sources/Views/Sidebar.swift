@@ -18,41 +18,36 @@ struct Sidebar: View {
     }
     @Query(filter: openTaskFilter) private var openTasks: [Board]
 
+    private static let inboxFilter: Predicate<Board> = #Predicate<Board> { $0.categoryRaw == "inbox" }
+    @Query(filter: inboxFilter) private var inbox: [Board]
+
     @State private var now = Date.now
+
+    private var unsortedCount: Int { inbox.filter(\.isUnsorted).count }
 
     /// Tasks due today or overdue, outside Archives.
     private var todayCount: Int {
         let query = TaskQuery(dateFilter: .today)
-        return openTasks.filter { query.matches($0, category: $0.category) || TaskQuery.isOverdue($0) && $0.category != .archives }.count
+        return openTasks.filter { query.matches($0, category: $0.category, now: now) || TaskQuery.isOverdue($0, now: now) && $0.category != .archives }.count
     }
 
     private var overdueCount: Int {
-        openTasks.filter { TaskQuery.isOverdue($0) && $0.category != .archives }.count
+        openTasks.filter { TaskQuery.isOverdue($0, now: now) && $0.category != .archives }.count
     }
 
     var body: some View {
         List(selection: $selection) {
             Section {
-                #if os(macOS)
-                ForEach(TaskLens.allCases, id: \.self) { lens in
-                    let count = lens == .completed ? 0 : openTasks.filter {
-                        lens.includes($0, category: $0.category, now: now)
-                    }.count
-                    DestinationRow(title: lens.title, symbol: lens.icon, count: count,
-                                   urgent: lens == .overdue || (lens == .today && overdueCount > 0))
-                        .tag(lens == .all ? Destination.tasks : Destination.smart(lens))
-                }
-                Divider()
-                #else
                 DestinationRow(title: "태스크", symbol: "checklist", count: todayCount, urgent: overdueCount > 0)
                     .tag(Destination.tasks)
-                #endif
+                DestinationRow(title: "수집함", symbol: "tray", count: unsortedCount)
+                    .tag(Destination.inbox)
                 DestinationRow(title: "캘린더", symbol: "calendar")
                     .tag(Destination.calendar)
                 DestinationRow(title: "그래프", symbol: "point.3.connected.trianglepath.dotted")
                     .tag(Destination.graph)
             }
-            ForEach(BoardCategory.allCases) { category in
+            ForEach(BoardCategory.sections) { category in
                 let roots = boards.filter { $0.parent == nil && $0.rootCategory == category }
                 Section {
                     ForEach(roots) { board in
@@ -68,9 +63,7 @@ struct Sidebar: View {
         }
         .tint(Palette.ink)
         .environment(\.defaultMinListRowHeight, metrics.sidebarRowHeight)
-        #if os(macOS)
         .onReceive(Timer.publish(every: 60, on: .main, in: .common).autoconnect()) { now = $0 }
-        #endif
         .listStyle(.sidebar)
         .navigationTitle("보드")
         .toolbar {
@@ -86,7 +79,7 @@ struct Sidebar: View {
             ToolbarItem(placement: .primaryAction) {
                 if DeviceClass.current == .phone {
                     Menu {
-                        ForEach(BoardCategory.allCases) { category in
+                        ForEach(BoardCategory.sections) { category in
                             Button(category.displayName, systemImage: category.symbol) { actions.newBoard(category) }
                         }
                     } label: {

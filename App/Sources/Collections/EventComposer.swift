@@ -27,7 +27,7 @@ struct EventComposer: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: metrics.spacing.l) {
-                    Text("잡무 / 새 일정").typed(.label).foregroundStyle(Palette.ink2)
+                    Text("수집함 / 새 일정").typed(.label).foregroundStyle(Palette.ink2)
                     TextField("일정 제목", text: $title)
                         .accessibilityIdentifier("composer.title")
                         .textFieldStyle(.plain).typed(.title).focused($focused)

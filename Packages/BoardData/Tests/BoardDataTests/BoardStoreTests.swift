@@ -142,10 +142,24 @@ final class BoardStoreTests: XCTestCase {
         XCTAssertEqual(a.children?.count, 0)
     }
 
-    func testCollectionItemsLandInChores() throws {
+    func testCollectionItemsWaitInInboxApartFromChores() throws {
+        let chore = try store.createRoot(title: "분리수거", in: .chores, role: .task)
         let task = try store.createFromCollection(title: "우유 사기", role: .task)
-        XCTAssertEqual(task.category, .chores)
-        XCTAssertEqual(try store.roots(in: .chores).map(\.title), ["우유 사기"])
+        let event = try store.createEvent(title: "치과", start: .now, end: .now, allDay: false)
+        XCTAssertEqual(task.category, .inbox)
+        XCTAssertEqual(event.category, .inbox)
+        XCTAssertEqual(try store.roots(in: .chores).map(\.title), ["분리수거"])
+        XCTAssertEqual(Set(try store.unsorted().map(\.title)), ["우유 사기", "치과"])
+
+        try store.move(task, to: .category(.chores))
+        try store.save()
+        XCTAssertEqual(try store.unsorted().map(\.title), ["치과"])
+        XCTAssertEqual(try store.repairTree(), 0, "neither the inbox nor 잡무 needs repair")
+        XCTAssertEqual(chore.category, .chores)
+
+        try store.move(chore, to: .category(.inbox))
+        store.complete(chore, includingSubtasks: false)
+        XCTAssertEqual(try store.unsorted().map(\.title), ["치과"], "finished tasks need no sorting")
     }
 
     func testCompletionWithSubtasks() throws {
