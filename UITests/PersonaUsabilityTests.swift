@@ -433,6 +433,43 @@ final class PersonaUsabilityTests: XCTestCase {
         sleep(1)
     }
 
+    /// Measures, without failing, how often a long press on a row opens its menu: on the title or the
+    /// empty part, for a short and a long press, before and after sorting.
+    func testMenuPressRate() {
+        journal = Journal(name: isPad ? "ipad-press" : "iphone-press")
+        if isPad { XCUIDevice.shared.orientation = .landscapeLeft }
+        app.launchArguments += ["-demo", "YES"]
+        app.launch()
+        let board = row("브랜드 리뉴얼")
+        XCTAssertTrue(board.waitForExistence(timeout: 15))
+        sleep(3)
+        func measure(_ when: String) {
+            for (place, dx) in [("제목", 0.12), ("빈 곳", 0.55)] {
+                for seconds in [1.2, 3.0] {
+                    var opened = 0
+                    for _ in 0..<3 {
+                        board.coordinate(withNormalizedOffset: CGVector(dx: dx, dy: 0.5)).press(forDuration: seconds)
+                        if app.buttons["이름 변경"].firstMatch.waitForExistence(timeout: 5) {
+                            opened += 1
+                            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.03)).tap()
+                        } else {
+                            showSidebar()
+                        }
+                        sleep(2)
+                    }
+                    journal.note("\(when), \(place), \(seconds)초: 메뉴 \(opened)/3")
+                }
+            }
+        }
+        measure("정렬 전")
+        guard app.buttons["Projects 정렬"].firstMatch.exists else { return }
+        app.buttons["Projects 정렬"].firstMatch.tap()
+        let byName = app.buttons["이름순"].firstMatch
+        if byName.waitForExistence(timeout: 12) { byName.tap() }
+        sleep(10)
+        measure("정렬 뒤")
+    }
+
     /// A board's row in the sidebar.
     private func row(_ title: String) -> XCUIElement {
         app.cells.containing(.staticText, identifier: title).firstMatch

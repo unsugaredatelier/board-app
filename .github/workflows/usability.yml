@@ -33,6 +33,7 @@ jobs:
       fail-fast: false
       matrix:
         device: [iphone, ipad]
+        app: [pr, base]
     steps:
       - uses: actions/checkout@v4
       - name: Select newest stable Xcode
@@ -40,15 +41,24 @@ jobs:
           XCODE=$(ls -d /Applications/Xcode_*.app | grep -vi beta | sort -V | tail -1)
           sudo xcode-select -s "$XCODE"
           xcodebuild -version
+      - name: Temporary, compare with the app before this PR
+        if: matrix.app == 'base'
+        run: |
+          git fetch --depth 1 origin gpt/unified-task-grouping
+          rm -rf App Packages && git checkout FETCH_HEAD -- App Packages
+          ! grep -q arrow.up.arrow.down App/Sources/Views/Sidebar.swift
       - run: ci/generate-project.sh
       - run: scripts/usability.sh ${{ matrix.device }}
         env:
           ONLY_TESTS: ${{ inputs.tests }}
+      - name: Temporary, show the measurements
+        if: always()
+        run: cat usability/*-press/journal.md
       - name: Publish to the usability-shots-${{ matrix.device }} branch
         if: always()
         run: |
           SHA=$(git rev-parse --short HEAD)
-          [ -d usability ] || exit 0
+          [ -d usability ] && [ "${{ matrix.app }}" = pr ] || exit 0
           cd usability
           git init -q -b usability-shots-${{ matrix.device }}
           git config user.name "github-actions"
