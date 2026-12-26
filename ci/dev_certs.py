@@ -5,8 +5,6 @@ until the team reaches its limit. Their private keys vanish with the runner.
 
   dev_certs.py list               types, dates and origin only (logs are public)
   dev_certs.py revoke ID,ID       revokes these, only if they are development ones made by the API
-  dev_certs.py save FILE          remembers the ids there are now
-  dev_certs.py clean FILE         revokes API-made ones that appeared since `save`
 """
 import os, sys, time
 import jwt, requests
@@ -51,12 +49,5 @@ if command == "list":
         print(i, c["certificateType"], "expires", c["expirationDate"][:10], "made by API" if made_by_api(c) else "made by a person")
 elif command == "revoke":
     revoke([i.strip() for i in rest[0].split(",") if i.strip()], certs)
-elif command == "save":
-    with open(rest[0], "w") as f:
-        f.write("\n".join(certs))
-elif command == "clean":
-    with open(rest[0]) as f:
-        before = set(f.read().split())
-    revoke([i for i, c in certs.items() if i not in before and made_by_api(c)], certs)
 else:
     sys.exit(__doc__)

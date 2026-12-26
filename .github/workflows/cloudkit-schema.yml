@@ -107,7 +107,6 @@ jobs:
           PY="$RUNNER_TEMP/venv/bin/python"
           "$PY" ci/dev_certs.py list
           if [ -n "$REVOKE" ]; then "$PY" ci/dev_certs.py revoke "$REVOKE"; fi
-          "$PY" ci/dev_certs.py save "$RUNNER_TEMP/certs-before"
 
       - name: Generate Xcode project
         if: ${{ !inputs.list_only }}
