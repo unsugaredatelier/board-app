@@ -355,6 +355,61 @@ final class PersonaUsabilityTests: XCTestCase {
         shot("a3-목록")
     }
 
+    /// Boards inside an area: sort them, undo, step one down from its menu, and drag it back up.
+    func testSortingBoardsInAnArea() {
+        journal = Journal(name: isPad ? "ipad-order" : "iphone-order")
+        if isPad { XCUIDevice.shared.orientation = .landscapeLeft }
+        app.launchArguments += ["-demo", "YES"]
+        app.launch()
+        let books = row("읽을 책"), design = row("디자인 레퍼런스")
+        XCTAssertTrue(books.waitForExistence(timeout: 10))
+        XCTAssertLessThan(books.frame.midY, design.frame.midY)
+        XCTAssertFalse(app.buttons["Worries 정렬"].firstMatch.exists, "보드가 하나면 정렬 버튼이 없어야 함")
+
+        app.buttons["Resources 정렬"].firstMatch.tap()
+        let byName = app.buttons["이름순"].firstMatch
+        XCTAssertTrue(byName.waitForExistence(timeout: 4))
+        shot("o1-정렬-메뉴")
+        byName.tap()
+        XCTAssertTrue(waitUntil { design.frame.midY < books.frame.midY }, "이름순인데 순서가 그대로임")
+        shot("o2-이름순")
+        app.buttons["되돌리기"].firstMatch.tap()
+        XCTAssertTrue(waitUntil { books.frame.midY < design.frame.midY }, "되돌렸는데 순서가 그대로임")
+
+        books.press(forDuration: 1.2)
+        let down = app.buttons["아래로 옮기기"].firstMatch
+        XCTAssertTrue(down.waitForExistence(timeout: 4))
+        shot("o3-보드-메뉴")
+        down.tap()
+        XCTAssertTrue(waitUntil { design.frame.midY < books.frame.midY }, "아래로 옮겼는데 순서가 그대로임")
+        sleep(1)
+
+        // Onto the top edge of the other row: before it, not inside it.
+        let grip = books.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5))
+        let edge = design.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.12))
+        grip.press(forDuration: 0.8, thenDragTo: edge, withVelocity: .slow, thenHoldForDuration: 0.8)
+        XCTAssertTrue(waitUntil { books.exists && books.frame.midY < design.frame.midY }, "끌어 놓았는데 순서가 그대로임")
+        shot("o4-끌어-옮긴-뒤")
+        XCTAssertEqual(books.frame.minX, design.frame.minX, accuracy: 1, "다른 보드 안으로 들어감")
+
+        // Onto the middle: inside it.
+        books.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5))
+            .press(forDuration: 0.8, thenDragTo: design.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5)), withVelocity: .slow, thenHoldForDuration: 0.8)
+        XCTAssertTrue(app.buttons["디자인 레퍼런스 접기"].firstMatch.waitForExistence(timeout: 4), "가운데에 놓았는데 안으로 안 들어감")
+        shot("o5-안에-넣은-뒤")
+    }
+
+    /// A board's row in the sidebar.
+    private func row(_ title: String) -> XCUIElement {
+        app.cells.containing(.staticText, identifier: title).firstMatch
+    }
+
+    private func waitUntil(_ timeout: TimeInterval = 4, _ condition: () -> Bool) -> Bool {
+        let end = Date().addingTimeInterval(timeout)
+        while Date() < end { if condition() { return true }; usleep(200_000) }
+        return condition()
+    }
+
     /// The inbox holds unsorted things only; filing one under 잡무 takes it out, and undo puts it back.
     func testInboxSorting() {
         journal = Journal(name: isPad ? "ipad-inbox" : "iphone-inbox")

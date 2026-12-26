@@ -21,6 +21,7 @@ struct Sidebar: View {
     private static let inboxFilter: Predicate<Board> = #Predicate<Board> { $0.categoryRaw == "inbox" }
     @Query(filter: inboxFilter) private var inbox: [Board]
 
+    @State private var drag = SidebarDrag()
     @State private var now = Date.now
 
     private var unsortedCount: Int { inbox.filter(\.isUnsorted).count }
@@ -55,10 +56,12 @@ struct Sidebar: View {
                 let roots = boards.filter { $0.parent == nil && $0.rootCategory == category }
                 Section {
                     ForEach(roots) { board in
-                        SidebarNode(board: board, selection: selection, expanded: $expanded, actions: actions)
+                        SidebarNode(board: board, siblings: roots, selection: selection, expanded: $expanded, actions: actions, drag: drag)
                     }
                 } header: {
-                    CategoryHeader(category: category) { actions.newBoard(category) }
+                    CategoryHeader(category: category, sort: roots.count > 1 ? { actions.sort(.category(category), $0) } : nil) {
+                        actions.newBoard(category)
+                    }
                         .dropDestination(for: String.self) { items, _ in
                             actions.drop(items, .category(category))
                         }
@@ -183,6 +186,8 @@ private struct PlainTableSelection: NSViewRepresentable {
 
 private struct CategoryHeader: View {
     let category: BoardCategory
+    /// `nil` when there is nothing to put in order.
+    let sort: ((BoardSort) -> Void)?
     let add: () -> Void
     @State private var hovering = false
     @Environment(\.metrics) private var metrics
@@ -198,9 +203,11 @@ private struct CategoryHeader: View {
                 .foregroundStyle(Palette.ink2)
             Spacer()
             #if !os(iOS)
+            if let sort { sortMenu(sort).opacity(hovering ? 1 : 0.72) }
             addButton.opacity(hovering ? 1 : 0.72)
             #else
-            // Always there, so a finger can add a board (hover only exists with a Pencil or pointer).
+            // Always there, so a finger can reach them (hover only exists with a Pencil or pointer).
+            if let sort { sortMenu(sort) }
             addButton
             #endif
         }
@@ -209,6 +216,26 @@ private struct CategoryHeader: View {
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         .animation(Motion.quick, value: hovering)
+    }
+
+    private func sortMenu(_ sort: @escaping (BoardSort) -> Void) -> some View {
+        let phone = DeviceClass.current == .phone
+        let touch = DeviceClass.current != .mac
+        return Menu {
+            BoardSortButtons(sort: sort)
+        } label: {
+            Image(systemName: "arrow.up.arrow.down")
+                .font(.system(size: phone ? 13 : touch ? 12 : 10, weight: .medium))
+                .foregroundStyle(touch ? Palette.ink2 : Palette.ink3)
+                .frame(width: touch ? 44 : 20, height: DeviceClass.current == .pad ? 44 : 20)
+                .contentShape(Rectangle().inset(by: phone ? -12 : 0))
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("\(category.displayName) 정렬")
+        .accessibilityLabel("\(category.displayName) 정렬")
     }
 
     private var addButton: some View {
@@ -259,10 +286,14 @@ private struct DestinationRow: View {
 /// One board in the sidebar, with its sub-boards nested below.
 struct SidebarNode: View {
     let board: Board
+    /// The boards on its level, itself included, as shown.
+    let siblings: [Board]
     let selection: Destination?
     @Binding var expanded: Set<UUID>
     let actions: BoardActions
+    let drag: SidebarDrag
     var depth = 0
+    @State private var rowHeight: CGFloat = 0
 
     var body: some View {
         let children = board.subBoards
@@ -276,7 +307,7 @@ struct SidebarNode: View {
             }
         if !children.isEmpty, expanded.contains(board.id) {
             ForEach(children) { child in
-                SidebarNode(board: child, selection: selection, expanded: $expanded, actions: actions, depth: depth + 1)
+                SidebarNode(board: child, siblings: children, selection: selection, expanded: $expanded, actions: actions, drag: drag, depth: depth + 1)
             }
         }
         #else
@@ -285,7 +316,7 @@ struct SidebarNode: View {
         } else {
             DisclosureGroup(isExpanded: isExpanded) {
                 ForEach(children) { child in
-                    SidebarNode(board: child, selection: selection, expanded: $expanded, actions: actions)
+                    SidebarNode(board: child, siblings: children, selection: selection, expanded: $expanded, actions: actions, drag: drag)
                 }
             } label: {
                 row
@@ -327,8 +358,8 @@ struct SidebarNode: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .tag(Destination.board(board.id))
             .sidebarSelection(selection == .board(board.id))
-        .contextMenu { BoardMenuItems(board: board, actions: actions) }
-        .draggable(board.id.uuidString) {
+        .contextMenu { BoardMenuItems(board: board, actions: actions, siblings: siblings) }
+        .onDrag { drag.begin(board) } preview: {
             Text(board.displayTitle)
                 .typed(.rowStrong)
                 .foregroundStyle(Palette.ink)
@@ -336,14 +367,122 @@ struct SidebarNode: View {
                 .background(Palette.surface, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Palette.hairlineStrong, lineWidth: 1))
         }
-        .dropDestination(for: String.self) { items, _ in
-            actions.drop(items, .board(board))
-        }
+        // Rows leave a gap between their texts. Reaching into it lets a board be dropped between two others.
+        .padding(.vertical, Self.dropReach)
+        .contentShape(Rectangle())
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { rowHeight = $0 }
+        .overlay { dropMark }
+        .onDrop(of: [.text], delegate: SidebarDropDelegate(
+            drag: drag, board: board, height: rowHeight,
+            opensBelow: expanded.contains(board.id) && !board.subBoards.isEmpty, actions: actions
+        ))
+        .padding(.vertical, -Self.dropReach)
         .swipeActions(edge: .trailing) {
             Button(role: .destructive) { actions.delete(board) } label: { Label("삭제", systemImage: "trash") }
             Button { actions.move(board) } label: { Label("이동", systemImage: "folder") }
                 .tint(Palette.ink2)
         }
+    }
+}
+
+extension SidebarNode {
+    private static var dropReach: CGFloat { DeviceClass.current == .mac ? 5 : 9 }
+
+    /// Where the dragged board would land: a line between two rows, or a frame around the board it goes into.
+    @ViewBuilder
+    private var dropMark: some View {
+        if drag.target?.board == board.id {
+            switch drag.target?.spot {
+            case .before: dropLine.frame(maxHeight: .infinity, alignment: .top)
+            case .after: dropLine.frame(maxHeight: .infinity, alignment: .bottom)
+            default:
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .strokeBorder(Palette.accent, lineWidth: 1.5)
+                    .padding(.horizontal, -6)
+                    .allowsHitTesting(false)
+            }
+        }
+    }
+
+    private var dropLine: some View {
+        Capsule().fill(Palette.accent).frame(height: 2).allowsHitTesting(false)
+    }
+}
+
+/// The board being dragged in the sidebar and where it would land.
+@Observable
+final class SidebarDrag {
+    enum Spot { case before, inside, after }
+    struct Target: Equatable {
+        let board: UUID
+        let spot: Spot
+    }
+
+    @ObservationIgnored fileprivate var dragged: UUID?
+    fileprivate(set) var target: Target?
+
+    func begin(_ board: Board) -> NSItemProvider {
+        dragged = board.id
+        target = nil
+        return NSItemProvider(object: board.id.uuidString as NSString)
+    }
+}
+
+/// A sidebar board dropped on a row's upper or lower third goes next to it, in the middle inside it.
+/// Anything else dragged here (from the inbox) always goes inside.
+private struct SidebarDropDelegate: DropDelegate {
+    let drag: SidebarDrag
+    let board: Board
+    let height: CGFloat
+    /// Its sub-boards are listed right below, so "after it" can't be shown there.
+    let opensBelow: Bool
+    let actions: BoardActions
+
+    func dropEntered(info: DropInfo) { follow(info) }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        follow(info)
+        return DropProposal(operation: .move)
+    }
+
+    func dropExited(info: DropInfo) {
+        // The next row may already have taken over.
+        if drag.target?.board == board.id { drag.target = nil }
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        // Land where the mark is: on iPad the location given at the drop itself can be off.
+        let spot = drag.target?.board == board.id ? drag.target!.spot : spot(info)
+        let dragged = drag.dragged
+        drag.dragged = nil
+        drag.target = nil
+        guard let provider = info.itemProviders(for: [.text]).first else { return false }
+        _ = provider.loadObject(ofClass: NSString.self) { text, _ in
+            guard let id = text as? String else { return }
+            Task { @MainActor in
+                // An abandoned sidebar drag leaves its id behind, so what was really dropped decides.
+                let own = id == dragged?.uuidString
+                if own, id == board.id.uuidString { return }
+                switch own ? spot : .inside {
+                case .before: _ = actions.place([id], .before, board)
+                case .after: _ = actions.place([id], .after, board)
+                case .inside: _ = actions.drop([id], .board(board))
+                }
+            }
+        }
+        return true
+    }
+
+    private func follow(_ info: DropInfo) {
+        let next = drag.dragged == board.id ? nil : SidebarDrag.Target(board: board.id, spot: spot(info))
+        if drag.target != next { drag.target = next }
+    }
+
+    private func spot(_ info: DropInfo) -> SidebarDrag.Spot {
+        guard drag.dragged != nil, height > 0 else { return .inside }
+        if info.location.y < height / 3 { return .before }
+        if info.location.y > height * 2 / 3, !opensBelow { return .after }
+        return .inside
     }
 }
 
