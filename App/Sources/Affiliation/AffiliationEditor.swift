@@ -5,13 +5,16 @@ import BoardData
 
 /// Names of the affiliations, and every top-level board with its own, all on one page.
 struct AffiliationEditor: View {
+    // Typed on their own: inside the macro the compiler gives up on them.
+    private static let plainBoards: Predicate<Board> = #Predicate { $0.roleRaw == "board" }
+    private static let boardOrder: [SortDescriptor<Board>] = [SortDescriptor(\Board.sortIndex), SortDescriptor(\Board.createdAt)]
+
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
     @Environment(\.metrics) private var metrics
     @AffiliationLens private var lens
     @Query(sort: [SortDescriptor(\Affiliation.sortIndex), SortDescriptor(\Affiliation.createdAt)]) private var records: [Affiliation]
-    @Query(filter: #Predicate<Board> { $0.roleRaw == "board" }, sort: [SortDescriptor(\Board.sortIndex), SortDescriptor(\Board.createdAt)])
-    private var boards: [Board]
+    @Query(filter: plainBoards, sort: boardOrder) private var boards: [Board]
     /// Boards that had none when the page opened. They stay on top while they are being decided.
     @State private var undecided: Set<UUID> = []
     @State private var deleting: Affiliation?
