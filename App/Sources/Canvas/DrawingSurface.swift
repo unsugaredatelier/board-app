@@ -4,6 +4,7 @@ import BoardData
 
 #if os(iOS)
 import UIKit
+import UIKit.UIGestureRecognizerSubclass
 
 /// The scrolling, zooming base of the canvas, with PencilKit ink.
 /// Pencil writes; fingers scroll and zoom. Both work at the same time.
@@ -14,6 +15,8 @@ struct DrawingSurface: UIViewRepresentable {
     /// being edited. iPad: Pencil writes either way, the palette only picks the tool. iPhone has
     /// no Pencil, so a finger writes only while this is on; two fingers still pan and zoom.
     let isActive: Bool
+    /// What a finger at a point (screen coordinates of the canvas) would grab.
+    var grip: (CGPoint) -> CanvasGrip = { _ in .none }
     /// A finger tap on empty canvas.
     var onBackgroundTap: () -> Void = {}
 
@@ -61,6 +64,7 @@ struct DrawingSurface: UIViewRepresentable {
     func updateUIView(_ canvas: PKCanvasView, context: Context) {
         let coordinator = context.coordinator
         coordinator.onBackgroundTap = onBackgroundTap
+        (canvas as? LayoutReportingCanvas)?.grip = grip
         coordinator.reloadIfChangedRemotely()
 
         _ = viewport.centerRequest // observe it
@@ -240,9 +244,25 @@ struct DrawingSurface: UIViewRepresentable {
             }
         }
 
-        func scrollViewWillBeginDragging(_ scrollView: UIScrollView) { settling = nil; viewport.userMoved = true }
+        func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+            settling = nil
+            viewport.userMoved = true
+            viewport.isNavigating = true
+        }
+        func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) { endNavigating(scrollView) }
+        func scrollViewDidEndZooming(_ scrollView: UIScrollView, with view: UIView?, atScale scale: CGFloat) { endNavigating(scrollView) }
+
+        /// Pinching usually scrolls too: wait until both are over.
+        private func endNavigating(_ scrollView: UIScrollView) {
+            let running: [UIGestureRecognizer.State] = [.began, .changed]
+            let pinching = scrollView.pinchGestureRecognizer.map { running.contains($0.state) } ?? false
+            if !pinching, !running.contains(scrollView.panGestureRecognizer.state) { viewport.endNavigating() }
+        }
         func scrollViewWillBeginZooming(_ scrollView: UIScrollView, with view: UIView?) {
             if !isApplying { settling = nil; viewport.userMoved = true }
+            if let pinch = scrollView.pinchGestureRecognizer, pinch.state == .began || pinch.state == .changed {
+                viewport.isNavigating = true
+            }
         }
 
         func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
@@ -323,12 +343,103 @@ enum InkMerge {
     }
 }
 
+/// The canvas, scrolling and zooming also when a gesture starts on a card.
+///
+/// Cards are drawn over the canvas, not inside it, so their touches never reach the scroll view.
+/// While on screen, its own pan and pinch recognizers therefore sit on the view that holds both,
+/// which keeps the system's scrolling feel, and `gestureRecognizerShouldBegin` picks the gestures
+/// that belong to the board.
 final class LayoutReportingCanvas: PKCanvasView {
     var onLayout: (() -> Void)?
+    var grip: (CGPoint) -> CanvasGrip = { _ in .none }
+    private let touchDown = TouchDownObserver()
 
     override func layoutSubviews() {
         super.layoutSubviews()
         onLayout?()
+    }
+
+    private var navigation: [UIGestureRecognizer] {
+        [panGestureRecognizer, pinchGestureRecognizer].compactMap { $0 }
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        guard window != nil, let host = hostView else { return }
+        touchDown.onTouch = { [weak self] in self?.stopGliding() }
+        host.addGestureRecognizer(touchDown)
+        // Adding a recognizer to a view takes it off the one it was on.
+        navigation.forEach(host.addGestureRecognizer)
+    }
+
+    /// Hand the recognizers back, or the next board opened in the same view would inherit them.
+    override func willMove(toWindow newWindow: UIWindow?) {
+        super.willMove(toWindow: newWindow)
+        guard newWindow == nil else { return }
+        touchDown.view?.removeGestureRecognizer(touchDown)
+        for recognizer in navigation where recognizer.view !== self { addGestureRecognizer(recognizer) }
+    }
+
+    /// The view of the screen this canvas is part of; it holds the cards as well.
+    private var hostView: UIView? {
+        var responder = next
+        while let current = responder {
+            if let controller = current as? UIViewController { return controller.view }
+            responder = current.next
+        }
+        return nil
+    }
+
+    /// Touching a card stops a fling, the way touching the canvas itself does.
+    private func stopGliding() {
+        if isDecelerating { setContentOffset(contentOffset, animated: false) }
+    }
+
+    override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        guard navigation.contains(gestureRecognizer), let host = gestureRecognizer.view, host !== self else {
+            return super.gestureRecognizerShouldBegin(gestureRecognizer)
+        }
+        // A trackpad or wheel scroll has no touches: go by where the pointer is.
+        let fingers = gestureRecognizer.numberOfTouches
+        let point = fingers == 0 ? gestureRecognizer.location(in: host) : touchDown.point
+        let touched = fingers == 0 ? host.hitTest(point, with: nil) : touchDown.touched
+        if touched?.isDescendant(of: self) != true {
+            // Bars, lists and panels over the board keep their own gestures.
+            var view = touched
+            while let current = view, current !== host {
+                if current is UIScrollView { return false }
+                view = current.superview
+            }
+            let inCanvas = convert(point, from: host)
+            switch grip(CGPoint(x: inCanvas.x - bounds.minX, y: inCanvas.y - bounds.minY)) {
+            case .none: return false
+            case .card: break
+            case .selected: if fingers == 1 { return false }
+            }
+        }
+        return super.gestureRecognizerShouldBegin(gestureRecognizer)
+    }
+}
+
+/// Notes where the first finger lands and never recognizes anything, so it gets in nobody's way.
+private final class TouchDownObserver: UIGestureRecognizer {
+    private(set) var point: CGPoint = .zero
+    private(set) weak var touched: UIView?
+    var onTouch: () -> Void = {}
+
+    init() {
+        super.init(target: nil, action: nil)
+        cancelsTouchesInView = false
+        delaysTouchesEnded = false
+    }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        if let touch = touches.first {
+            point = touch.location(in: view)
+            touched = touch.view
+            onTouch()
+        }
+        state = .failed
     }
 }
 
@@ -354,6 +465,8 @@ struct DrawingSurface: NSViewRepresentable {
     let board: Board
     let viewport: CanvasViewport
     let isActive: Bool
+    /// What a finger at a point (screen coordinates of the canvas) would grab.
+    var grip: (CGPoint) -> CanvasGrip = { _ in .none }
     var onBackgroundTap: () -> Void = {}
 
     func makeCoordinator() -> Coordinator { Coordinator(viewport: viewport) }

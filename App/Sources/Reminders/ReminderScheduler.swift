@@ -1,12 +1,14 @@
 import Foundation
 import SwiftData
 import CoreData
+import EventKit
 import UserNotifications
 import Observation
 import BoardCore
 import BoardData
 #if os(iOS)
 import UIKit
+import BackgroundTasks
 #else
 import AppKit
 #endif
@@ -17,6 +19,8 @@ import AppKit
 /// Every notification id is derived from the board and the ring time, so planning again after a
 /// local edit or a sync import replaces notifications instead of adding duplicates, and alarms
 /// that no longer apply (completed, deleted, date moved) are withdrawn.
+///
+/// On iPhone it also keeps the coming mornings' 07:00 summaries planned (`DailyDigestPlanner`).
 @MainActor
 @Observable
 final class ReminderScheduler: NSObject {
@@ -26,6 +30,12 @@ final class ReminderScheduler: NSObject {
     private(set) var authorization: UNAuthorizationStatus = .notDetermined
     /// A board to open because its notification was tapped. The window that shows it clears it.
     var openRequest: UUID?
+    /// The morning summary was tapped: show the calendar. The window that does so clears it.
+    var openCalendarRequest = false
+
+    /// The summary comes to the iPhone only, so three devices don't all ring at 07:00.
+    static var sendsDailyDigest: Bool { DeviceClass.current == .phone }
+    static let refreshTaskID = "com.unsugaredatelier.boardapp.refresh"
 
     static let snoozePrefix = "snooze."
     static let snoozeMinutes = 10
@@ -33,6 +43,7 @@ final class ReminderScheduler: NSObject {
     @ObservationIgnored private var container: ModelContainer?
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
     @ObservationIgnored private var pendingRun: Task<Void, Never>?
+    @ObservationIgnored private lazy var externalCalendar = ExternalCalendar()
     private var center: UNUserNotificationCenter { .current() }
 
     private enum ID {
@@ -66,8 +77,42 @@ final class ReminderScheduler: NSObject {
                   event.type == .import, event.endDate != nil, event.succeeded else { return }
             MainActor.assumeIsolated { self?.setNeedsReschedule() }
         })
+        if Self.sendsDailyDigest {
+            // Outside events are part of the summary.
+            observers.append(NotificationCenter.default.addObserver(forName: .EKEventStoreChanged, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.setNeedsReschedule() }
+            })
+        }
         setNeedsReschedule(after: .zero)
     }
+
+    /// The app came to the front: permission may have changed in Settings, alarms may have passed.
+    /// The iPhone asks for permission here, because its summary doesn't wait for a first alarm.
+    func appBecameActive() {
+        guard container != nil else { return }
+        if Self.sendsDailyDigest {
+            Task { await requestAuthorizationIfNeeded() }
+        } else {
+            setNeedsReschedule()
+        }
+    }
+
+    #if os(iOS)
+    /// Asks iOS to run the app briefly later on. iOS decides when, and may not do it at all.
+    func scheduleBackgroundRefresh() {
+        guard container != nil, Self.sendsDailyDigest else { return }
+        let request = BGAppRefreshTaskRequest(identifier: Self.refreshTaskID)
+        request.earliestBeginDate = Date().addingTimeInterval(4 * 3600)
+        try? BGTaskScheduler.shared.submit(request)
+    }
+
+    /// Launching is enough for iCloud to import; give it a moment, then plan with what arrived.
+    func backgroundRefresh() async {
+        scheduleBackgroundRefresh()
+        try? await Task.sleep(for: .seconds(20))
+        await reschedule()
+    }
+    #endif
 
     /// Plans again shortly; bursts of saves collapse into one run.
     func setNeedsReschedule(after delay: Duration = .milliseconds(600)) {
@@ -125,7 +170,13 @@ final class ReminderScheduler: NSObject {
         guard let container else { return }
         let store = BoardStore(context: container.mainContext)
         let boards = (try? store.scheduleBoards()) ?? []
-        let plan = ReminderPlanner.plan(boards.filter { $0.remindersData != nil })
+        let digests = Self.sendsDailyDigest ? digestPlan(boards) : []
+        // iOS keeps 64 waiting notifications per app; the summaries take their share.
+        let plan = ReminderPlanner.plan(boards.filter { $0.remindersData != nil },
+                                        limit: ReminderPlanner.defaultLimit - max(0, digests.count - 4))
+        var requests: [(id: String, fireDate: Date, content: UNMutableNotificationContent)] = []
+        for reminder in plan { requests.append((reminder.identifier, reminder.fireDate, Self.content(for: reminder))) }
+        for digest in digests { requests.append((digest.identifier, digest.fireDate, Self.content(for: digest))) }
 
         let status = await center.notificationSettings().authorizationStatus
         authorization = status
@@ -140,31 +191,61 @@ final class ReminderScheduler: NSObject {
         let staleSnoozes = pending.map(\.identifier).filter { id in
             id.hasPrefix(Self.snoozePrefix) && (Self.boardID(in: id).map { !live.contains($0) } ?? true)
         }
-        let ours = pending.filter { $0.identifier.hasPrefix(ReminderPlanner.prefix) }
+        let ours = pending.filter {
+            $0.identifier.hasPrefix(ReminderPlanner.prefix) || $0.identifier.hasPrefix(DailyDigestPlanner.prefix)
+        }
 
         guard Self.allows(status) else {
             center.removePendingNotificationRequests(withIdentifiers: ours.map(\.identifier) + staleSnoozes)
             return
         }
 
-        let wanted = Dictionary(plan.map { ($0.identifier, $0) }, uniquingKeysWith: { first, _ in first })
-        let outdated = ours.map(\.identifier).filter { wanted[$0] == nil }
+        let wanted = Set(requests.map(\.id))
+        let outdated = ours.map(\.identifier).filter { !wanted.contains($0) }
         center.removePendingNotificationRequests(withIdentifiers: outdated + staleSnoozes)
 
         let existing = Dictionary(ours.map { ($0.identifier, $0.content) }, uniquingKeysWith: { first, _ in first })
-        for reminder in plan {
-            let content = Self.content(for: reminder)
+        for (identifier, fireDate, content) in requests {
             // Same id + same text = already waiting; skip so nothing is rescheduled needlessly.
-            if let current = existing[reminder.identifier], current.title == content.title, current.body == content.body { continue }
-            let parts = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute, .second], from: reminder.fireDate)
+            if let current = existing[identifier], current.title == content.title, current.body == content.body { continue }
+            let parts = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute, .second], from: fireDate)
             let request = UNNotificationRequest(
-                identifier: reminder.identifier,
+                identifier: identifier,
                 content: content,
                 trigger: UNCalendarNotificationTrigger(dateMatching: parts, repeats: false)
             )
             try? await center.add(request)
         }
     }
+
+    private func digestPlan(_ boards: [Board], now: Date = .now) -> [DailyDigest] {
+        let active = boards.filter { $0.category?.isHiddenByDefault != true }
+        var outside: [DigestEvent] = []
+        // The device's calendars count when the calendar screen shows them.
+        if UserDefaults.standard.bool(forKey: "calendar.showExternal"),
+           let end = Calendar.current.date(byAdding: .day, value: DailyDigestPlanner.daysAhead + 1, to: now) {
+            externalCalendar.refresh()
+            let imported = Set(boards.compactMap(\.externalEventID))
+            outside = externalCalendar.events(in: DateInterval(start: Calendar.current.startOfDay(for: now), end: end))
+                .filter { !imported.contains($0.id) }
+                .map { DigestEvent(title: $0.title, start: $0.start, end: $0.end, isAllDay: $0.isAllDay) }
+        }
+        return DailyDigestPlanner.plan(active, external: outside, now: now) {
+            $0.formatted(date: .omitted, time: .shortened)
+        }
+    }
+
+    #if DEBUG
+    /// Rings today's summary for the given store in a few seconds (UI tests only).
+    func previewDigest(container: ModelContainer) async {
+        center.delegate = self
+        let boards = (try? BoardStore(context: container.mainContext).scheduleBoards()) ?? []
+        // Planned from midnight, so the first summary is today's.
+        guard let digest = digestPlan(boards, now: Calendar.current.startOfDay(for: .now)).first else { return }
+        try? await center.add(UNNotificationRequest(identifier: digest.identifier, content: Self.content(for: digest),
+                                                    trigger: UNTimeIntervalNotificationTrigger(timeInterval: 3, repeats: false)))
+    }
+    #endif
 
     /// The board id inside one of this app's notification ids (an alarm or a snooze).
     static func boardID(in identifier: String) -> UUID? {
@@ -181,6 +262,15 @@ final class ReminderScheduler: NSObject {
         content.categoryIdentifier = reminder.role == .task ? ID.taskCategory : ID.eventCategory
         content.threadIdentifier = reminder.boardID.uuidString
         content.userInfo = [ID.boardKey: reminder.boardID.uuidString]
+        return content
+    }
+
+    private static func content(for digest: DailyDigest) -> UNMutableNotificationContent {
+        let content = UNMutableNotificationContent()
+        content.title = digest.title
+        content.body = digest.body
+        content.sound = .default
+        content.threadIdentifier = DailyDigestPlanner.prefix
         return content
     }
 
@@ -230,18 +320,31 @@ final class ReminderScheduler: NSObject {
 }
 
 extension ReminderScheduler: UNUserNotificationCenterDelegate {
+    // Completion handlers, not the async versions: those call back to UIKit from a background
+    // thread, which crashes the app when a notification is tapped.
+
     /// Alarms show as banners even while the app is open.
-    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
-        [.banner, .list, .sound]
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+                                            withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        completionHandler([.banner, .list, .sound])
     }
 
-    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+                                            withCompletionHandler completionHandler: @escaping () -> Void) {
+        let identifier = response.notification.request.identifier
         let content = response.notification.request.content
         let boardID = (content.userInfo["boardID"] as? String).flatMap(UUID.init(uuidString:))
-            ?? Self.boardIDFromRequest(response.notification.request.identifier)
+            ?? Self.boardIDFromRequest(identifier)
         let action = response.actionIdentifier
         let title = content.title, body = content.body, category = content.categoryIdentifier
-        await handle(action: action, boardID: boardID, title: title, body: body, category: category)
+        Task { @MainActor in
+            if identifier.hasPrefix(DailyDigestPlanner.prefix) {
+                if action == UNNotificationDefaultActionIdentifier { self.openCalendarRequest = true }
+            } else {
+                await self.handle(action: action, boardID: boardID, title: title, body: body, category: category)
+            }
+            completionHandler()
+        }
     }
 
     nonisolated private static func boardIDFromRequest(_ identifier: String) -> UUID? {

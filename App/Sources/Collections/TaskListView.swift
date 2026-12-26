@@ -3,7 +3,38 @@ import SwiftData
 import BoardCore
 import BoardData
 
-/// Every task from every board, kept in its board tree (category › board › sub-board › task).
+/// Keep both choices visible even when the list is empty.
+struct TaskGroupingPicker: View {
+    @Binding var byBoard: Bool
+
+    var body: some View {
+        Picker("묶어 보기", selection: $byBoard) {
+            Text("날짜별").tag(false)
+            Text("보드별").tag(true)
+        }
+        .labelsHidden()
+        .pickerStyle(.segmented)
+        .accessibilityIdentifier("tasks.grouping")
+    }
+}
+
+/// Which due dates to show; the same four choices on every device.
+struct TaskPeriodPicker: View {
+    @Binding var filter: TaskDateFilter
+
+    var body: some View {
+        Picker("기간", selection: $filter) {
+            Text("전체").tag(TaskDateFilter.all)
+            Text("오늘").tag(TaskDateFilter.today)
+            Text("이번 주").tag(TaskDateFilter.thisWeek)
+            Text("기한 지남").tag(TaskDateFilter.overdue)
+        }
+        .labelsHidden()
+        .pickerStyle(.segmented)
+        .accessibilityIdentifier("tasks.period")
+    }
+}
+
 struct TaskListView: View {
     let actions: BoardActions
 
@@ -14,6 +45,7 @@ struct TaskListView: View {
     @AppStorage("tasks.filter") private var filter: TaskDateFilter = .all
     @AppStorage("tasks.hideCompleted") private var hideCompleted = true
     @AppStorage("tasks.includeArchives") private var includeArchives = false
+    @State private var byBoard = false
     @State private var selection: UUID?
     @State private var quickText = ""
     @State private var pendingQuick = false
@@ -25,31 +57,32 @@ struct TaskListView: View {
     private var query: TaskQuery { TaskQuery(dateFilter: filter, hideCompleted: hideCompleted, includeArchives: includeArchives) }
 
     var body: some View {
-        let rows = flattenedRows()
+        let now = Date.now
+        let rows = byBoard ? flattenedRows(now: now) : []
+        let dates = byBoard ? [] : dateSections(now: now)
         List(selection: $selection) {
             quickAdd
                 .listRowInsets(EdgeInsets())
                 .listRowSeparator(.hidden)
                 .listRowBackground(Color.clear)
-            if rows.isEmpty {
+            if rows.isEmpty && dates.isEmpty {
                 EmptyNote(title: emptyTitle, message: "보드 캔버스나 위 칸에서 태스크를 만들 수 있어요.")
                     .listRowInsets(EdgeInsets())
                     .listRowSeparator(.hidden)
                     .listRowBackground(Color.clear)
             }
-            ForEach(BoardCategory.allCases) { category in
-                let categoryRows = rows.filter { $0.category == category }
-                if !categoryRows.isEmpty {
+            if byBoard {
+                boardSections(rows)
+            } else {
+                ForEach(dates) { group in
                     Section {
-                        SectionLabel(text: category.displayName, index: category.index,
-                                     trailing: "\(categoryRows.filter { $0.board.role == .task }.count)")
-                            .padding(.top, metrics.spacing.xl)
-                            .padding(.bottom, metrics.spacing.xs)
+                        SectionLabel(text: group.title, trailing: String(group.tasks.count))
+                            .padding(.top, metrics.spacing.l)
                             .listRowInsets(rowInsets)
                             .listRowSeparator(.hidden)
                             .listRowBackground(Color.clear)
-                        ForEach(lines(categoryRows)) { line in
-                            lineView(line)
+                        ForEach(group.tasks) { task in
+                            lineView(Line(id: task.id, kind: .task(task), indent: 0))
                         }
                     }
                     .listSectionSeparator(.hidden)
@@ -135,14 +168,9 @@ struct TaskListView: View {
                     summary
                 }
             }
-            Picker("기간", selection: $filter) {
-                Text("전체").tag(TaskDateFilter.all)
-                Text("오늘").tag(TaskDateFilter.today)
-                Text("이번 주").tag(TaskDateFilter.thisWeek)
-                Text("기한 지남").tag(TaskDateFilter.overdue)
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
+            TaskGroupingPicker(byBoard: $byBoard)
+                .frame(maxWidth: 240, alignment: .leading)
+            TaskPeriodPicker(filter: $filter)
             .frame(maxWidth: 480, alignment: .leading)
         }
         .padding(.horizontal, metrics.margin)
@@ -188,6 +216,55 @@ struct TaskListView: View {
 
     // MARK: Rows
 
+    @ViewBuilder private func boardSections(_ rows: [Row]) -> some View {
+        ForEach(BoardCategory.allCases) { category in
+            let categoryRows = rows.filter { $0.category == category }
+            if !categoryRows.isEmpty {
+                Section {
+                    SectionLabel(text: category.displayName, index: category == .inbox ? nil : category.index,
+                                 trailing: "\(categoryRows.filter { $0.board.role == .task }.count)")
+                        .padding(.top, metrics.spacing.xl)
+                        .padding(.bottom, metrics.spacing.xs)
+                        .listRowInsets(rowInsets)
+                        .listRowSeparator(.hidden)
+                        .listRowBackground(Color.clear)
+                    ForEach(lines(categoryRows)) { line in
+                        lineView(line)
+                    }
+                }
+                .listSectionSeparator(.hidden)
+            }
+        }
+    }
+
+    private struct DayGroup: Identifiable {
+        let id: Date?
+        let title: String
+        let tasks: [Board]
+    }
+
+    private func dateSections(now: Date) -> [DayGroup] {
+        let calendar = Calendar.current
+        let matches = boards.filter {
+            $0.role == .task && query.matches($0, category: $0.category, now: now)
+        }
+        let groups = Dictionary(grouping: matches) { task in
+            task.dueDate.map { calendar.startOfDay(for: $0) }
+        }
+        return groups.keys.sorted { ($0 ?? .distantFuture) < ($1 ?? .distantFuture) }.map { day in
+            let title: String
+            if let day {
+                if calendar.isDate(day, inSameDayAs: now) { title = "오늘" }
+                else if calendar.isDateInTomorrow(day) { title = "내일" }
+                else { title = day.formatted(.dateTime.year().month().day().weekday()) }
+            } else { title = "날짜 없음" }
+            let tasks = (groups[day] ?? []).sorted {
+                ($0.dueDate ?? .distantFuture) < ($1.dueDate ?? .distantFuture)
+            }
+            return DayGroup(id: day, title: title, tasks: tasks)
+        }
+    }
+
     struct Row: Identifiable {
         let board: Board
         let depth: Int
@@ -196,8 +273,7 @@ struct TaskListView: View {
     }
 
     /// Board tree pruned to matching tasks, flattened with depth for indentation.
-    private func flattenedRows() -> [Row] {
-        let now = Date()
+    private func flattenedRows(now: Date) -> [Row] {
         var rows: [Row] = []
         for category in BoardCategory.allCases {
             let roots = boards.filter { $0.parent == nil && $0.rootCategory == category }
@@ -294,7 +370,7 @@ struct TaskListView: View {
         Button("삭제", systemImage: "trash", role: .destructive) { actions.delete(task) }
     }
 
-    /// New tasks from here go to 잡무 (every record lives in some board).
+    /// New tasks from here wait unsorted in the inbox.
     private var quickAdd: some View {
         HStack(spacing: metrics.spacing.m) {
             Image(systemName: "plus")
@@ -302,7 +378,7 @@ struct TaskListView: View {
                 .foregroundStyle(Palette.ink3)
                 .frame(width: metrics.minHitTarget)
                 .accessibilityHidden(true)
-            TextField("잡무에 태스크 추가", text: $quickText)
+            TextField("수집함에 태스크 추가", text: $quickText)
                 .textFieldStyle(.plain)
                 .typed(.row)
                 .foregroundStyle(Palette.ink)

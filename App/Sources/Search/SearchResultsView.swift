@@ -102,7 +102,7 @@ struct SearchResultsView: View {
     }
 
     private func searchable(_ item: CanvasItem) -> String {
-        [item.text, item.markdown, item.fileName ?? "", item.urlString ?? ""].joined(separator: "\n")
+        [item.text, item.markdown, item.fileName ?? "", item.kind == .link ? item.urlString ?? "" : ""].joined(separator: "\n")
     }
 
     /// The line containing the match, shortened around it.

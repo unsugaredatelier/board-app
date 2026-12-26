@@ -255,7 +255,7 @@ private struct ImageContent: View {
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 4 * s, style: .continuous)
         Group {
-            if let image = ThumbnailCache.shared.image(for: item) {
+            if let image = ThumbnailCache.shared.image(for: item, longSide: max(item.width, item.height) * s * displayScale) {
                 Image(platformImage: image)
                     .resizable()
                     .scaledToFill()
@@ -556,14 +556,17 @@ final class ThumbnailCache {
     static let shared = ThumbnailCache()
     private let cache = NSCache<NSString, PlatformImage>()
 
-    init() { cache.countLimit = 200 }
+    init() { cache.totalCostLimit = 400_000_000 }
 
-    func image(for item: CanvasItem) -> PlatformImage? {
+    /// `longSide`: pixels the picture covers on screen. A picture enlarged past the usual copy
+    /// gets a sharper one.
+    func image(for item: CanvasItem, longSide: CGFloat = 0) -> PlatformImage? {
         guard let data = item.assetData else { return nil }
-        let key = "\(item.id.uuidString)-\(data.count)" as NSString
+        let maxPixel = longSide > 1600 ? 4096 : 1600
+        let key = "\(item.id.uuidString)-\(data.count)-\(maxPixel)" as NSString
         if let hit = cache.object(forKey: key) { return hit }
-        guard let image = Self.downsample(data, maxPixel: 1600) else { return nil }
-        cache.setObject(image, forKey: key)
+        guard let image = Self.downsample(data, maxPixel: maxPixel) else { return nil }
+        cache.setObject(image, forKey: key, cost: Int(image.size.width * image.size.height) * 4)
         return image
     }
 

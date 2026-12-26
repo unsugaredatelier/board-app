@@ -1,7 +1,9 @@
 import Foundation
 
-/// The six fixed top-level categories. Every board tree hangs off exactly one of them.
+/// Where a board tree hangs. Six fixed areas, plus the inbox for whatever has no area yet.
 public enum BoardCategory: String, CaseIterable, Codable, Sendable, Identifiable {
+    /// Not an area: things nobody has sorted yet. Leaving it means moving to an area or a board.
+    case inbox
     case projects
     case areas
     case resources
@@ -13,6 +15,7 @@ public enum BoardCategory: String, CaseIterable, Codable, Sendable, Identifiable
 
     public var displayName: String {
         switch self {
+        case .inbox: "수집함"
         case .projects: "Projects"
         case .areas: "Areas"
         case .resources: "Resources"
@@ -25,9 +28,8 @@ public enum BoardCategory: String, CaseIterable, Codable, Sendable, Identifiable
     /// Archived trees are hidden from the task list, calendar and graph unless a filter turns them on.
     public var isHiddenByDefault: Bool { self == .archives }
 
-    /// Where tasks and events created directly in the task list or calendar are stored.
-    /// Rule: every record lives inside some board.
-    public static let inbox: BoardCategory = .chores
+    /// The six areas a person files things under, in sidebar order. The inbox is not one of them.
+    public static let sections: [BoardCategory] = allCases.filter { $0 != .inbox }
 }
 
 /// What a board carries besides its canvas.

@@ -7,15 +7,7 @@ import BoardData
 /// What the main area shows.
 enum Destination: Hashable {
     case tasks
-    case smart(TaskLens)
-
-    var taskLens: TaskLens? {
-        switch self {
-        case .tasks: .all
-        case .smart(let lens): lens
-        default: nil
-        }
-    }
+    case inbox
     case calendar
     case graph
     case board(UUID)
@@ -123,6 +115,9 @@ struct BoardCommands: Commands {
                 .disabled(actions == nil)
             Button("그래프") { actions?.show(.graph) }
                 .keyboardShortcut("3")
+                .disabled(actions == nil)
+            Button("수집함") { actions?.show(.inbox) }
+                .keyboardShortcut("4")
                 .disabled(actions == nil)
             #if os(iOS)
             // No ⌃⌘S here: the system's own sidebar command already owns it, and two key commands

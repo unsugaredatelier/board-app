@@ -9,6 +9,11 @@ public protocol ScheduleAttributes {
     var hasDueTime: Bool { get }
     var startDate: Date? { get }
     var endDate: Date? { get }
+    var recurrence: Recurrence? { get }
+}
+
+public extension ScheduleAttributes {
+    var recurrence: Recurrence? { nil }
 }
 
 public enum TaskDateFilter: String, CaseIterable, Codable, Sendable {

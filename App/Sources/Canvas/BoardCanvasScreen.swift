@@ -4,6 +4,7 @@ import BoardCore
 import BoardData
 import UniformTypeIdentifiers
 import PencilKit
+import PhotosUI
 
 /// A board: infinite canvas with ink, cards and arrows, plus the "미배치" tray.
 struct BoardCanvasScreen: View {
@@ -17,18 +18,29 @@ struct BoardCanvasScreen: View {
 
     @State private var viewport = CanvasViewport()
     @State private var selection: UUID?
+    /// Tells a second, separate tap on a selected card from the second half of a double tap.
+    @State private var selectedAt = Date.distantPast
     @State private var editing: UUID?
     @State private var connectingFrom: UUID?
     @State private var documentItem: CanvasItem?
     @State private var linkItem: CanvasItem?
     @State private var linkTitle = ""
     @State private var linkURL = ""
-    @State private var importKind: CanvasItemKind?
+    /// What the file importer is picking. Kept apart from `importing`: SwiftUI turns the
+    /// presentation off before it hands over the files.
+    @State private var importKind: CanvasItemKind = .file
+    @State private var importing = false
+    @State private var pickingPhotos = false
+    @State private var pickedPhotos: [PhotosPickerItem] = []
+    @State private var exportFile: ExportFile?
+    @State private var notice: String?
+    @State private var headerHeight: CGFloat = 0
     @State private var trayOpen = false
     @State private var problem: String?
     /// iPhone shows the panel as a sheet, so it starts closed there; other devices remember the last state.
-    @State private var panelOpen = DeviceClass.current != .phone
-        && (UserDefaults.standard.object(forKey: "panel.open") as? Bool ?? true)
+    @State private var panelOpen = DeviceClass.current == .phone
+        ? DemoData.opensPanel
+        : (UserDefaults.standard.object(forKey: "panel.open") as? Bool ?? true)
     @State private var localGraphOpen = false
     @State private var capturing: BoardRole?
     @State private var openedOnFocus = false
@@ -67,7 +79,7 @@ struct BoardCanvasScreen: View {
         ZStack {
             Rectangle().fill(Palette.paper).ignoresSafeArea()
             DotGrid(viewport: viewport).ignoresSafeArea()
-            DrawingSurface(board: board, viewport: viewport, isActive: penPalette && editing == nil && documentItem == nil) {
+            DrawingSurface(board: board, viewport: viewport, isActive: penPalette && editing == nil && documentItem == nil, grip: grip) {
                 selection = nil
                 editing = nil
                 connectingFrom = nil
@@ -86,6 +98,7 @@ struct BoardCanvasScreen: View {
         }
         .onGeometryChange(for: EdgeInsets.self) { $0.safeAreaInsets } action: { viewport.chromeInsets = $0 }
         .overlay(alignment: .top) { header }
+        .overlay(alignment: .top) { imageBar }
         .inspector(isPresented: $panelOpen) {
             BoardPanel(board: board, actions: actions, selection: $selection)
                 .presentationDetents([.medium, .large])
@@ -124,6 +137,7 @@ struct BoardCanvasScreen: View {
         .focusedSceneValue(\.canvasCommands, canvasCommands)
         .onAppear {
             viewport.chrome = chrome
+            if let title = DemoData.selectedTitle { selection = board.descendants.first { $0.title == title }?.id }
             // Wait one layout pass so the sidebar and panel frames are known before fitting.
             viewport.userMoved = false
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
@@ -135,6 +149,7 @@ struct BoardCanvasScreen: View {
             if DeviceClass.current != .phone { UserDefaults.standard.set(open, forKey: "panel.open") }
         }
         .onChange(of: focus.target) { _ = applyFocus() }
+        .onChange(of: selection) { selectedAt = .now }
         // The floating sidebar and panel report their frames after the first layout: re-fit until the user moves.
         .onChange(of: chrome.sidebar) { refitIfUntouched() }
         .onChange(of: viewport.panelFrame) { refitIfUntouched() }
@@ -169,12 +184,31 @@ struct BoardCanvasScreen: View {
             Button("저장") { commitLink() }
         }
         .fileImporter(
-            isPresented: Binding(get: { importKind != nil }, set: { if !$0 { importKind = nil } }),
-            allowedContentTypes: importKind == .image ? [.image] : [.item]
+            isPresented: $importing,
+            allowedContentTypes: importKind == .image ? [.image] : [.item],
+            allowsMultipleSelection: true
         ) { result in
-            let kind = importKind ?? .file
-            importKind = nil
-            if case .success(let url) = result { importFile(url, as: kind) }
+            switch result {
+            case .success(let urls): importFiles(urls)
+            case .failure(let error): problem = "파일을 읽지 못했어요. \(error.localizedDescription)"
+            }
+        }
+        .photosPicker(isPresented: $pickingPhotos, selection: $pickedPhotos, matching: .images, preferredItemEncoding: .current)
+        .onChange(of: pickedPhotos) { _, picked in
+            guard !picked.isEmpty else { return }
+            pickedPhotos = []
+            importPhotos(picked)
+        }
+        #if os(iOS)
+        .fileExporter(
+            isPresented: Binding(get: { exportFile != nil }, set: { if !$0 { exportFile = nil } }),
+            document: exportFile, contentType: .data, defaultFilename: exportFile?.name
+        ) { result in
+            if case .failure(let error) = result { problem = "저장하지 못했어요. \(error.localizedDescription)" }
+        }
+        #endif
+        .alert(notice ?? "", isPresented: Binding(get: { notice != nil }, set: { if !$0 { notice = nil } })) {
+            Button("확인", role: .cancel) {}
         }
         .alert("문제가 생겼어요", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })) {
             Button("확인", role: .cancel) {}
@@ -234,6 +268,7 @@ struct BoardCanvasScreen: View {
         .padding(.top, metrics.spacing.m)
         .uncovered(sidebar: chrome.sidebar, panel: viewport.panelFrame)
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+            headerHeight = height
             if !viewport.userMoved { viewport.titleHeight = height }
         }
         .onChange(of: titleFocused) { _, focused in
@@ -284,20 +319,19 @@ struct BoardCanvasScreen: View {
         if let detail = ScheduleFormat.detail(for: board) {
             parts.append(board.role == .task ? "마감 " + detail : detail)
         }
-        let tasks = (board.children ?? []).filter { $0.role == .task && !$0.isCompleted }.count
+        let tasks = Panel.tasks(of: board).openCount
         let subs = board.subBoards.count
         if tasks > 0 { parts.append("태스크 \(tasks)") }
         if subs > 0 { parts.append("하위 보드 \(subs)") }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
-    /// Open tasks and events on this board, for the iPhone "일정" button.
-    private var scheduleCount: Int {
-        (board.children ?? []).filter { $0.role != .board && !$0.isCompleted }.count
-    }
-
+    /// iPhone button for the panel: "태스크 2 · 일정 1".
     private var scheduleButtonTitle: String {
-        scheduleCount > 0 ? "일정 \(scheduleCount)" : "일정"
+        let tasks = Panel.tasks(of: board).openCount
+        let events = Panel.agenda(of: board).upcomingCount
+        let parts = [tasks > 0 ? "태스크 \(tasks)" : nil, events > 0 ? "일정 \(events)" : nil].compactMap { $0 }
+        return parts.isEmpty ? "태스크·일정" : parts.joined(separator: " · ")
     }
 
     private func connectBanner(from card: CanvasCard) -> some View {
@@ -314,6 +348,53 @@ struct BoardCanvasScreen: View {
         }
         .fixedSize(horizontal: DeviceClass.current != .phone, vertical: true)
         .padding(.top, metrics.spacing.s)
+    }
+
+    /// Under the title while a picture is selected: turn it, or get the file back.
+    @ViewBuilder
+    private var imageBar: some View {
+        if let item = selectedImage, connectingFrom == nil {
+            let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+            HStack(spacing: 0) {
+                imageBarButton("왼쪽으로 90° 회전", "rotate.left") { rotate(item, to: item.rotation - 90) }
+                imageBarButton("오른쪽으로 90° 회전", "rotate.right") { rotate(item, to: item.rotation + 90) }
+                Hairline(vertical: true).frame(height: 16)
+                #if os(iOS)
+                Menu { downloadItems(item) } label: { imageBarIcon("arrow.down.to.line") }
+                    .menuStyle(.button)
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("내려받기")
+                #else
+                imageBarButton("내려받기", "arrow.down.to.line") { download(item) }
+                #endif
+            }
+            .background(Palette.raised, in: shape)
+            .overlay { shape.strokeBorder(Palette.hairlineStrong, lineWidth: 1 / displayScale) }
+            .fixedSize()
+            .padding(.top, headerHeight)
+            .uncovered(sidebar: chrome.sidebar, panel: viewport.panelFrame)
+            .transition(.opacity)
+        }
+    }
+
+    private func imageBarButton(_ label: String, _ symbol: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) { imageBarIcon(symbol) }
+            .buttonStyle(.plain)
+            .help(label)
+            .accessibilityLabel(label)
+    }
+
+    private func imageBarIcon(_ symbol: String) -> some View {
+        Image(systemName: symbol)
+            .font(.system(size: DeviceClass.current == .mac ? 12 : 15, weight: .medium))
+            .foregroundStyle(Palette.ink)
+            .frame(width: DeviceClass.current == .mac ? 36 : 48, height: max(32, metrics.minHitTarget))
+            .contentShape(Rectangle())
+    }
+
+    private var selectedImage: CanvasItem? {
+        guard let selection else { return nil }
+        return board.items?.first { $0.id == selection && $0.kind == .image && $0.isPlaced }
     }
 
     private var trayBottom: CGFloat {
@@ -424,8 +505,10 @@ struct BoardCanvasScreen: View {
                 }
                 .help("캔버스에 추가")
 
-                Button(panelOpen ? "패널 닫기" : "패널 열기", systemImage: panelOpen ? "sidebar.right.fill" : "sidebar.right") { withAnimation(Motion.standard) { panelOpen.toggle() } }
-                    .help("태스크·일정 패널 (⌥⌘I)")
+                Button { withAnimation(Motion.standard) { panelOpen.toggle() } } label: {
+                    Label(panelOpen ? "패널 닫기" : "패널 열기", systemImage: "sidebar.right")
+                }
+                    .help(panelOpen ? "태스크·일정 패널 닫기 (⌥⌘I)" : "태스크·일정 패널 열기 (⌥⌘I)")
             }
 
             Menu {
@@ -501,8 +584,9 @@ struct BoardCanvasScreen: View {
         Button("손글씨로 일정", systemImage: "calendar.badge.plus") { capturing = .event }
         Divider()
         #endif
-        Button("이미지…", systemImage: "photo") { importKind = .image }
-        Button("파일…", systemImage: "doc") { importKind = .file }
+        Button("사진 보관함…", systemImage: "photo.on.rectangle") { pickingPhotos = true }
+        Button("이미지 파일…", systemImage: "photo") { importKind = .image; importing = true }
+        Button("파일…", systemImage: "doc") { importKind = .file; importing = true }
     }
 
     private var canvasCommands: CanvasCommands {
@@ -523,24 +607,66 @@ struct BoardCanvasScreen: View {
     private var interaction: CardInteraction {
         CardInteraction(
             tap: { card in
+                guard !viewport.ignoresTaps else { return }
                 if let from = connectingFrom {
                     if from != card.id { connect(from, card.id) }
                     connectingFrom = nil
                     return
                 }
                 if editing != card.id { editing = nil }
+                if selection == card.id, DeviceClass.current != .mac {
+                    tapSelected(card)
+                    return
+                }
                 selection = card.id
                 bringToFront(card)
             },
-            toggle: actions.toggleTask,
-            doubleTap: open,
+            toggle: { task in
+                if !viewport.ignoresTaps { actions.toggleTask(task) }
+            },
+            doubleTap: { card in
+                if !viewport.ignoresTaps { open(card) }
+            },
             moved: { card, frame in
                 card.frame = frame
                 bringToFront(card)
                 save(touch: false)
             },
-            menu: { AnyView(menu(for: $0)) }
+            rotated: { card, degrees in
+                if let item = card.image { rotate(item, to: degrees) }
+                bringToFront(card)
+            },
+            menu: { AnyView(menu(for: $0)) },
+            isNavigating: { viewport.isNavigating }
         )
+    }
+
+    /// Touch: tapping the selected card again edits text, and lets go of anything else, so a
+    /// picture filling the screen can be put down without finding empty canvas.
+    private func tapSelected(_ card: CanvasCard) {
+        guard editing != card.id, Date.now.timeIntervalSince(selectedAt) > 0.4 else { return }
+        if case .item(let item) = card, item.kind == .sticky || item.kind == .text {
+            editing = item.id
+        } else {
+            selection = nil
+        }
+    }
+
+    /// What a finger at `point` (canvas screen coordinates) would grab.
+    private func grip(at point: CGPoint) -> CanvasGrip {
+        guard capturing == nil else { return .none }
+        func isHit(_ card: CanvasCard, handles: Bool) -> Bool {
+            let origin = viewport.screen(card.frame.origin)
+            let frame = CGRect(x: origin.x, y: origin.y,
+                               width: card.frame.width * viewport.zoom, height: card.frame.height * viewport.zoom)
+            return CardGrip.contains(point, frame: frame, rotation: card.rotation, handles: handles,
+                                     turns: card.isImage, hitTarget: metrics.minHitTarget)
+        }
+        let cards = placedCards
+        if let held = cards.first(where: { $0.id == (editing ?? selection) }), isHit(held, handles: true) {
+            return .selected
+        }
+        return cards.contains { isHit($0, handles: false) } ? .card : .none
     }
 
     private func open(_ card: CanvasCard) {
@@ -556,7 +682,8 @@ struct BoardCanvasScreen: View {
                 if let url = item.urlString.flatMap({ URL(string: $0) }) { openURL(url) } else { editLink(item) }
             case .shortcut:
                 openShortcut(item)
-            case .image, .file, .arrow: break
+            case .file: if ImageFile.isImage(item) { showAsImage(item) }
+            case .image, .arrow: break
             }
         }
     }
@@ -580,6 +707,23 @@ struct BoardCanvasScreen: View {
             }
             if item.kind == .document {
                 Button("문서 열기", systemImage: "doc.richtext") { documentItem = item }
+            }
+            if item.kind == .image {
+                Button("왼쪽으로 90° 회전", systemImage: "rotate.left") { rotate(item, to: item.rotation - 90) }
+                Button("오른쪽으로 90° 회전", systemImage: "rotate.right") { rotate(item, to: item.rotation + 90) }
+                if item.rotation != 0 {
+                    Button("똑바로 놓기", systemImage: "arrow.counterclockwise") { rotate(item, to: 0) }
+                }
+                if let size = naturalSize(of: item) {
+                    Button("원래 비율로", systemImage: "aspectratio") { resetProportions(item, to: size) }
+                }
+                Divider()
+            }
+            if item.kind == .file, ImageFile.isImage(item) {
+                Button("이미지로 보기", systemImage: "photo") { showAsImage(item) }
+            }
+            if item.kind == .image || item.kind == .file {
+                downloadItems(item)
             }
             if item.kind == .link {
                 Button("링크 편집", systemImage: "link") { editLink(item) }
@@ -735,7 +879,7 @@ struct BoardCanvasScreen: View {
         let center = viewport.centerWorld
         let start = CGPoint(x: center.x - size.width / 2, y: center.y - size.height / 2)
         let gap: CGFloat = 24
-        let taken = placedCards.map { $0.frame.insetBy(dx: -gap / 2, dy: -gap / 2) }
+        let taken = placedCards.map { $0.bounds.insetBy(dx: -gap / 2, dy: -gap / 2) }
         func isFree(_ origin: CGPoint) -> Bool {
             let rect = CGRect(origin: origin, size: size).insetBy(dx: -gap / 2, dy: -gap / 2)
             return !taken.contains { $0.intersects(rect) }
@@ -783,49 +927,172 @@ struct BoardCanvasScreen: View {
         save()
     }
 
-    /// Reads the file off the main thread so a large file doesn't freeze the canvas.
-    private func importFile(_ url: URL, as kind: CanvasItemKind) {
+    // MARK: Pictures and files
+
+    /// Reads the files off the main thread, one after another, so large ones don't freeze the canvas.
+    private func importFiles(_ urls: [URL]) {
+        let asImage = importKind == .image
         Task {
-            let result: Result<Data, Error> = await Task.detached(priority: .userInitiated) {
-                let accessing = url.startAccessingSecurityScopedResource()
-                defer { if accessing { url.stopAccessingSecurityScopedResource() } }
-                if let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > 50_000_000 {
-                    return .failure(CocoaError(.fileReadTooLarge))
+            for url in urls {
+                let result: Result<Data, Error> = await Task.detached(priority: .userInitiated) {
+                    let accessing = url.startAccessingSecurityScopedResource()
+                    defer { if accessing { url.stopAccessingSecurityScopedResource() } }
+                    if let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > ImageFile.maxBytes {
+                        return .failure(CocoaError(.fileReadTooLarge))
+                    }
+                    return Result { try Data(contentsOf: url, options: .mappedIfSafe) }
+                }.value
+                switch result {
+                case .success(let data):
+                    let type = UTType(filenameExtension: url.pathExtension)
+                    placeImported(data, name: url.lastPathComponent, type: type, asImage: asImage)
+                case .failure(let error as CocoaError) where error.code == .fileReadTooLarge:
+                    problem = "50MB가 넘는 파일은 아직 올릴 수 없어요."
+                case .failure(let error):
+                    problem = "파일을 읽지 못했어요. \(error.localizedDescription)"
                 }
-                return Result { try Data(contentsOf: url, options: .mappedIfSafe) }
-            }.value
-            switch result {
-            case .success(let data): placeImported(data, from: url, as: kind)
-            case .failure(let error as CocoaError) where error.code == .fileReadTooLarge:
-                problem = "50MB가 넘는 파일은 아직 올릴 수 없어요."
-            case .failure(let error):
-                problem = "파일을 읽지 못했어요. \(error.localizedDescription)"
             }
         }
     }
 
-    private func placeImported(_ data: Data, from url: URL, as kind: CanvasItemKind) {
-        do {
-            guard data.count <= 50_000_000 else {
-                problem = "50MB가 넘는 파일은 아직 올릴 수 없어요."
-                return
+    private func importPhotos(_ photos: [PhotosPickerItem]) {
+        Task {
+            for photo in photos {
+                do {
+                    guard let data = try await photo.loadTransferable(type: Data.self) else {
+                        problem = "사진을 읽지 못했어요."
+                        continue
+                    }
+                    let type = ImageFile.type(of: data) ?? photo.supportedContentTypes.first
+                    placeImported(data, name: ImageFile.photoName(type: type), type: type, asImage: true)
+                } catch {
+                    problem = "사진을 읽지 못했어요. \(error.localizedDescription)"
+                }
             }
-            var size = kind.defaultSize
-            if kind == .image, let image = PlatformImage(data: data), image.size.width > 0 {
-                size.height = (size.width * image.size.height / image.size.width).rounded()
-            }
-            let center = viewport.centerWorld
-            let item = store.addItem(kind, to: board, at: (x: center.x - size.width / 2, y: center.y - size.height / 2))
-            item.width = size.width
-            item.height = size.height
-            item.z = nextZ()
-            item.assetData = data
-            item.byteCount = data.count
-            item.fileName = url.lastPathComponent
-            item.contentType = UTType(filenameExtension: url.pathExtension)?.identifier
-            selection = item.id
-            save()
         }
+    }
+
+    /// A picture shows on the canvas; anything that can't be drawn becomes a file card.
+    private func placeImported(_ data: Data, name: String, type: UTType?, asImage: Bool) {
+        guard data.count <= ImageFile.maxBytes else {
+            problem = "50MB가 넘는 파일은 아직 올릴 수 없어요."
+            return
+        }
+        let pixels = asImage ? ImageFile.pixelSize(of: data) : nil
+        let kind: CanvasItemKind = pixels == nil ? .file : .image
+        let size = pixels.map(ImageFile.cardSize) ?? kind.defaultSize
+        let origin = freeOrigin(for: size)
+        let item = store.addItem(kind, to: board, at: (x: Double(origin.x), y: Double(origin.y)))
+        item.width = size.width
+        item.height = size.height
+        item.z = nextZ()
+        item.assetData = data
+        item.byteCount = data.count
+        item.fileName = name
+        item.contentType = type?.identifier
+        selection = item.id
+        save()
+        reveal(CGRect(origin: origin, size: size))
+    }
+
+    /// Scrolls to a new card that landed under the title or past an edge, leaving room above it
+    /// for the picture bar and the rotation handle.
+    private func reveal(_ frame: CGRect) {
+        var clear = viewport.uncoveredWorldRect
+        let top = (viewport.insets.top == 0 ? headerHeight : 0) + 2 * metrics.minHitTarget + 16
+        clear.origin.y += top / viewport.zoom
+        clear.size.height -= top / viewport.zoom
+        guard !clear.contains(frame) else { return }
+        viewport.userMoved = true
+        viewport.centerRequest = CGPoint(x: frame.midX, y: frame.midY)
+    }
+
+    /// Turns a file card holding a picture into the picture itself, around the same middle.
+    private func showAsImage(_ item: CanvasItem) {
+        guard let pixels = item.assetData.flatMap(ImageFile.pixelSize) else {
+            problem = "이 파일은 이미지로 볼 수 없어요."
+            return
+        }
+        item.kind = .image
+        setSize(ImageFile.cardSize(pixels), of: item)
+        save()
+    }
+
+    private func rotate(_ item: CanvasItem, to degrees: Double) {
+        item.rotation = degrees
+        item.updatedAt = .now
+        save(touch: false)
+    }
+
+    /// The picture's own proportions at its current width, or `nil` if it already has them.
+    private func naturalSize(of item: CanvasItem) -> CGSize? {
+        guard let image = ThumbnailCache.shared.image(for: item), image.size.width > 0, item.height > 0 else { return nil }
+        let height = item.width * image.size.height / image.size.width
+        return abs(height - item.height) > max(2, height * 0.02) ? CGSize(width: item.width, height: height) : nil
+    }
+
+    private func resetProportions(_ item: CanvasItem, to size: CGSize) {
+        setSize(size, of: item)
+        save(touch: false)
+    }
+
+    private func setSize(_ size: CGSize, of item: CanvasItem) {
+        item.x += (item.width - size.width) / 2
+        item.y += (item.height - size.height) / 2
+        item.width = size.width
+        item.height = size.height
+        item.updatedAt = .now
+    }
+
+    /// Getting an uploaded picture or file back out, exactly as it was uploaded.
+    @ViewBuilder
+    private func downloadItems(_ item: CanvasItem) -> some View {
+        #if os(iOS)
+        if item.kind == .image {
+            Button("사진 앱에 저장", systemImage: "square.and.arrow.down") { saveToPhotos(item) }
+            Button("파일로 저장…", systemImage: "folder") { download(item) }
+        } else {
+            Button("내려받기…", systemImage: "arrow.down.to.line") { download(item) }
+        }
+        #else
+        Button("내려받기…", systemImage: "arrow.down.to.line") { download(item) }
+        #endif
+    }
+
+    private func download(_ item: CanvasItem) {
+        guard let file = exportable(item) else { return }
+        #if os(iOS)
+        exportFile = file
+        #else
+        ImageFile.runSavePanel(for: file) { error in
+            problem = "저장하지 못했어요. \(error.localizedDescription)"
+        }
+        #endif
+    }
+
+    #if os(iOS)
+    private func saveToPhotos(_ item: CanvasItem) {
+        guard let file = exportable(item) else { return }
+        Task {
+            do {
+                try await ImageFile.saveToPhotos(file)
+                notice = "사진 앱에 저장했어요."
+            } catch ImageFile.PhotosError.denied {
+                problem = "사진 앱에 저장하려면 설정 › 보드 › 사진에서 추가를 허용해 주세요."
+            } catch {
+                problem = "저장하지 못했어요. \(error.localizedDescription)"
+            }
+        }
+    }
+    #endif
+
+    /// The stored file, unless iCloud hasn't brought it to this device yet.
+    private func exportable(_ item: CanvasItem) -> ExportFile? {
+        guard let data = item.assetData else {
+            problem = "아직 이 기기로 받는 중이에요. 잠시 뒤에 다시 해 주세요."
+            return nil
+        }
+        return ExportFile(name: ImageFile.exportName(of: item), data: data)
     }
 
     /// Scrolls to and selects a card asked for by search. Returns whether it did.
@@ -873,7 +1140,7 @@ struct BoardCanvasScreen: View {
 
     /// World bounds of every placed card, or `nil` on an empty board.
     private var contentBounds: CGRect? {
-        let frames = placedCards.map(\.frame)
+        let frames = placedCards.map(\.bounds)
         guard let first = frames.first else { return nil }
         return frames.dropFirst().reduce(first) { $0.union($1) }
     }
@@ -902,7 +1169,7 @@ struct BoardCanvasScreen: View {
     /// The opening view: everything if it is readable, else the latest work.
     private func centerOnContent() {
         viewport.fitFloor = nil
-        let frames = placedCards.map(\.frame)
+        let frames = placedCards.map(\.bounds)
         guard let first = frames.first else {
             viewport.centerRequest = .zero
             return

@@ -10,16 +10,16 @@ struct ScheduleInspector: View {
     @Environment(\.metrics) private var metrics
 
     var body: some View {
-        VStack(alignment: .leading, spacing: metrics.spacing.m) {
+        VStack(alignment: .leading, spacing: metrics.spacing.l) {
             HStack(alignment: .firstTextBaseline, spacing: metrics.spacing.m) {
                 if board.role == .task {
                     Button { actions.toggleTask(board) } label: {
                         Checkbox(done: board.isCompleted, overdue: TaskQuery.isOverdue(board))
+                            .contentShape(Rectangle().inset(by: -8))
                     }
                     .buttonStyle(.plain)
+                    .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 5 }
                     .accessibilityLabel(board.isCompleted ? "완료 취소" : "완료")
-                } else {
-                    Text("일정").typed(.label).foregroundStyle(Palette.ink3)
                 }
                 TextField(board.role == .task ? "태스크" : "일정", text: $board.title, axis: .vertical)
                     .typed(.title)
@@ -27,40 +27,48 @@ struct ScheduleInspector: View {
                     .textFieldStyle(.plain)
             }
 
-            VStack(alignment: .leading, spacing: metrics.spacing.s) {
-                if board.role == .task { taskFields } else { eventFields }
-            }
-            .typed(.row)
-            .tint(Palette.accent)
+            ScheduleFields(board: board)
 
-            HStack(spacing: metrics.spacing.l) {
-                Button("보드 열기") { actions.select(board.id) }
-                    .buttonStyle(.text(Palette.accent))
-                if board.hasNotes {
-                    Label("메모 있음", systemImage: "text.alignleft")
-                        .typed(.meta).foregroundStyle(Palette.ink3)
-                }
+            Button { actions.select(board.id) } label: {
+                Label(board.hasNotes ? "보드 열기 · 메모 있음" : "보드 열기", systemImage: "arrow.up.forward.square")
             }
-            Rectangle().fill(Palette.hairlineStrong).frame(height: 1)
+            .buttonStyle(PanelChipStyle())
         }
         .onChange(of: board.title) { board.updatedAt = .now }
+    }
+}
+
+/// The dates, repeat and alarms of a task or event in one card. The same card is used while adding
+/// (on a board not stored yet) and while editing.
+struct ScheduleFields: View {
+    @Bindable var board: Board
+    @Environment(\.metrics) private var metrics
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: metrics.spacing.s) {
+            if board.role == .task { taskFields } else { eventFields }
+        }
+        .typed(.row)
+        .tint(Palette.accent)
+        .padding(metrics.spacing.m)
+        .background(Palette.fill, in: RoundedRectangle(cornerRadius: metrics.rowRadius, style: .continuous))
     }
 
     // MARK: Task
 
     @ViewBuilder
     private var taskFields: some View {
-        Toggle("마감일", isOn: Binding(
+        InspectorToggle("마감일", symbol: "calendar", isOn: Binding(
             get: { board.dueDate != nil },
             set: { on in
                 board.dueDate = on ? Calendar.current.startOfDay(for: .now) : nil
-                if !on { board.hasDueTime = false; board.recurrence = nil; board.reminders = [] }
+                if !on { board.hasDueTime = false; board.recurrence = nil; board.reminders = board.reminders.filter(\.isAbsolute) }
                 touch()
             }
         ))
         if board.dueDate != nil {
-            DatePicker("날짜", selection: dueBinding, displayedComponents: board.hasDueTime ? [.date, .hourAndMinute] : [.date])
-            Toggle("시간 지정", isOn: Binding(
+            InspectorDate("날짜", selection: dueBinding, parts: board.hasDueTime ? [.date, .hourAndMinute] : [.date])
+            InspectorToggle("시간 지정", symbol: "clock", isOn: Binding(
                 get: { board.hasDueTime },
                 set: { on in
                     board.hasDueTime = on
@@ -73,9 +81,25 @@ struct ScheduleInspector: View {
                     touch()
                 }
             ))
-            RecurrencePicker(recurrence: Binding(get: { board.recurrence }, set: { board.recurrence = $0; touch() }))
-            ReminderEditor(board: board, allDay: !board.hasDueTime)
+            RecurrencePicker(recurrence: Binding(get: { board.recurrence }, set: setRecurrence), due: board.dueDate ?? .now)
         }
+        ReminderEditor(board: board, presets: board.dueDate == nil ? [] : board.hasDueTime ? Reminder.timedPresets : Reminder.allDayPresets)
+    }
+
+    /// A working-day rule decides the date, so choosing one moves the due date onto it.
+    private func setRecurrence(_ rule: Recurrence?) {
+        let old = board.recurrence
+        board.recurrence = rule
+        if let rule, rule.workday != nil, let due = board.dueDate, rule.workday != old?.workday || rule.anchorDay != old?.anchorDay {
+            var from = due
+            // Another base day of the same rule: look through the whole month again, not only later days.
+            if rule.workday == old?.workday, let month = Calendar.current.dateInterval(of: .month, for: due)?.start {
+                let time = due.timeIntervalSince(Calendar.current.startOfDay(for: due))
+                from = max(month, Calendar.current.startOfDay(for: .now)).addingTimeInterval(time)
+            }
+            board.dueDate = rule.firstOccurrence(onOrAfter: from)
+        }
+        touch()
     }
 
     private var dueBinding: Binding<Date> {
@@ -86,7 +110,7 @@ struct ScheduleInspector: View {
 
     @ViewBuilder
     private var eventFields: some View {
-        Toggle("종일", isOn: Binding(get: { board.isAllDay }, set: { allDay in
+        InspectorToggle("종일", symbol: "sun.max", isOn: Binding(get: { board.isAllDay }, set: { allDay in
             let start = board.startDate ?? .now
             let last = EventTiming.lastDay(start: start, end: board.endDate)
             if allDay {
@@ -102,29 +126,44 @@ struct ScheduleInspector: View {
             touch()
         }))
         let parts: DatePickerComponents = board.isAllDay ? [.date] : [.date, .hourAndMinute]
-        DatePicker("시작", selection: Binding(
+        InspectorDate("시작", symbol: "calendar", selection: Binding(
             get: { board.startDate ?? .now },
             set: { apply(EventTiming.moving(start: board.startDate ?? $0, end: board.endDate,
                                            to: $0, allDay: board.isAllDay)) }
-        ), displayedComponents: parts)
+        ), parts: parts)
         if board.isAllDay {
             let start = Calendar.current.startOfDay(for: board.startDate ?? .now)
-            DatePicker("마지막 날", selection: Binding(
+            InspectorDate("마지막 날", selection: Binding(
                 get: { EventTiming.lastDay(start: start, end: board.endDate) },
                 set: { apply(EventTiming.allDay(from: start, through: $0)) }
-            ), in: start..., displayedComponents: .date)
+            ), from: start, parts: .date)
         } else {
-            DatePicker("종료", selection: Binding(
+            InspectorDate("종료", selection: Binding(
                 get: { board.endDate ?? board.startDate ?? .now },
                 set: { board.endDate = max($0, board.startDate ?? $0); touch() }
-            ), in: (board.startDate ?? .distantPast)..., displayedComponents: parts)
+            ), from: board.startDate ?? .distantPast, parts: parts)
         }
-        if board.startDate != nil {
-            ReminderEditor(board: board, allDay: board.isAllDay)
+        RecurrencePicker(recurrence: Binding(get: { board.recurrence }, set: setEventRecurrence), due: board.startDate ?? .now)
+        ReminderEditor(board: board, presets: board.startDate == nil ? [] : board.isAllDay ? Reminder.allDayPresets : Reminder.timedPresets)
+    }
+
+    /// A working-day rule decides the dates, so choosing one moves the event onto the first of them.
+    private func setEventRecurrence(_ rule: Recurrence?) {
+        let old = board.recurrence
+        board.recurrence = rule
+        if let rule, let start = board.startDate, rule.workday != nil, rule.workday != old?.workday || rule.anchorDay != old?.anchorDay {
+            let span = EventTiming.moving(start: start, end: board.endDate, to: rule.firstOccurrence(onOrAfter: start), allDay: board.isAllDay)
+            board.startDate = span.start
+            board.endDate = span.end
         }
+        touch()
     }
 
     private func apply(_ span: DateInterval) {
+        // The rule follows its first date, and occurrences taken out stay out at the new time.
+        if let rule = board.recurrence, let old = board.startDate, old != span.start {
+            board.recurrence = rule.moved(from: old, to: span.start)
+        }
         board.startDate = span.start
         board.endDate = span.end
         touch()
@@ -133,34 +172,248 @@ struct ScheduleInspector: View {
     private func touch() { board.updatedAt = .now }
 }
 
-struct RecurrencePicker: View {
-    @Binding var recurrence: Recurrence?
+/// Icon column + label shared by every inspector field, so labels line up.
+struct InspectorLabel: View {
+    let title: String
+    var symbol: String? = nil
+    @Environment(\.metrics) private var metrics
 
     var body: some View {
-        Picker("반복", selection: Binding(
-            get: { recurrence?.frequency },
-            set: { frequency in
-                recurrence = frequency.map { Recurrence(frequency: $0, interval: recurrence?.interval ?? 1) }
+        HStack(spacing: metrics.spacing.s) {
+            Group {
+                if let symbol { Image(systemName: symbol).foregroundStyle(Palette.ink2) } else { Color.clear.frame(height: 1) }
             }
-        )) {
-            Text("안 함").tag(Recurrence.Frequency?.none)
-            ForEach(Recurrence.Frequency.allCases, id: \.self) { frequency in
-                Text(name(frequency)).tag(Optional(frequency))
+            .imageScale(.small)
+            .frame(width: metrics.checkbox)
+            .accessibilityHidden(true)
+            Text(title).foregroundStyle(Palette.ink).lineLimit(2)
+        }
+    }
+}
+
+private struct InspectorToggle: View {
+    let title: String
+    let symbol: String?
+    @Binding var isOn: Bool
+    @Environment(\.metrics) private var metrics
+
+    init(_ title: String, symbol: String? = nil, isOn: Binding<Bool>) {
+        self.title = title
+        self.symbol = symbol
+        _isOn = isOn
+    }
+
+    var body: some View {
+        Toggle(isOn: $isOn.animation(Motion.quick)) {
+            InspectorLabel(title: title, symbol: symbol).frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .toggleStyle(.switch)
+        #if os(macOS)
+        .controlSize(.mini)
+        #endif
+        .frame(minHeight: metrics.minHitTarget)
+    }
+}
+
+/// Label left, date right; under the label when both don't fit, and with date and time on lines of
+/// their own in the narrowest panel (portrait iPad).
+private struct InspectorDate: View {
+    let title: String
+    var symbol: String?
+    @Binding var selection: Date
+    let from: Date
+    let parts: DatePickerComponents
+    @Environment(\.metrics) private var metrics
+
+    init(_ title: String, symbol: String? = nil, selection: Binding<Date>, from: Date = .distantPast, parts: DatePickerComponents) {
+        self.title = title
+        self.symbol = symbol
+        _selection = selection
+        self.from = from
+        self.parts = parts
+    }
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: metrics.spacing.s) {
+                InspectorLabel(title: title, symbol: symbol).fixedSize()
+                Spacer(minLength: metrics.spacing.s)
+                picker(parts)
+            }
+            VStack(alignment: .trailing, spacing: metrics.spacing.xs) {
+                HStack { InspectorLabel(title: title, symbol: symbol); Spacer(minLength: 0) }
+                picker(parts)
+            }
+            VStack(alignment: .trailing, spacing: metrics.spacing.xs) {
+                HStack { InspectorLabel(title: title, symbol: symbol); Spacer(minLength: 0) }
+                picker(.date)
+                if parts.contains(.hourAndMinute) { picker(.hourAndMinute) }
             }
         }
-        if let current = recurrence {
-            Stepper(value: Binding(get: { current.interval }, set: { recurrence?.interval = max(1, $0) }), in: 1...30) {
-                Text(intervalText(current))
+        .frame(minHeight: metrics.minHitTarget)
+    }
+
+    private func picker(_ parts: DatePickerComponents) -> some View {
+        DatePicker(title, selection: $selection, in: from..., displayedComponents: parts)
+            .datePickerStyle(.compact)
+            .labelsHidden()
+            .fixedSize()
+    }
+}
+
+struct RecurrencePicker: View {
+    @Binding var recurrence: Recurrence?
+    /// Gives the base day of a new "특정일" rule.
+    let due: Date
+    @Environment(\.metrics) private var metrics
+
+    private enum Choice: Hashable {
+        case never
+        case every(Recurrence.Frequency)
+        case workday(Recurrence.WorkdayRule)
+
+        var title: String {
+            switch self {
+            case .never: "안 함"
+            case .every(.daily): "매일"
+            case .every(.weekly): "매주"
+            case .every(.monthly): "매월"
+            case .every(.yearly): "매년"
+            case .workday(.onOrAfterDay): "특정일 포함 첫 번째 평일"
+            case .workday(.onOrBeforeDay): "특정일 포함 마지막 평일"
+            case .workday(.firstOfMonth): "매월 첫 번째 평일"
+            case .workday(.lastOfMonth): "매월 마지막 평일"
             }
         }
     }
 
-    private func name(_ frequency: Recurrence.Frequency) -> String {
-        switch frequency {
-        case .daily: "매일"
-        case .weekly: "매주"
-        case .monthly: "매월"
-        case .yearly: "매년"
+    private var choice: Choice {
+        guard let recurrence else { return .never }
+        return recurrence.workday.map(Choice.workday) ?? .every(recurrence.frequency)
+    }
+
+    var body: some View {
+        HStack(spacing: metrics.spacing.s) {
+            InspectorLabel(title: "반복", symbol: "repeat").fixedSize()
+            Spacer(minLength: metrics.spacing.s)
+            Menu {
+                Picker("반복", selection: Binding(get: { choice }, set: choose)) {
+                    Text(Choice.never.title).tag(Choice.never)
+                    ForEach(Recurrence.Frequency.allCases, id: \.self) { Text(Choice.every($0).title).tag(Choice.every($0)) }
+                    Divider()
+                    ForEach(Recurrence.WorkdayRule.allCases, id: \.self) { Text(Choice.workday($0).title).tag(Choice.workday($0)) }
+                }
+                .pickerStyle(.inline)
+                .labelsHidden()
+            } label: {
+                menuLabel(choice.title)
+            }
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
+            .accessibilityLabel("반복")
+            .accessibilityValue(choice.title)
+        }
+        .frame(minHeight: metrics.minHitTarget)
+        if let current = recurrence {
+            if current.workday?.usesDay == true {
+                HStack(spacing: metrics.spacing.s) {
+                    InspectorLabel(title: "특정일").fixedSize()
+                    Spacer(minLength: metrics.spacing.s)
+                    Menu {
+                        Picker("특정일", selection: Binding(get: { current.anchorDay ?? 1 }, set: { recurrence?.anchorDay = $0 })) {
+                            ForEach(1...31, id: \.self) { Text("\($0)일").tag($0) }
+                        }
+                        .pickerStyle(.inline)
+                        .labelsHidden()
+                    } label: {
+                        menuLabel("매월 \(current.anchorDay ?? 1)일")
+                    }
+                    .menuStyle(.button)
+                    .buttonStyle(.plain)
+                    .menuIndicator(.hidden)
+                    .accessibilityLabel("특정일")
+                    .accessibilityValue("매월 \(current.anchorDay ?? 1)일")
+                }
+                .frame(minHeight: metrics.minHitTarget)
+            }
+            Stepper(value: Binding(get: { current.interval }, set: { recurrence?.interval = max(1, $0) }), in: 1...30) {
+                InspectorLabel(title: intervalText(current)).frame(maxWidth: .infinity, alignment: .leading)
+            }
+            if current.frequency == .weekly { weekdays(current) }
+            InspectorToggle("끝나는 날", isOn: Binding(get: { current.endDate != nil }, set: { on in
+                recurrence?.endDate = on ? Self.endOfDay(Calendar.current.date(byAdding: .month, value: 1, to: max(due, .now)) ?? due) : nil
+            }))
+            if let end = current.endDate {
+                InspectorDate("마지막 반복", selection: Binding(get: { end }, set: { recurrence?.endDate = Self.endOfDay($0) }),
+                              from: Calendar.current.startOfDay(for: due), parts: .date)
+            }
+            if current.workday != nil {
+                InspectorLabel(title: "주말과 공휴일은 빼고 정해요")
+                    .typed(.meta)
+                    .opacity(0.7)
+            }
+        }
+    }
+
+    /// "월 화 수 …": the days of a weekly rule. The item's own weekday is always one of them.
+    private func weekdays(_ rule: Recurrence) -> some View {
+        let calendar = Calendar.current
+        let own = calendar.component(.weekday, from: due)
+        let order = (0..<7).map { (calendar.firstWeekday - 1 + $0) % 7 + 1 }
+        return HStack(spacing: metrics.spacing.xs) {
+            ForEach(order, id: \.self) { day in
+                let on = day == own || rule.weekdays.contains(day)
+                Button {
+                    var next = rule.weekdays.union([own])
+                    if on { next.remove(day) } else { next.insert(day) }
+                    // Empty means "the item's own weekday", which then follows it to another date.
+                    recurrence?.weekdays = next == [own] ? [] : next
+                } label: {
+                    Text(calendar.veryShortStandaloneWeekdaySymbols[day - 1])
+                        .typed(.meta)
+                        .foregroundStyle(on ? Palette.paper : Palette.ink2)
+                        .frame(maxWidth: .infinity, minHeight: DeviceClass.current == .mac ? 24 : 34)
+                        .background(on ? Palette.ink : Palette.fill, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(day == own)
+                .accessibilityLabel(calendar.standaloneWeekdaySymbols[day - 1])
+                .accessibilityAddTraits(on ? .isSelected : [])
+            }
+        }
+        .frame(minHeight: metrics.minHitTarget)
+    }
+
+    /// The chosen day still counts.
+    private static func endOfDay(_ date: Date) -> Date {
+        (Calendar.current.dateInterval(of: .day, for: date)?.end ?? date).addingTimeInterval(-1)
+    }
+
+    /// Long names wrap instead of pushing the panel wider.
+    private func menuLabel(_ text: String) -> some View {
+        HStack(spacing: metrics.spacing.xs) {
+            Text(text).multilineTextAlignment(.trailing).lineLimit(2)
+            Image(systemName: "chevron.up.chevron.down").imageScale(.small)
+        }
+        .foregroundStyle(Palette.ink2)
+        .contentShape(Rectangle())
+    }
+
+    private func choose(_ new: Choice) {
+        guard new != choice else { return }
+        let interval = recurrence?.interval ?? 1
+        let end = recurrence?.endDate
+        switch new {
+        case .never:
+            recurrence = nil
+        case .every(let frequency):
+            recurrence = Recurrence(frequency: frequency, interval: interval, endDate: end)
+        case .workday(let rule):
+            let day = recurrence?.anchorDay ?? Calendar.current.component(.day, from: due)
+            recurrence = Recurrence(frequency: .monthly, interval: recurrence?.frequency == .monthly ? interval : 1,
+                                    endDate: end, anchorDay: rule.usesDay ? day : nil, workday: rule)
         }
     }
 
@@ -171,6 +424,6 @@ struct RecurrencePicker: View {
         case .monthly: "개월"
         case .yearly: "년"
         }
-        return rule.interval == 1 ? "\(name(rule.frequency))" : "\(rule.interval)\(unit)마다"
+        return "\(rule.interval)\(unit)마다"
     }
 }

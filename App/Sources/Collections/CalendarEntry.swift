@@ -1,0 +1,236 @@
+import SwiftUI
+import BoardCore
+import BoardData
+
+/// How much time the calendar shows at once.
+enum CalendarMode: String, CaseIterable {
+    case day, week, month, list
+
+    /// On a narrow screen seven columns can't hold a title, so the week becomes three days.
+    func title(compact: Bool) -> String {
+        switch self {
+        case .day: "일"
+        case .week: compact ? "3일" : "주"
+        case .month: "월"
+        case .list: "목록"
+        }
+    }
+
+    var isTimeline: Bool { self == .day || self == .week }
+}
+
+/// One thing drawn on the calendar: an occurrence of an event, a task on its due date, or an
+/// event from the device's other calendars.
+struct CalendarEntry: Identifiable {
+    enum Source {
+        case board(Board)
+        case outside(ExternalCalendar.Event)
+    }
+
+    let id: String
+    let source: Source
+    let title: String
+    /// Where the repeat rule puts this occurrence.
+    let slot: Date
+    let start: Date
+    let end: Date
+    let allDay: Bool
+    let isTask: Bool
+    let done: Bool
+    let overdue: Bool
+    let repeats: Bool
+    /// A date a repeating task will come back to. There to see, not yet to check off or move.
+    let projected: Bool
+
+    /// Drawn height of a task or a very short event, in seconds.
+    static let shortest: TimeInterval = 30 * 60
+
+    var board: Board? { if case .board(let board) = source { board } else { nil } }
+    var outside: ExternalCalendar.Event? { if case .outside(let event) = source { event } else { nil } }
+    /// Sits in the row above the hours instead of among them.
+    var fillsDays: Bool { allDay || end.timeIntervalSince(start) >= 86400 }
+    var canMove: Bool { board != nil && !projected }
+    var span: OccurrenceSpan { OccurrenceSpan(slot: slot, start: start, end: end) }
+
+    var displayTitle: String { title.isEmpty ? "제목 없음" : title }
+
+    // MARK: Making them
+
+    static func event(_ board: Board, _ span: OccurrenceSpan) -> CalendarEntry {
+        CalendarEntry(id: "\(board.id.uuidString)@\(span.slot.timeIntervalSince1970)", source: .board(board), title: board.title,
+                      slot: span.slot, start: span.start, end: span.end, allDay: board.isAllDay,
+                      isTask: false, done: false, overdue: false, repeats: board.recurrence != nil, projected: false)
+    }
+
+    static func task(_ board: Board, due: Date, projected: Bool) -> CalendarEntry {
+        let timed = board.hasDueTime
+        let end = timed ? due.addingTimeInterval(shortest) : Calendar.current.date(byAdding: .day, value: 1, to: due) ?? due
+        return CalendarEntry(id: "\(board.id.uuidString)@\(projected ? due.timeIntervalSince1970 : 0)", source: .board(board), title: board.title,
+                             slot: due, start: due, end: end, allDay: !timed, isTask: true, done: board.isCompleted,
+                             overdue: !projected && TaskQuery.isOverdue(board), repeats: board.recurrence != nil, projected: projected)
+    }
+
+    static func outside(_ event: ExternalCalendar.Event) -> CalendarEntry {
+        CalendarEntry(id: "outside:" + event.id, source: .outside(event), title: event.title, slot: event.start,
+                      start: event.start, end: max(event.end, event.start), allDay: event.isAllDay,
+                      isTask: false, done: false, overdue: false, repeats: false, projected: false)
+    }
+
+    /// Whole days first, longest first, then by time: the order things stack in a day.
+    static func before(_ a: CalendarEntry, _ b: CalendarEntry) -> Bool {
+        if a.fillsDays != b.fillsDays { return a.fillsDays }
+        if a.isTask != b.isTask, a.fillsDays { return !a.isTask }
+        if a.start != b.start { return a.start < b.start }
+        if a.end != b.end { return a.end > b.end }
+        return a.id < b.id
+    }
+
+    // MARK: Days
+
+    /// Whether any of it falls on `day`.
+    func occurs(on day: Date, calendar: Calendar = .current) -> Bool {
+        let first = calendar.startOfDay(for: day)
+        guard let last = calendar.date(byAdding: .day, value: 1, to: first) else { return false }
+        if isTask { return start >= first && start < last }
+        return start < last && (end > first || start >= first)
+    }
+
+    /// Its days as indexes into `days` (consecutive days), or `nil` when it touches none.
+    /// An evening that runs past midnight counts as its first day only.
+    func columns(in days: [Date], calendar: Calendar = .current) -> ClosedRange<Int>? {
+        guard let first = days.first else { return nil }
+        let from = calendar.dateComponents([.day], from: first, to: calendar.startOfDay(for: start)).day ?? 0
+        let lastDay = fillsDays && !isTask ? EventTiming.lastDay(start: start, end: end, calendar: calendar) : start
+        let to = calendar.dateComponents([.day], from: first, to: calendar.startOfDay(for: lastDay)).day ?? 0
+        guard from < days.count, to >= 0 else { return nil }
+        return max(0, from)...min(days.count - 1, max(from, to))
+    }
+
+    /// Start (and end) as the agenda's time column shows them on `day`.
+    func times(on day: Date, calendar: Calendar = .current) -> (String?, String?) {
+        if isTask { return (allDay ? nil : CalendarClock.text(start), nil) }
+        if allDay { return ("종일", nil) }
+        switch (calendar.isDate(start, inSameDayAs: day), calendar.isDate(end, inSameDayAs: day)) {
+        case (true, true): return (CalendarClock.text(start), end > start ? CalendarClock.text(end) : nil)
+        case (true, false): return (CalendarClock.text(start), nil)
+        case (false, true): return ("~" + CalendarClock.text(end), nil)
+        case (false, false): return ("종일", nil)
+        }
+    }
+
+    var accessibilityText: String {
+        var parts = [isTask ? "태스크" : "일정", displayTitle]
+        if !allDay { parts.append(start.formatted(date: .omitted, time: .shortened)) }
+        if done { parts.append("완료") }
+        if overdue { parts.append("기한 지남") }
+        if projected { parts.append("다음 반복") } else if repeats { parts.append("반복") }
+        return parts.joined(separator: ", ")
+    }
+}
+
+/// "19:00".
+enum CalendarClock {
+    static func text(_ date: Date, calendar: Calendar = .current) -> String {
+        let c = calendar.dateComponents([.hour, .minute], from: date)
+        return String(format: "%02d:%02d", c.hour ?? 0, c.minute ?? 0)
+    }
+}
+
+/// What is being dragged and where it would land. Kept outside the views' own state so that
+/// following the pointer redraws the landing mark only, not the whole calendar.
+@MainActor
+@Observable
+final class CalendarDrag {
+    enum Target: Equatable {
+        /// A time of day.
+        case time(Date)
+        /// A whole day; `keepsTime` in the month, where only the day changes.
+        case day(Date, keepsTime: Bool)
+    }
+
+    @ObservationIgnored var entry: CalendarEntry?
+    var target: Target?
+
+    func begin(_ entry: CalendarEntry) -> NSItemProvider {
+        self.entry = entry
+        return NSItemProvider(object: entry.id as NSString)
+    }
+
+    func finish() {
+        entry = nil
+        target = nil
+    }
+}
+
+extension View {
+    /// Makes an entry draggable when it can move, with a menu of what else can be done.
+    /// On iPhone and iPad a long press picks it up. A menu there would open on the same press and
+    /// catch the finger, so what can be dragged has none: its details offer the same actions.
+    @ViewBuilder
+    func calendarDraggable(_ entry: CalendarEntry, _ drag: CalendarDrag,
+                           menu: @escaping (CalendarEntry) -> AnyView) -> some View {
+        #if os(macOS)
+        if entry.canMove {
+            contextMenu { menu(entry) }.calendarLift(entry, drag)
+        } else {
+            contextMenu { menu(entry) }
+        }
+        #else
+        if entry.canMove {
+            calendarLift(entry, drag)
+        } else {
+            contextMenu { menu(entry) }
+        }
+        #endif
+    }
+
+    private func calendarLift(_ entry: CalendarEntry, _ drag: CalendarDrag) -> some View {
+        onDrag { drag.begin(entry) } preview: {
+            Text(entry.displayTitle)
+                .typed(.meta)
+                .foregroundStyle(Palette.ink)
+                .lineLimit(1)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .frame(maxWidth: 220)
+                .background(Palette.raised, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+        }
+    }
+
+    /// Accepts dragged entries. `target` turns a position in this view into where they'd land.
+    func calendarDrop(_ drag: CalendarDrag, target: @escaping (CGPoint) -> CalendarDrag.Target?,
+                      commit: @escaping (CalendarEntry, CalendarDrag.Target) -> Void) -> some View {
+        onDrop(of: [.text], delegate: CalendarDropDelegate(drag: drag, target: target, commit: commit))
+    }
+}
+
+private struct CalendarDropDelegate: DropDelegate {
+    let drag: CalendarDrag
+    let target: (CGPoint) -> CalendarDrag.Target?
+    let commit: (CalendarEntry, CalendarDrag.Target) -> Void
+
+    func validateDrop(info: DropInfo) -> Bool { drag.entry != nil }
+
+    func dropEntered(info: DropInfo) { follow(info) }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        follow(info)
+        return DropProposal(operation: .move)
+    }
+
+    func dropExited(info: DropInfo) { drag.target = nil }
+
+    func performDrop(info: DropInfo) -> Bool {
+        // Land where the mark is: on iPad the location given at the drop itself can be off.
+        let entry = drag.entry, landing = drag.target ?? target(info.location)
+        drag.finish()
+        guard let entry, let landing else { return false }
+        commit(entry, landing)
+        return true
+    }
+
+    private func follow(_ info: DropInfo) {
+        let next = target(info.location)
+        if drag.target != next { drag.target = next }
+    }
+}

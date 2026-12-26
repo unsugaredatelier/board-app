@@ -33,13 +33,17 @@ extension Board: BoardTreeNode, ScheduleAttributes, ReminderAttributes {
         }
     }
 
-    /// Whether an alarm will ring for it: it has alarms and a date, and isn't a completed task.
+    /// Whether an alarm will ring for it: it has alarms and a date (its own or the alarm's),
+    /// and isn't a completed task.
     public var hasActiveReminders: Bool {
-        guard remindersData != nil, !reminders.isEmpty else { return false }
+        guard remindersData != nil else { return false }
+        let reminders = reminders
+        guard !reminders.isEmpty else { return false }
+        let hasOwnTime = reminders.contains(where: \.isAbsolute)
         switch role {
         case .board: return false
-        case .task: return !isCompleted && dueDate != nil
-        case .event: return startDate != nil
+        case .task: return !isCompleted && (dueDate != nil || hasOwnTime)
+        case .event: return startDate != nil || hasOwnTime
         }
     }
 
@@ -62,9 +66,34 @@ extension CanvasItem {
         set { kindRaw = newValue.rawValue }
     }
 
+    /// How far a picture is turned: degrees clockwise, in (-180, 180]. Always 0 for other cards.
+    ///
+    /// Kept in `urlString`, which pictures don't otherwise use, as "image:?rotation=90". A new
+    /// field would stop every card from syncing until its CloudKit schema is deployed to Production.
+    public var rotation: Double {
+        get {
+            guard kind == .image, let urlString,
+                  let value = URLComponents(string: urlString)?.queryItems?.first(where: { $0.name == "rotation" })?.value
+            else { return 0 }
+            return ImageGeometry.normalized(Double(value) ?? 0)
+        }
+        set {
+            guard kind == .image else { return }
+            let degrees = ImageGeometry.normalized(newValue)
+            urlString = degrees == 0 ? nil : "image:?rotation=\(degrees)"
+        }
+    }
+
     var ref: ItemRef? {
         guard let boardID = board?.id else { return nil }
         return ItemRef(id: id, boardID: boardID, kind: kind, markdown: markdown,
                        fromID: fromID, toID: toID, targetBoardID: targetBoardID, targetItemID: targetItemID)
+    }
+}
+
+extension Board {
+    /// Waiting in the inbox: no area and no parent board yet. A finished task needs no sorting.
+    public var isUnsorted: Bool {
+        parent == nil && rootCategory == .inbox && !(role == .task && isCompleted)
     }
 }
