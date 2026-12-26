@@ -20,34 +20,18 @@ struct AffiliationEditor: View {
     private var store: BoardStore { BoardStore(context: context) }
 
     var body: some View {
-        let roots = boards.filter { $0.parent == nil && $0.rootCategory != .inbox }
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    names
-                    if !lens.all.isEmpty {
-                        let first = roots.filter { undecided.contains($0.id) }
-                        if !first.isEmpty { section("소속을 정할 보드", first) }
-                        ForEach(BoardCategory.sections) { category in
-                            let rows = roots.filter { $0.rootCategory == category && !undecided.contains($0.id) }
-                            if !rows.isEmpty { section(category.displayName, rows) }
-                        }
+            page
+                .background(Palette.surface)
+                .navigationTitle("소속")
+                #if os(iOS)
+                .navigationBarTitleDisplayMode(.inline)
+                #endif
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("완료") { dismiss() }.accessibilityIdentifier("affiliation.done")
                     }
                 }
-                .padding(metrics.margin)
-                .frame(maxWidth: metrics.column, alignment: .leading)
-                .frame(maxWidth: .infinity)
-            }
-            .background(Palette.surface)
-            .navigationTitle("소속")
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("완료") { dismiss() }.accessibilityIdentifier("affiliation.done")
-                }
-            }
         }
         .tint(Palette.accent)
         #if os(macOS)
@@ -56,14 +40,48 @@ struct AffiliationEditor: View {
         .presentationDetents([.large])
         .onAppear(perform: start)
         .onDisappear(perform: tidy)
-        .confirmationDialog("‘\(deleting?.name ?? "")’ 소속 삭제",
-                            isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
-                            titleVisibility: .visible, presenting: deleting) { item in
+        .confirmationDialog(deletingTitle, isPresented: isDeleting, titleVisibility: .visible, presenting: deleting) { item in
             Button("삭제", role: .destructive) { remove(item) }
             Button("취소", role: .cancel) {}
         } message: { _ in
             Text("보드는 지워지지 않아요. 이 소속만 있던 보드는 소속을 다시 정해야 해요.")
         }
+    }
+
+    private var deletingTitle: String { "‘\(deleting?.name ?? "")’ 소속 삭제" }
+
+    private var isDeleting: Binding<Bool> {
+        Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })
+    }
+
+    private var page: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                names
+                ForEach(groups) { section($0.title, $0.boards) }
+            }
+            .padding(metrics.margin)
+            .frame(maxWidth: metrics.column, alignment: .leading)
+            .frame(maxWidth: .infinity)
+        }
+    }
+
+    private struct BoardGroup: Identifiable {
+        let title: String
+        let boards: [Board]
+        var id: String { title }
+    }
+
+    /// Boards to decide first, then the rest by area.
+    private var groups: [BoardGroup] {
+        guard !lens.all.isEmpty else { return [] }
+        let roots = boards.filter { $0.parent == nil && $0.rootCategory != .inbox }
+        var groups = [BoardGroup(title: "소속을 정할 보드", boards: roots.filter { undecided.contains($0.id) })]
+        for category in BoardCategory.sections {
+            let rows = roots.filter { $0.rootCategory == category && !undecided.contains($0.id) }
+            groups.append(BoardGroup(title: category.displayName, boards: rows))
+        }
+        return groups.filter { !$0.boards.isEmpty }
     }
 
     private var names: some View {
