@@ -46,7 +46,7 @@ command, *rest = sys.argv[1:]
 certs = certificates()
 if command == "list":
     for i, c in sorted(certs.items(), key=lambda x: x[1]["expirationDate"]):
-        print(i, c["certificateType"], "expires", c["expirationDate"][:10], "made by API" if made_by_api(c) else "made by a person")
+        print(i, c["certificateType"], "expires", c["expirationDate"], "made by API" if made_by_api(c) else "made by a person")
 elif command == "revoke":
     revoke([i.strip() for i in rest[0].split(",") if i.strip()], certs)
 else:
