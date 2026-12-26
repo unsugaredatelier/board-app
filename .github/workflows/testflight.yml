@@ -15,6 +15,10 @@ on:
         type: choice
         options: [both, ios, macos]
         default: both
+      upload:
+        description: "Upload to TestFlight (off = only check that the signed archive builds)"
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -63,9 +67,7 @@ jobs:
           xcodebuild -version
       - name: Generate Xcode project
         if: steps.gate.outputs.run == 'yes'
-        run: |
-          brew install xcodegen
-          xcodegen generate
+        run: ci/generate-project.sh
       - name: Install existing iOS distribution identity
         if: steps.gate.outputs.run == 'yes' && matrix.platform == 'ios'
         env:
@@ -103,7 +105,7 @@ jobs:
             DEVELOPMENT_TEAM="$TEAM" CURRENT_PROJECT_VERSION="${{ github.run_number }}" \
             -quiet
       - name: Upload to App Store Connect
-        if: steps.gate.outputs.run == 'yes'
+        if: steps.gate.outputs.run == 'yes' && inputs.upload
         env:
           TEAM: ${{ secrets.APPLE_TEAM_ID }}
           KEY_ID: ${{ secrets.ASC_KEY_ID }}
