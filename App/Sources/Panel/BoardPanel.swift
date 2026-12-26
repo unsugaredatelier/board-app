@@ -98,7 +98,7 @@ struct BoardPanel: View {
             if focused { openFields() }
         }
         .onAppear { if DemoData.opensAddForm { openDemoForm() } }
-        .onChange(of: tab) { if addingFields { openFields() } }
+        .onChange(of: tab) { if addingFields || quickFocused { openFields() } }
     }
 
     // MARK: Details
