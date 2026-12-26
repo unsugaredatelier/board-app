@@ -396,15 +396,13 @@ struct SidebarNode: View {
             .lineLimit(1)
             .foregroundStyle(board.title.isEmpty ? Palette.ink3 : Palette.ink)
             .frame(maxWidth: .infinity, alignment: .leading)
-            // The empty part next to a short title counts too.
+            // The empty part next to a short title opens the menu and drags too.
             .contentShape(Rectangle())
             .tag(Destination.board(board.id))
             .sidebarSelection(selection == .board(board.id))
         .contextMenu { BoardMenuItems(board: board, actions: actions, siblings: siblings) }
-        // On iPhone and iPad the long press is the menu's alone. A row that could also be dragged
-        // sometimes gave neither: letting go opened the board.
-        #if os(macOS)
         .onDrag { drag.begin(board) } preview: { dragPreview }
+        #if os(macOS)
         // Rows leave a gap between their texts. Reaching into it lets a board be dropped between two others.
         .padding(.vertical, Self.dropReach)
         .contentShape(Rectangle())
@@ -428,7 +426,6 @@ struct SidebarNode: View {
     }
 }
 
-#if os(macOS)
 extension SidebarNode {
     private var dragPreview: some View {
         Text(board.displayTitle)
@@ -439,6 +436,7 @@ extension SidebarNode {
             .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Palette.hairlineStrong, lineWidth: 1))
     }
 
+    #if os(macOS)
     /// Rows meet without a gap: a drop exactly between two of them must count too.
     private static var dropReach: CGFloat { 8 }
 
@@ -461,8 +459,8 @@ extension SidebarNode {
     private var dropLine: some View {
         Capsule().fill(Palette.accent).frame(height: 2).allowsHitTesting(false)
     }
+    #endif
 }
-#endif
 
 /// The board being dragged in the sidebar and where it would land.
 @Observable
