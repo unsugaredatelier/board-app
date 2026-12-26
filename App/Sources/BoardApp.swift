@@ -52,6 +52,14 @@ struct BoardApp: App {
             .frame(minWidth: 900, minHeight: 600)
             #endif
             .task { repairTree() }
+            #if DEBUG
+            .task {
+                // UI test: `-demoDigest YES` rings the morning summary of the sample data right away.
+                if DemoData.isEnabled, UserDefaults.standard.bool(forKey: "demoDigest") {
+                    await ReminderScheduler.shared.previewDigest(container: container)
+                }
+            }
+            #endif
             .onChange(of: sync.importCount) { repairTree() }
         }
         .modelContainer(container)
@@ -64,9 +72,16 @@ struct BoardApp: App {
         .onChange(of: scenePhase) { _, phase in
             // Leaving the app: write everything now; iOS may end the process without warning.
             if phase != .active { SaveStatus.shared.flush(BoardStore(context: container.mainContext)) }
-            // Back in the app: permission may have changed in Settings, alarms may have passed.
-            if phase == .active { ReminderScheduler.shared.setNeedsReschedule() }
+            if phase == .active { ReminderScheduler.shared.appBecameActive() }
+            #if os(iOS)
+            if phase == .background { ReminderScheduler.shared.scheduleBackgroundRefresh() }
+            #endif
         }
+        #if os(iOS)
+        .backgroundTask(.appRefresh(ReminderScheduler.refreshTaskID)) {
+            await ReminderScheduler.shared.backgroundRefresh()
+        }
+        #endif
         #if os(macOS)
         .defaultSize(width: 1200, height: 800)
         .windowResizability(.contentMinSize)

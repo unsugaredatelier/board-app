@@ -289,4 +289,45 @@ final class BoardStoreTests: XCTestCase {
         fetched.reminders = []
         XCTAssertNil(fetched.remindersData)
     }
+
+    func testDraftFilledInBeforeItIsAddedKeepsItsFields() throws {
+        let parent = try store.createRoot(title: "보드", in: .projects)
+        let draft = Board(title: "", role: .task)
+        draft.dueDate = Date(timeIntervalSince1970: 1_800_000_000)
+        draft.hasDueTime = true
+        draft.recurrence = Recurrence(frequency: .monthly, anchorDay: 16, workday: .onOrAfterDay)
+        draft.reminders = [.minutesBefore(10)]
+        XCTAssertEqual(try store.scheduleBoards().count, 0)
+        draft.title = "월세"
+        store.add(draft, to: parent)
+        try store.save()
+
+        let saved = try XCTUnwrap(store.board(id: draft.id))
+        XCTAssertEqual(saved.parent?.id, parent.id)
+        XCTAssertEqual(saved.title, "월세")
+        XCTAssertEqual(saved.dueDate, Date(timeIntervalSince1970: 1_800_000_000))
+        XCTAssertEqual(saved.recurrence, Recurrence(frequency: .monthly, anchorDay: 16, workday: .onOrAfterDay))
+        XCTAssertEqual(saved.reminders, [.minutesBefore(10)])
+        XCTAssertFalse(saved.isPlaced)
+    }
+
+    func testChosenAlarmTimeNeedsNoDueDateAndFollowsRepeats() throws {
+        let calendar = Calendar.current
+        let ring = calendar.date(byAdding: .day, value: 2, to: calendar.startOfDay(for: .now))!.addingTimeInterval(9.5 * 3600)
+        let loose = try store.createRoot(title: "날짜 없는 일", in: .projects, role: .task)
+        loose.reminders = [.at(ring)]
+        try store.save()
+        XCTAssertEqual(try store.board(id: loose.id)?.reminders, [.at(ring)])
+        XCTAssertTrue(loose.hasActiveReminders)
+        XCTAssertEqual(ReminderPlanner.plan([loose]).map(\.fireDate), [ring])
+
+        let weekly = try store.createRoot(title: "주간 정리", in: .areas, role: .task)
+        weekly.dueDate = calendar.date(byAdding: .day, value: 2, to: calendar.startOfDay(for: .now))
+        weekly.recurrence = Recurrence(frequency: .weekly)
+        weekly.reminders = [.at(ring)]
+        let receipt = store.completeWithUndo(weekly, includingSubtasks: false)
+        XCTAssertEqual(weekly.reminders, [.at(calendar.date(byAdding: .day, value: 7, to: ring)!)])
+        XCTAssertTrue(try store.undoCompletion(receipt))
+        XCTAssertEqual(weekly.reminders, [.at(ring)])
+    }
 }

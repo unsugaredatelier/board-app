@@ -83,7 +83,14 @@ public struct BoardStore {
     /// without one it waits in the parent's "미배치" tray (quick input).
     @discardableResult
     public func createChild(title: String, in parent: Board, role: BoardRole = .board, at position: (x: Double, y: Double)? = nil) -> Board {
-        let board = Board(title: title, role: role)
+        add(Board(title: title, role: role), to: parent, at: position)
+    }
+
+    /// Puts a board that was filled in before it existed (the panel's add form) inside `parent`.
+    @discardableResult
+    public func add(_ board: Board, to parent: Board, at position: (x: Double, y: Double)? = nil) -> Board {
+        board.createdAt = Date()
+        board.updatedAt = Date()
         board.sortIndex = ((parent.children ?? []).map(\.sortIndex).max() ?? -1) + 1
         if let position {
             board.isPlaced = true
@@ -204,6 +211,7 @@ public struct BoardStore {
             let due: Date?
             let recurrence: Data?
             let timed: Bool
+            let reminders: Data?
 
             init(_ board: Board) {
                 id = board.id
@@ -212,6 +220,7 @@ public struct BoardStore {
                 due = board.dueDate
                 recurrence = board.recurrenceData
                 timed = board.hasDueTime
+                reminders = board.remindersData
             }
         }
         fileprivate let before: [State]
@@ -238,6 +247,7 @@ public struct BoardStore {
             target.completedAt = previous.completedAt
             target.dueDate = previous.due
             target.recurrenceData = previous.recurrence
+            target.remindersData = previous.reminders
             target.updatedAt = .now
         }
         return true
@@ -256,6 +266,9 @@ public struct BoardStore {
            let next = TaskRules.nextDueDate(current: task.dueDate, recurrence: rule, now: now, calendar: calendar) {
             let anchored = rule.anchored(to: task.dueDate ?? now, calendar: calendar)
             if anchored != rule { task.recurrence = anchored }
+            if let due = task.dueDate, task.reminders.contains(where: \.isAbsolute) {
+                task.reminders = task.reminders.map { $0.moved(from: due, to: next, calendar: calendar) }
+            }
             task.dueDate = next
             task.isCompleted = false
         } else {

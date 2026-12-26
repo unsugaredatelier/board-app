@@ -7,6 +7,19 @@ public struct Recurrence: Codable, Hashable, Sendable {
         case daily, weekly, monthly, yearly
     }
 
+    /// Monthly only: which working day (not a weekend, not a Korean public holiday) it falls on.
+    public enum WorkdayRule: String, Codable, Sendable, CaseIterable {
+        /// The first working day on or after `anchorDay`. Can run into the next month.
+        case onOrAfterDay
+        /// The last working day on or before `anchorDay`. Can run back into the month before.
+        case onOrBeforeDay
+        case firstOfMonth
+        case lastOfMonth
+
+        /// Whether it counts from `anchorDay`.
+        public var usesDay: Bool { self == .onOrAfterDay || self == .onOrBeforeDay }
+    }
+
     public var frequency: Frequency
     /// Every N days/weeks/months/years. Values below 1 are treated as 1.
     public var interval: Int
@@ -18,13 +31,16 @@ public struct Recurrence: Codable, Hashable, Sendable {
     /// Monthly and yearly: the day of month the series is meant to fall on. Kept so a task due
     /// on the 31st comes back to the 31st after a shorter month instead of drifting to the 28th.
     public var anchorDay: Int?
+    /// Builds before this field read the rule as plain monthly.
+    public var workday: WorkdayRule?
 
-    public init(frequency: Frequency, interval: Int = 1, weekdays: Set<Int> = [], endDate: Date? = nil, anchorDay: Int? = nil) {
+    public init(frequency: Frequency, interval: Int = 1, weekdays: Set<Int> = [], endDate: Date? = nil, anchorDay: Int? = nil, workday: WorkdayRule? = nil) {
         self.frequency = frequency
         self.interval = interval
         self.weekdays = weekdays
         self.endDate = endDate
         self.anchorDay = anchorDay
+        self.workday = workday
     }
 
     /// The rule with `anchorDay` filled from `date` when it matters and isn't set yet.
@@ -46,6 +62,8 @@ public struct Recurrence: Codable, Hashable, Sendable {
             next = nextWeekday(after: date, step: step, calendar: calendar)
         case .weekly:
             next = calendar.date(byAdding: .weekOfYear, value: step, to: date)
+        case .monthly where workday != nil:
+            next = nextWorkday(after: date, step: step, calendar: calendar)
         case .monthly:
             next = calendar.date(byAdding: .month, value: step, to: date).map { reanchored($0, calendar: calendar) }
         case .yearly:
@@ -54,6 +72,47 @@ public struct Recurrence: Codable, Hashable, Sendable {
         guard let next else { return nil }
         if let endDate, next > endDate { return nil }
         return next
+    }
+
+    /// The first date the rule falls on, on or after the day of `date`. `date` itself unless there
+    /// is a working-day rule: only those choose dates of their own.
+    public func firstOccurrence(onOrAfter date: Date, calendar: Calendar = .current) -> Date {
+        guard frequency == .monthly, workday != nil else { return date }
+        let day = calendar.startOfDay(for: date)
+        return (-1...2).compactMap { occurrence(monthOffset: $0, from: date, calendar: calendar) }.first { $0 >= day } ?? date
+    }
+
+    private func nextWorkday(after date: Date, step: Int, calendar: Calendar) -> Date? {
+        // An occurrence can sit in a neighbouring month: count from the month it belongs to.
+        for offset in -1...1 {
+            if let own = occurrence(monthOffset: offset, from: date, calendar: calendar), calendar.isDate(own, inSameDayAs: date) {
+                return occurrence(monthOffset: offset + step, from: date, calendar: calendar)
+            }
+        }
+        // The date was moved by hand: fall back in with the rule.
+        return calendar.date(byAdding: .day, value: 1, to: date).map { firstOccurrence(onOrAfter: $0, calendar: calendar) }
+    }
+
+    /// The working day that belongs to the month `monthOffset` away from `date`, at its time of day.
+    private func occurrence(monthOffset: Int, from date: Date, calendar: Calendar) -> Date? {
+        guard let workday,
+              let thisMonth = calendar.dateInterval(of: .month, for: date)?.start,
+              let month = calendar.date(byAdding: .month, value: monthOffset, to: thisMonth),
+              let length = calendar.range(of: .day, in: .month, for: month)?.count else { return nil }
+        let start: Int
+        switch workday {
+        case .firstOfMonth: start = 1
+        case .lastOfMonth: start = length
+        case .onOrAfterDay, .onOrBeforeDay: start = min(max(1, anchorDay ?? calendar.component(.day, from: date)), length)
+        }
+        let direction = workday == .onOrAfterDay || workday == .firstOfMonth ? 1 : -1
+        for step in 0..<31 {
+            guard let day = calendar.date(byAdding: .day, value: start - 1 + step * direction, to: month) else { return nil }
+            guard KoreanHolidays.isWorkday(day, calendar: calendar) else { continue }
+            let time = calendar.dateComponents([.hour, .minute, .second], from: date)
+            return calendar.date(bySettingHour: time.hour ?? 0, minute: time.minute ?? 0, second: time.second ?? 0, of: day)
+        }
+        return nil
     }
 
     /// Moves `date` to `anchorDay`, or to the month's last day when the month is shorter.

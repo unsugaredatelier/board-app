@@ -33,13 +33,17 @@ extension Board: BoardTreeNode, ScheduleAttributes, ReminderAttributes {
         }
     }
 
-    /// Whether an alarm will ring for it: it has alarms and a date, and isn't a completed task.
+    /// Whether an alarm will ring for it: it has alarms and a date (its own or the alarm's),
+    /// and isn't a completed task.
     public var hasActiveReminders: Bool {
-        guard remindersData != nil, !reminders.isEmpty else { return false }
+        guard remindersData != nil else { return false }
+        let reminders = reminders
+        guard !reminders.isEmpty else { return false }
+        let hasOwnTime = reminders.contains(where: \.isAbsolute)
         switch role {
         case .board: return false
-        case .task: return !isCompleted && dueDate != nil
-        case .event: return startDate != nil
+        case .task: return !isCompleted && (dueDate != nil || hasOwnTime)
+        case .event: return startDate != nil || hasOwnTime
         }
     }
 

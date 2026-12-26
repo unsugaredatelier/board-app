@@ -13,13 +13,31 @@ struct BoardPanel: View {
 
     enum Tab: String { case tasks, events }
 
+    /// What the add field will create. `item` is a real board that isn't stored until it is added,
+    /// so the form is the very card used for editing.
+    private struct Draft {
+        var text = ""
+        var item: Board
+
+        init(_ tab: Tab) {
+            item = Board(title: "", role: tab == .tasks ? .task : .event)
+            if tab == .events {
+                let start = EventTiming.suggestedStart()
+                item.startDate = start
+                item.endDate = start.addingTimeInterval(3600)
+            }
+        }
+    }
+
     @Environment(\.modelContext) private var context
     @Environment(\.metrics) private var metrics
     @AppStorage("panel.tab") private var tab: Tab = .tasks
     @AppStorage("panel.showCompleted") private var showCompleted = false
     @State private var showPast = false
-    @State private var taskDraft = PanelDraft.empty(.task)
-    @State private var eventDraft = PanelDraft.empty(.event)
+    /// The add form, kept per tab so switching never loses a half-filled one.
+    @State private var drafts: [Tab: Draft] = [:]
+    /// Whether the add form shows its dates, repeat and alarms.
+    @State private var addingFields = false
     /// The tab whose new item is waiting for a failed save to be retried.
     @State private var pending: Tab?
     @State private var openGroups: Set<UUID> = []
@@ -53,7 +71,7 @@ struct BoardPanel: View {
                 lists
                 // The lists stay put; the canvas card is previewed under them. On iPhone the sheet is
                 // opened for the lists alone.
-                if DeviceClass.current != .phone, let preview = selectedPreview {
+                if DeviceClass.current != .phone, !quickFocused, !addingFields, let preview = selectedPreview {
                     VStack(spacing: 0) {
                         Hairline()
                         CardPreview(card: preview, actions: actions)
@@ -74,8 +92,12 @@ struct BoardPanel: View {
         .onChange(of: SaveStatus.shared.issue) { _, issue in
             guard issue == nil, let done = pending else { return }
             pending = nil
-            clearDraft(done)
+            finishAdding(done)
         }
+        .onChange(of: quickFocused) { _, focused in
+            if focused { openFields() }
+        }
+        .onChange(of: tab) { if addingFields { openFields() } }
     }
 
     // MARK: Details
@@ -130,14 +152,21 @@ struct BoardPanel: View {
         return VStack(spacing: 0) {
             VStack(spacing: metrics.spacing.m) {
                 PanelTabs(tab: $tab, tasks: tasks.openCount, events: agenda.upcomingCount)
-                PanelQuickAdd(role: role, draft: tab == .tasks ? $taskDraft : $eventDraft,
-                              focused: $quickFocused, disabled: pending != nil, submit: addQuick)
+                PanelQuickAdd(role: role, text: draftText, expanded: addingFields,
+                              focused: $quickFocused, disabled: pending != nil, toggleFields: toggleFields, submit: addQuick)
             }
             .padding(.horizontal, metrics.spacing.l)
             .padding(.top, topPadding)
             .padding(.bottom, metrics.spacing.xs)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
+                    if addingFields, pending == nil, let draft = drafts[tab] {
+                        ScheduleFields(board: draft.item)
+                            .id(draft.item.id)
+                            .padding(.horizontal, metrics.spacing.l)
+                            .padding(.top, metrics.spacing.xs)
+                            .transition(.opacity)
+                    }
                     if tab == .tasks { taskList(tasks) } else { eventList(agenda) }
                     subBoards
                     backlinks
@@ -145,6 +174,8 @@ struct BoardPanel: View {
                 .padding(.bottom, metrics.spacing.xl)
             }
             .scrollDismissesKeyboard(.interactively)
+            // Opening the form or adding an item starts from the top, where it shows.
+            .id(addingFields)
         }
     }
 
@@ -402,28 +433,51 @@ struct BoardPanel: View {
         SaveStatus.shared.flush(store)
     }
 
+    private var draftText: Binding<String> {
+        Binding(get: { drafts[tab]?.text ?? "" }, set: { new in
+            if drafts[tab] == nil { drafts[tab] = Draft(tab) }
+            // After an item is added the form is folded; typing the next one brings it back.
+            if drafts[tab]?.text.isEmpty == true, !new.isEmpty { openFields() }
+            drafts[tab]?.text = new
+        })
+    }
+
+    private func openFields() {
+        if let draft = drafts[tab] {
+            // An untouched event form left open for hours would start in the past.
+            if tab == .events, draft.text.isEmpty, (draft.item.startDate ?? .now) < .now { drafts[tab] = Draft(tab) }
+        } else {
+            drafts[tab] = Draft(tab)
+        }
+        withAnimation(Motion.quick) { addingFields = true }
+    }
+
+    private func toggleFields() {
+        guard addingFields else { return openFields() }
+        withAnimation(Motion.quick) { addingFields = false }
+        if drafts[tab]?.text.isEmpty == true {
+            // Folded with nothing typed: called off.
+            drafts[tab] = nil
+            quickFocused = false
+        }
+    }
+
     /// Goes to the board's "미배치" tray; drag it onto the canvas whenever.
     private func addQuick() {
-        let draft = tab == .tasks ? taskDraft : eventDraft
-        guard pending == nil, !draft.title.isEmpty else { return }
-        let item = store.createChild(title: draft.title, in: board, role: role)
-        if role == .task {
-            item.dueDate = draft.date
-            item.hasDueTime = draft.date != nil && draft.timed
-        } else {
-            let start = draft.date ?? EventTiming.suggestedStart()
-            let span = draft.timed ? DateInterval(start: start, duration: 3600) : EventTiming.allDay(from: start, through: start)
-            item.startDate = span.start
-            item.endDate = span.end
-            item.isAllDay = !draft.timed
-        }
+        guard pending == nil, let draft = drafts[tab] else { return }
+        let title = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty else { return }
+        draft.item.title = title
+        store.add(draft.item, to: board)
         guard SaveStatus.shared.flush(store) else { pending = tab; return }
-        clearDraft(tab)
+        finishAdding(tab)
         quickFocused = true
     }
 
-    private func clearDraft(_ tab: Tab) {
-        if tab == .tasks { taskDraft = .empty(.task) } else { eventDraft = .empty(.event) }
+    /// The form folds so the new item is in view; the field keeps the keyboard for the next one.
+    private func finishAdding(_ tab: Tab) {
+        drafts[tab] = nil
+        withAnimation(Motion.standard) { addingFields = false }
     }
 }
 

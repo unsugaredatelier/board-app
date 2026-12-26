@@ -113,6 +113,12 @@ struct RootView: View {
             ReminderScheduler.shared.openRequest = nil
             destination = .board(id)
         }
+        .onChange(of: ReminderScheduler.shared.openCalendarRequest, initial: true) { _, requested in
+            // The tapped morning summary opens the calendar, which starts on today.
+            guard requested else { return }
+            ReminderScheduler.shared.openCalendarRequest = false
+            destination = .calendar
+        }
         .sensoryFeedback(.success, trigger: feedback)
         .alert("이름 변경", isPresented: isPresent($renaming)) {
             TextField("제목", text: $renameText)
