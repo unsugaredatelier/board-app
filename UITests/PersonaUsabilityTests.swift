@@ -244,7 +244,9 @@ final class PersonaUsabilityTests: XCTestCase {
         journal = Journal(name: isPad ? "ipad-add" : "iphone-add")
         app.launchArguments += ["-demo", "YES", "-demoBoard", "이사 준비", "-demoPanel", "YES", "-panel.open", "YES", "-panel.tab", "tasks"]
         app.launch()
-        for (index, orientation) in (isPad ? [UIDeviceOrientation.landscapeLeft, .portrait] : [.portrait]).enumerated() {
+        let orientations: [UIDeviceOrientation] = isPad ? [.landscapeLeft, .portrait] : [.portrait]
+        for index in orientations.indices {
+            let orientation = orientations[index]
             XCUIDevice.shared.orientation = orientation
             sleep(2)
             XCTAssertTrue(openPanel(), "패널이 안 열림")
