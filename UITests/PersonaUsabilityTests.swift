@@ -259,6 +259,8 @@ final class PersonaUsabilityTests: XCTestCase {
             sleep(1)
             shot("add-\(index)-1-\(name)-입력칸")
             field("태스크 추가").typeText(title)
+            // A fresh simulator covers the keyboard with a tip about swipe typing.
+            for name in ["Continue", "계속"] where app.buttons[name].exists { app.buttons[name].tap(); sleep(1) }
             turnOn(due)
             XCTAssertTrue(app.switches["시간 지정"].firstMatch.waitForExistence(timeout: 4), "\(name): 마감일을 켜도 날짜 칸이 안 나옴")
             let rule = index == 0 ? "특정일 포함 첫 번째 평일" : "매월 마지막 평일"
@@ -319,7 +321,8 @@ final class PersonaUsabilityTests: XCTestCase {
         shot("digest-1-배너")
         banner.tap()
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 20), "요약을 눌러도 앱이 안 열림")
-        XCTAssertTrue(app.buttons["calendar.compose"].firstMatch.waitForExistence(timeout: 20), "요약을 눌러도 캘린더가 안 열림")
+        // Whichever view the calendar was left in.
+        XCTAssertTrue(mode("month").waitForExistence(timeout: 20), "요약을 눌러도 캘린더가 안 열림")
         shot("digest-2-눌러서-캘린더")
     }
 
