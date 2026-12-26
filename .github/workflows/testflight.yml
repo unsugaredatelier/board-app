@@ -22,6 +22,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: testflight
@@ -68,6 +69,31 @@ jobs:
       - name: Generate Xcode project
         if: steps.gate.outputs.run == 'yes'
         run: ci/generate-project.sh
+      # Deploys can start right after a merge: these tests stand in for CI unless it already passed.
+      - name: Package tests (skipped if CI passed for this commit)
+        if: steps.gate.outputs.run == 'yes'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          passed=$(gh api -X GET "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs" \
+            -f head_sha="$GITHUB_SHA" -f status=success --jq .total_count || echo 0)
+          if [ "$passed" -gt 0 ]; then echo "CI already passed for $GITHUB_SHA."; exit 0; fi
+          swift test --package-path Packages/BoardCore
+          swift test --package-path Packages/BoardData
+      - uses: actions/cache@v4
+        if: steps.gate.outputs.run == 'yes'
+        with:
+          path: ${{ runner.temp }}/packages
+          key: swift-packages-${{ hashFiles('project.yml') }}
+      - name: Fetch Swift packages
+        if: steps.gate.outputs.run == 'yes'
+        run: |
+          for attempt in 1 2 3 4; do
+            xcodebuild -resolvePackageDependencies -project BoardApp.xcodeproj -scheme BoardApp \
+              -clonedSourcePackagesDirPath "$RUNNER_TEMP/packages" && exit 0
+            sleep $((attempt * 10))
+          done
+          exit 1
       - name: Install existing iOS distribution identity
         if: steps.gate.outputs.run == 'yes' && matrix.platform == 'ios'
         env:
@@ -101,6 +127,7 @@ jobs:
           fi
           xcodebuild archive -project BoardApp.xcodeproj -scheme BoardApp \
             -destination "$DEST" -archivePath "$RUNNER_TEMP/BoardApp.xcarchive" \
+            -clonedSourcePackagesDirPath "$RUNNER_TEMP/packages" \
             "${SIGN[@]}" \
             DEVELOPMENT_TEAM="$TEAM" CURRENT_PROJECT_VERSION="${{ github.run_number }}" \
             -quiet
