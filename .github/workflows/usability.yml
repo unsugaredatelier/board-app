@@ -4,6 +4,12 @@ name: Usability
 # usability-shots branch (artifact downloads are blocked from the cloud sessions).
 on:
   workflow_dispatch:
+    inputs:
+      runner:
+        description: "macOS runner (Intel is slower, but starts when Apple silicon runners are full)"
+        type: choice
+        options: [macos-15, macos-15-intel]
+        default: macos-15
   push:
     branches: ['claude/**', 'gpt/**']
     paths: ['UITests/**', 'scripts/usability.sh', '.github/workflows/usability.yml', 'App/**']
@@ -17,7 +23,7 @@ permissions:
 
 jobs:
   usability:
-    runs-on: macos-15
+    runs-on: ${{ inputs.runner || 'macos-15' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -26,7 +32,7 @@ jobs:
           XCODE=$(ls -d /Applications/Xcode_*.app | grep -vi beta | sort -V | tail -1)
           sudo xcode-select -s "$XCODE"
           xcodebuild -version
-      - run: brew install xcodegen && xcodegen generate
+      - run: ci/generate-project.sh
       - run: scripts/usability.sh
       - name: Publish to the usability-shots branch
         if: always()
