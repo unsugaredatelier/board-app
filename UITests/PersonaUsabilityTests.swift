@@ -434,6 +434,26 @@ final class PersonaUsabilityTests: XCTestCase {
         sleep(1)
     }
 
+    /// Temporary: does a 1.2 s press open the menu in the app before this PR too?
+    func testMenuPressRate() {
+        journal = Journal(name: isPad ? "ipad-press" : "iphone-press")
+        if isPad { XCUIDevice.shared.orientation = .landscapeLeft }
+        app.launchArguments += ["-demo", "YES"]
+        app.launch()
+        let board = row("브랜드 리뉴얼")
+        XCTAssertTrue(board.waitForExistence(timeout: 15))
+        sleep(3)
+        for seconds in [1.2, 3.0] {
+            for n in 1...6 {
+                board.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.5)).press(forDuration: seconds)
+                let opened = app.buttons["이름 변경"].firstMatch.waitForExistence(timeout: 5)
+                print("Test Case note: \(seconds)s #\(n) menu \(opened)")
+                if opened { app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.03)).tap() } else { showSidebar() }
+                sleep(2)
+            }
+        }
+    }
+
     /// A board's row in the sidebar.
     private func row(_ title: String) -> XCUIElement {
         app.cells.containing(.staticText, identifier: title).firstMatch
