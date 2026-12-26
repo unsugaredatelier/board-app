@@ -18,6 +18,8 @@ enum DemoData {
 
     /// `-demoPanel YES` opens the panel sheet on iPhone; `-demoSelect 계약서 확인` selects a card.
     static var opensPanel: Bool { isEnabled && UserDefaults.standard.bool(forKey: "demoPanel") }
+    /// `-demoAdd YES` opens the panel's add form with a working-day repeat filled in.
+    static var opensAddForm: Bool { isEnabled && UserDefaults.standard.bool(forKey: "demoAdd") }
     static var selectedTitle: String? { isEnabled ? UserDefaults.standard.string(forKey: "demoSelect") : nil }
 
     /// `-demoDigest YES` rings the morning summary of the sample data after leaving the app (UI test).

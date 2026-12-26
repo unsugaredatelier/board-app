@@ -97,6 +97,7 @@ struct BoardPanel: View {
         .onChange(of: quickFocused) { _, focused in
             if focused { openFields() }
         }
+        .onAppear { if DemoData.opensAddForm { openDemoForm() } }
         .onChange(of: tab) { if addingFields { openFields() } }
     }
 
@@ -450,6 +451,18 @@ struct BoardPanel: View {
             drafts[tab] = Draft(tab)
         }
         withAnimation(Motion.quick) { addingFields = true }
+    }
+
+    private func openDemoForm() {
+        var draft = Draft(tab)
+        draft.text = tab == .tasks ? "월세 보내기" : "킥오프 미팅"
+        if tab == .tasks {
+            let rule = Recurrence(frequency: .monthly, anchorDay: 25, workday: .onOrAfterDay)
+            draft.item.dueDate = rule.firstOccurrence(onOrAfter: Calendar.current.startOfDay(for: .now))
+            draft.item.recurrence = rule
+        }
+        drafts[tab] = draft
+        addingFields = true
     }
 
     private func toggleFields() {
