@@ -60,8 +60,7 @@ struct AgendaLine: View {
         }
         .padding(.vertical, metrics.spacing.xs)
         .background(selected ? Palette.fill : Color.clear, in: RoundedRectangle(cornerRadius: metrics.rowRadius, style: .continuous))
-        .contextMenu { handlers.menu(entry) }
-        .calendarDraggable(entry, drag)
+        .calendarDraggable(entry, drag, menu: handlers.menu)
         .overlay(alignment: .bottom) { Hairline() }
     }
 
@@ -241,8 +240,7 @@ struct CalendarTray: View {
         .contentShape(Rectangle())
         .onTapGesture(count: 2) { handlers.open(entry) }
         .simultaneousGesture(TapGesture().onEnded { handlers.select(entry) })
-        .contextMenu { handlers.menu(entry) }
-        .calendarDraggable(entry, drag)
+        .calendarDraggable(entry, drag, menu: handlers.menu)
         .overlay(alignment: .bottom) { Hairline() }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(entry.accessibilityText)

@@ -414,9 +414,12 @@ struct CalendarView: View {
                         }
                     }
                 }
-                Button("삭제", role: .destructive) { delete(.event(board, selection.span)) }
-                    .buttonStyle(.text(Palette.ink2))
-                    .frame(minHeight: metrics.minHitTarget)
+                HStack(spacing: metrics.spacing.xl) {
+                    Button("이동…") { afterClosingDetails { actions.move(board) } }
+                    Button("삭제", role: .destructive) { delete(.event(board, selection.span)) }
+                }
+                .buttonStyle(.text(Palette.ink2))
+                .frame(minHeight: metrics.minHitTarget)
             }
             .id(board.id)
         }

@@ -163,22 +163,37 @@ final class CalendarDrag {
 }
 
 extension View {
-    /// Makes an entry draggable when it can move. On iPhone and iPad a long press picks it up.
+    /// Makes an entry draggable when it can move, with a menu of what else can be done.
+    /// On iPhone and iPad a long press picks it up. A menu there would open on the same press and
+    /// catch the finger, so what can be dragged has none: its details offer the same actions.
     @ViewBuilder
-    func calendarDraggable(_ entry: CalendarEntry, _ drag: CalendarDrag) -> some View {
+    func calendarDraggable(_ entry: CalendarEntry, _ drag: CalendarDrag,
+                           menu: @escaping (CalendarEntry) -> AnyView) -> some View {
+        #if os(macOS)
         if entry.canMove {
-            onDrag { drag.begin(entry) } preview: {
-                Text(entry.displayTitle)
-                    .typed(.meta)
-                    .foregroundStyle(Palette.ink)
-                    .lineLimit(1)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .frame(maxWidth: 220)
-                    .background(Palette.raised, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-            }
+            contextMenu { menu(entry) }.calendarLift(entry, drag)
         } else {
-            self
+            contextMenu { menu(entry) }
+        }
+        #else
+        if entry.canMove {
+            calendarLift(entry, drag)
+        } else {
+            contextMenu { menu(entry) }
+        }
+        #endif
+    }
+
+    private func calendarLift(_ entry: CalendarEntry, _ drag: CalendarDrag) -> some View {
+        onDrag { drag.begin(entry) } preview: {
+            Text(entry.displayTitle)
+                .typed(.meta)
+                .foregroundStyle(Palette.ink)
+                .lineLimit(1)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .frame(maxWidth: 220)
+                .background(Palette.raised, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
         }
     }
 
