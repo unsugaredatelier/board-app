@@ -379,16 +379,15 @@ final class PersonaUsabilityTests: XCTestCase {
         shot("s2-사이드바-전체")
 
         // Another affiliation hides it, and is taken for a new board without asking.
-        app.buttons["scope.Studio"].firstMatch.tap()
-        sleep(1)
+        // Every tap must count, however often it switches.
+        for name in ["개인", "가게", "Studio", "전체", "가게", "개인", "전체", "Studio"] { switchScope(name) }
         shot("s3-사이드바-Studio")
         if !isPad { XCTAssertFalse(shop.firstMatch.exists, "다른 소속 보드가 사이드바에 남음") }
         app.buttons["새 보드"].firstMatch.tap()
         XCTAssertFalse(app.buttons["affiliation.pick.가게"].firstMatch.waitForExistence(timeout: 2), "보고 있는 소속이 있는데 또 물음")
         XCTAssertTrue(renameOpenBoard("StudioBoard"))
         showSidebar()
-        app.buttons["scope.전체"].firstMatch.tap()
-        sleep(1)
+        switchScope("전체")
         XCTAssertTrue(shop.firstMatch.waitForExistence(timeout: 4), "전체에서 보드가 안 보임")
 
         app.buttons["소속 편집"].firstMatch.tap()
@@ -405,16 +404,14 @@ final class PersonaUsabilityTests: XCTestCase {
         if isPad { XCUIDevice.shared.orientation = .landscapeLeft }
         app.launchArguments += ["-demo", "YES", "-demoDestination", "calendar", "-calendar.mode", "week"]
         app.launch()
-        // The first test on a fresh simulator: the first launch is slow.
-        XCTAssertTrue(app.buttons["calendar.compose"].firstMatch.waitForExistence(timeout: 40))
+        XCTAssertTrue(mode("week").waitForExistence(timeout: 10))
         let faint = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS '다른 소속'"))
         XCTAssertEqual(faint.count, 0)
         shot("s5-캘린더-전체")
         showSidebar()
         let undecided = app.buttons["affiliation.undecided"].firstMatch
         XCTAssertTrue(undecided.waitForExistence(timeout: 4))
-        app.buttons["scope.Studio"].firstMatch.tap()
-        sleep(1)
+        switchScope("Studio")
         shot("s6-사이드바")
         XCTAssertTrue(tapSidebar("sidebar.calendar", "캘린더"))
         XCTAssertTrue(faint.firstMatch.waitForExistence(timeout: 4), "다른 소속 일정이 흐리게 남아 있지 않음")
@@ -719,6 +716,13 @@ final class PersonaUsabilityTests: XCTestCase {
         sleep(2)
         return app.buttons["제목 없음"].firstMatch.waitForExistence(timeout: 3)
             || app.textFields["제목 없음"].firstMatch.exists
+    }
+
+    private func switchScope(_ name: String) {
+        let tab = app.buttons["scope.\(name)"].firstMatch
+        tab.tap()
+        let chosen = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isSelected == true"), object: tab)
+        XCTAssertEqual(XCTWaiter().wait(for: [chosen], timeout: 3), .completed, "‘\(name)’을 눌렀는데 소속이 안 바뀜")
     }
 
     /// Every new board asks what it belongs to; one tap answers.
