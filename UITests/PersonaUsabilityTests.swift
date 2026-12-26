@@ -242,7 +242,7 @@ final class PersonaUsabilityTests: XCTestCase {
     /// fit, and the working-day repeats.
     func testPanelAdd() {
         journal = Journal(name: isPad ? "ipad-add" : "iphone-add")
-        app.launchArguments += ["-demo", "YES", "-demoBoard", "이사 준비", "-demoPanel", "YES", "-panel.open", "YES", "-panel.tab", "tasks"]
+        app.launchArguments += ["-demo", "YES", "-demoBoard", "이사 준비", "-demoPanel", "YES", "-panel.open", "YES"]
         app.launch()
         let orientations: [UIDeviceOrientation] = isPad ? [.landscapeLeft, .portrait] : [.portrait]
         for index in orientations.indices {
@@ -269,7 +269,7 @@ final class PersonaUsabilityTests: XCTestCase {
             for element in [field("태스크 추가"), app.buttons["panel.add.fields"].firstMatch, app.buttons["반복"].firstMatch, app.switches["마감일"].firstMatch] {
                 XCTAssertTrue(app.frame.contains(element.frame), "\(name): 화면 밖으로 나간 칸 \(element)")
             }
-            app.buttons["추가"].firstMatch.tap()
+            app.buttons["panel.add.submit"].firstMatch.tap()
             XCTAssertTrue(app.staticTexts[title].firstMatch.waitForExistence(timeout: 4), "\(name): 추가한 태스크가 목록에 없음")
             XCTAssertFalse(app.switches["마감일"].firstMatch.exists, "\(name): 추가한 뒤에도 창이 안 접힘")
             shot("add-\(index)-3-\(name)-추가-후")
@@ -706,8 +706,14 @@ final class PersonaUsabilityTests: XCTestCase {
         tab.tap(); sleep(1); return true
     }
 
+    /// The panel comes back on the tab used last, which an earlier test may have left on events.
+    private func showsTaskTab() -> Bool {
+        if field("태스크 추가").exists { return true }
+        return field("일정 추가").exists && tapPanelTab("tasks") && field("태스크 추가").exists
+    }
+
     private func openPanel() -> Bool {
-        if field("태스크 추가").exists || field("일정 추가").exists { return true }
+        if showsTaskTab() { return true }
         dismissKeyboard()
         if isPad {
             guard (tapIfPresent("패널 열기") || tapAny("패널")) else { return false }
@@ -720,7 +726,7 @@ final class PersonaUsabilityTests: XCTestCase {
             bottom.tap()
         }
         sleep(2)
-        let ok = field("태스크 추가").waitForExistence(timeout: 4)
+        let ok = showsTaskTab() || field("태스크 추가").waitForExistence(timeout: 4)
         if !ok {
             let fields = app.textFields.allElementsBoundByIndex.map { "\($0.label)|\($0.placeholderValue ?? "")" }
             journal.problem("패널을 열었는데 ‘태스크 추가’ 입력칸이 없음 (보이는 입력칸: \(fields))")

@@ -35,6 +35,7 @@ struct PanelQuickAdd: View {
                 Button("추가", action: submit)
                     .buttonStyle(.text(Palette.accent))
                     .fixedSize()
+                    .accessibilityIdentifier("panel.add.submit")
             }
             Button(action: toggleFields) {
                 Image(systemName: expanded ? "chevron.up" : "calendar")
