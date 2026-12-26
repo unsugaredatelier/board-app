@@ -161,17 +161,20 @@ private struct DestinationRow: View {
     var count: Int = 0
     var urgent = false
     @Environment(\.metrics) private var metrics
+    /// `.increased` on the Mac's filled selection, where graphite and accent would disappear.
+    @Environment(\.backgroundProminence) private var prominence
 
     var body: some View {
+        let filled = prominence == .increased
         HStack(spacing: metrics.spacing.s) {
             Image(systemName: symbol)
                 .imageScale(.medium)
-                .foregroundStyle(Palette.ink2)
+                .foregroundStyle(filled ? Color.white : Palette.ink2)
                 .frame(width: DeviceClass.current == .mac ? 20 : 28)
-            Text(title).typed(.row).foregroundStyle(Palette.ink)
+            Text(title).typed(.row).foregroundStyle(filled ? Color.white : Palette.ink)
             Spacer(minLength: 0)
             if count > 0 {
-                Text("\(count)").typed(.index).foregroundStyle(urgent ? Palette.accent : Palette.ink3)
+                Text("\(count)").typed(.index).foregroundStyle(filled ? Color.white : urgent ? Palette.accent : Palette.ink3)
             }
         }
         .accessibilityElement(children: .combine)
