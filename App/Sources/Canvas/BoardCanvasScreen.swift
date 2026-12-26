@@ -18,6 +18,8 @@ struct BoardCanvasScreen: View {
 
     @State private var viewport = CanvasViewport()
     @State private var selection: UUID?
+    /// Tells a second, separate tap on a selected card from the second half of a double tap.
+    @State private var selectedAt = Date.distantPast
     @State private var editing: UUID?
     @State private var connectingFrom: UUID?
     @State private var documentItem: CanvasItem?
@@ -77,7 +79,7 @@ struct BoardCanvasScreen: View {
         ZStack {
             Rectangle().fill(Palette.paper).ignoresSafeArea()
             DotGrid(viewport: viewport).ignoresSafeArea()
-            DrawingSurface(board: board, viewport: viewport, isActive: penPalette && editing == nil && documentItem == nil) {
+            DrawingSurface(board: board, viewport: viewport, isActive: penPalette && editing == nil && documentItem == nil, grip: grip) {
                 selection = nil
                 editing = nil
                 connectingFrom = nil
@@ -147,6 +149,7 @@ struct BoardCanvasScreen: View {
             if DeviceClass.current != .phone { UserDefaults.standard.set(open, forKey: "panel.open") }
         }
         .onChange(of: focus.target) { _ = applyFocus() }
+        .onChange(of: selection) { selectedAt = .now }
         // The floating sidebar and panel report their frames after the first layout: re-fit until the user moves.
         .onChange(of: chrome.sidebar) { refitIfUntouched() }
         .onChange(of: viewport.panelFrame) { refitIfUntouched() }
@@ -604,17 +607,26 @@ struct BoardCanvasScreen: View {
     private var interaction: CardInteraction {
         CardInteraction(
             tap: { card in
+                guard !viewport.ignoresTaps else { return }
                 if let from = connectingFrom {
                     if from != card.id { connect(from, card.id) }
                     connectingFrom = nil
                     return
                 }
                 if editing != card.id { editing = nil }
+                if selection == card.id, DeviceClass.current != .mac {
+                    tapSelected(card)
+                    return
+                }
                 selection = card.id
                 bringToFront(card)
             },
-            toggle: actions.toggleTask,
-            doubleTap: open,
+            toggle: { task in
+                if !viewport.ignoresTaps { actions.toggleTask(task) }
+            },
+            doubleTap: { card in
+                if !viewport.ignoresTaps { open(card) }
+            },
             moved: { card, frame in
                 card.frame = frame
                 bringToFront(card)
@@ -624,8 +636,37 @@ struct BoardCanvasScreen: View {
                 if let item = card.image { rotate(item, to: degrees) }
                 bringToFront(card)
             },
-            menu: { AnyView(menu(for: $0)) }
+            menu: { AnyView(menu(for: $0)) },
+            isNavigating: { viewport.isNavigating }
         )
+    }
+
+    /// Touch: tapping the selected card again edits text, and lets go of anything else, so a
+    /// picture filling the screen can be put down without finding empty canvas.
+    private func tapSelected(_ card: CanvasCard) {
+        guard editing != card.id, Date.now.timeIntervalSince(selectedAt) > 0.4 else { return }
+        if case .item(let item) = card, item.kind == .sticky || item.kind == .text {
+            editing = item.id
+        } else {
+            selection = nil
+        }
+    }
+
+    /// What a finger at `point` (canvas screen coordinates) would grab.
+    private func grip(at point: CGPoint) -> CanvasGrip {
+        guard capturing == nil else { return .none }
+        func isHit(_ card: CanvasCard, handles: Bool) -> Bool {
+            let origin = viewport.screen(card.frame.origin)
+            let frame = CGRect(x: origin.x, y: origin.y,
+                               width: card.frame.width * viewport.zoom, height: card.frame.height * viewport.zoom)
+            return CardGrip.contains(point, frame: frame, rotation: card.rotation, handles: handles,
+                                     turns: card.isImage, hitTarget: metrics.minHitTarget)
+        }
+        let cards = placedCards
+        if let held = cards.first(where: { $0.id == (editing ?? selection) }), isHit(held, handles: true) {
+            return .selected
+        }
+        return cards.contains { isHit($0, handles: false) } ? .card : .none
     }
 
     private func open(_ card: CanvasCard) {

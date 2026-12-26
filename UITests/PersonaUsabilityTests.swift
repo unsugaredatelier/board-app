@@ -479,6 +479,73 @@ final class PersonaUsabilityTests: XCTestCase {
         }
     }
 
+    /// Touching a card must not get in the way of moving around the board: a drag scrolls until the
+    /// card is selected, two fingers always zoom, and a second tap lets go of a picture.
+    func testMovingAroundOverCards() {
+        journal = Journal(name: isPad ? "ipad-pan" : "iphone-pan")
+        if isPad { XCUIDevice.shared.orientation = .landscapeLeft }
+        app.launchArguments += ["-demo", "YES", "-demoBoard", "디자인 레퍼런스", "-panel.open", "NO", "-pen.palette.shown", "NO"]
+        app.launch()
+        let poster = card("이미지, 포스터.png"), postcard = card("이미지, 엽서.png")
+        XCTAssertTrue(poster.waitForExistence(timeout: 10), "이미지가 보드에 안 보임")
+        sleep(2)
+        shot("m1-처음")
+        let turn = app.buttons["오른쪽으로 90° 회전"].firstMatch
+        func gap() -> CGVector { CGVector(dx: postcard.frame.midX - poster.frame.midX, dy: postcard.frame.midY - poster.frame.midY) }
+
+        // Not selected: the whole board follows the finger.
+        var before = poster.frame
+        let together = gap()
+        dragCard(poster, by: CGVector(dx: 60, dy: 90))
+        XCTAssertGreaterThan(poster.frame.minY - before.minY, 50, "이미지 위에서 끌어도 보드가 안 움직임")
+        XCTAssertGreaterThan(poster.frame.minX - before.minX, 30, "이미지 위에서 끌어도 보드가 안 움직임")
+        XCTAssertEqual(gap().dx, together.dx, accuracy: 2, "보드 대신 이미지가 움직임")
+        XCTAssertEqual(gap().dy, together.dy, accuracy: 2, "보드 대신 이미지가 움직임")
+        XCTAssertFalse(turn.exists, "끌기만 했는데 이미지가 선택됨")
+        shot("m2-보드-이동")
+
+        // Two fingers over a picture zoom the board.
+        before = poster.frame
+        poster.pinch(withScale: 0.7, velocity: -1)
+        sleep(1)
+        XCTAssertLessThan(poster.frame.width, before.width * 0.95, "이미지 위에서 두 손가락 축소가 안 됨")
+        shot("m3-축소")
+
+        // Selected: now one finger moves the picture itself.
+        poster.tap()
+        XCTAssertTrue(turn.waitForExistence(timeout: 4), "한 번 눌러도 선택이 안 됨")
+        let still = postcard.frame
+        before = poster.frame
+        dragCard(poster, by: CGVector(dx: 0, dy: 70))
+        XCTAssertGreaterThan(poster.frame.minY - before.minY, 40, "선택한 이미지가 안 움직임")
+        XCTAssertEqual(postcard.frame.minY, still.minY, accuracy: 2, "선택한 이미지를 끌었는데 보드가 움직임")
+        shot("m4-이미지-이동")
+
+        // Two fingers still zoom, and leave the selected picture where it is on the board.
+        let ratio = gap().dy / poster.frame.width
+        before = poster.frame
+        poster.pinch(withScale: 1.4, velocity: 1)
+        sleep(1)
+        XCTAssertGreaterThan(poster.frame.width, before.width * 1.05, "선택한 이미지 위에서 확대가 안 됨")
+        XCTAssertEqual(gap().dy / poster.frame.width, ratio, accuracy: 0.04, "두 손가락으로 확대하는데 이미지가 움직임")
+        shot("m5-선택-후-확대")
+
+        // Tapping it again lets go, and dragging scrolls once more.
+        poster.tap()
+        sleep(1)
+        XCTAssertFalse(turn.exists, "다시 눌러도 선택이 안 풀림")
+        let apart = gap()
+        dragCard(poster, by: CGVector(dx: 0, dy: -60))
+        XCTAssertEqual(gap().dy, apart.dy, accuracy: 2, "선택을 풀었는데 이미지가 움직임")
+        shot("m6-선택-해제")
+    }
+
+    private func dragCard(_ element: XCUIElement, by delta: CGVector) {
+        let from = element.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        from.press(forDuration: 0.05, thenDragTo: from.withOffset(delta), withVelocity: .slow, thenHoldForDuration: 0.3)
+        sleep(1)
+    }
+
     /// Upload from the photo library (the simulator ships with sample photos).
     func testPhotoUpload() {
         journal = Journal(name: isPad ? "ipad-photo" : "iphone-photo")
