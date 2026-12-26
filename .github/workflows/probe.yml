@@ -1,0 +1,16 @@
+name: Probe
+on:
+  push:
+    branches: [claude/project-thread-o4p18y]
+    paths: ['ci/probe/**']
+jobs:
+  probe:
+    runs-on: macos-26
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          defaults write -g AppleAccentColor -int 0
+          swiftc -swift-version 5 -o /tmp/probe ci/probe/main.swift
+          /tmp/probe
+          cd /tmp; for f in probe-*.jpg; do echo "IMG $f"; base64 -i $f | fold -w 4000 | sed 's/^/B64 /'; done
