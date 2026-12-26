@@ -166,7 +166,7 @@ struct CalendarCompactMonth: View {
             HStack(spacing: 2) {
                 ForEach(today.prefix(3)) { entry in
                     Rectangle()
-                        .fill(entry.overdue ? Palette.accent : (entry.outside != nil || entry.projected || entry.done ? Palette.ink4 : Palette.ink))
+                        .fill(entry.overdue ? Palette.accent : (entry.outside != nil || entry.projected || entry.done || entry.faded ? Palette.ink4 : Palette.ink))
                         .frame(width: 6, height: 2)
                 }
             }

@@ -19,9 +19,12 @@ struct InboxView: View {
     private struct Filed {
         let token = UUID()
         let id: UUID
+        /// The affiliation it had in the inbox, to put back.
+        let affiliations: String?
         let message: String
     }
 
+    @AffiliationLens private var lens
     @State private var selection: UUID?
     @State private var picking: Board?
     @State private var filed: Filed?
@@ -81,7 +84,7 @@ struct InboxView: View {
             .inspectorColumnWidth(min: 280, ideal: max(metrics.panelWidth, 300), max: 420)
         }
         .sheet(item: $picking) { item in
-            MoveSheet(board: item, boards: boards) { file(item, to: $0) }
+            MoveSheet(board: item, boards: boards) { file(item, to: $0, afterSheet: true) }
         }
         .onChange(of: SaveStatus.shared.issue) { _, issue in
             if issue == nil && pending { pending = false; draft = "" }
@@ -234,7 +237,10 @@ struct InboxView: View {
 
     private func add() {
         guard !pending, !title.isEmpty else { return }
-        do { try store.createFromCollection(title: title, role: .task) }
+        do {
+            let task = try store.createFromCollection(title: title, role: .task)
+            store.setAffiliations(lens.scope.map { [$0] }, for: task)
+        }
         catch { failure = error.localizedDescription; return }
         // Saving failed: keep the text until the save notice's retry succeeds, never insert twice.
         guard SaveStatus.shared.flush(store) else { pending = true; return }
@@ -242,17 +248,29 @@ struct InboxView: View {
         adding = true
     }
 
-    private func file(_ item: Board, to destination: BoardStore.Destination) {
+    /// The top of an area needs an affiliation; a board brings its own.
+    private func file(_ item: Board, to destination: BoardStore.Destination, afterSheet: Bool = false) {
+        guard case .category(let category) = destination, category != .inbox, category != .archives, !lens.isDecided(item) else {
+            return file(item, to: destination, affiliations: nil)
+        }
+        actions.askAffiliation("‘\(item.displayTitle)’의 소속", afterSheet) { file(item, to: destination, affiliations: $0) }
+    }
+
+    private func file(_ item: Board, to destination: BoardStore.Destination, affiliations: Set<UUID>?) {
+        let previous = item.affiliationsRaw
         let name = switch destination {
         case .category(let category): category.displayName
         case .board(let board): board.displayTitle
         }
         withAnimation(Motion.quick) {
-            do { try store.move(item, to: destination) }
+            do {
+                try store.move(item, to: destination)
+                if let affiliations { store.setAffiliations(affiliations, for: item) }
+            }
             catch { failure = error.localizedDescription; return }
             guard SaveStatus.shared.flush(store) else { return }
             if selection == item.id { selection = nil }
-            filed = Filed(id: item.id, message: "‘\(name)’에 분류했어요")
+            filed = Filed(id: item.id, affiliations: previous, message: "‘\(name)’에 분류했어요")
         }
     }
 
@@ -262,6 +280,7 @@ struct InboxView: View {
             do {
                 guard let item = try store.board(id: filed.id) else { return }
                 try store.move(item, to: .category(.inbox))
+                item.affiliationsRaw = filed.affiliations
                 SaveStatus.shared.flush(store)
             } catch { failure = error.localizedDescription }
         }

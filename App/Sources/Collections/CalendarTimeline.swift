@@ -306,6 +306,7 @@ private struct TimelineBlock: View {
         .contentShape(Rectangle())
         .onTapGesture(count: 2) { handlers.open(entry) }
         .simultaneousGesture(TapGesture().onEnded { handlers.select(entry) })
+        .calendarFaded(entry)
         .calendarDraggable(entry, drag, menu: handlers.menu)
         .overlay(alignment: .bottom) { if resizable, selected || hovering { edge } }
         .onHover { hovering = $0 }

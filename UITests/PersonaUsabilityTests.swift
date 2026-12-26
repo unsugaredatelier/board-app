@@ -348,9 +348,85 @@ final class PersonaUsabilityTests: XCTestCase {
         XCTAssertTrue(chores.waitForExistence(timeout: 4))
         shot("i2-분류-메뉴")
         chores.tap()
+        XCTAssertTrue(pickAffiliation("개인"), "영역으로 분류할 때 소속을 묻지 않음")
         XCTAssertTrue(milk.waitForNonExistence(timeout: 4), "분류했는데 수집함에 남아 있음")
         app.buttons["되돌리기"].firstMatch.tap()
         XCTAssertTrue(milk.waitForExistence(timeout: 4), "되돌렸는데 수집함에 없음")
+    }
+
+    /// No board without an affiliation, and the switch shows one affiliation's boards at a time.
+    func testAffiliations() {
+        journal = Journal(name: isPad ? "ipad-affiliation" : "iphone-affiliation")
+        if isPad { XCUIDevice.shared.orientation = .landscapeLeft }
+        app.launchArguments += ["-uitestFreshStore", "YES", "-panel.open", "NO"]
+        app.launch()
+        let new = app.buttons["새 보드"].firstMatch
+        XCTAssertTrue(new.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["scope.전체"].firstMatch.isSelected, "앱이 전체로 열려야 함")
+
+        // Cancelling makes nothing.
+        new.tap()
+        XCTAssertTrue(app.buttons["affiliation.pick.가게"].firstMatch.waitForExistence(timeout: 4))
+        shot("s1-소속-고르기")
+        app.buttons["취소"].firstMatch.tap()
+        sleep(1)
+        XCTAssertFalse(app.staticTexts["제목 없음"].firstMatch.exists, "취소했는데 보드가 생김")
+
+        XCTAssertTrue(newBoard())
+        XCTAssertTrue(renameOpenBoard("ShopBoard"))
+        showSidebar()
+        let shop = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'ShopBoard' AND NOT identifier BEGINSWITH 'affiliation'"))
+        shot("s2-사이드바-전체")
+
+        // Another affiliation hides it, and is taken for a new board without asking.
+        app.buttons["scope.Studio"].firstMatch.tap()
+        sleep(1)
+        shot("s3-사이드바-Studio")
+        if !isPad { XCTAssertFalse(shop.firstMatch.exists, "다른 소속 보드가 사이드바에 남음") }
+        app.buttons["새 보드"].firstMatch.tap()
+        XCTAssertFalse(app.buttons["affiliation.pick.가게"].firstMatch.waitForExistence(timeout: 2), "보고 있는 소속이 있는데 또 물음")
+        XCTAssertTrue(renameOpenBoard("StudioBoard"))
+        showSidebar()
+        app.buttons["scope.전체"].firstMatch.tap()
+        sleep(1)
+        XCTAssertTrue(shop.firstMatch.waitForExistence(timeout: 4), "전체에서 보드가 안 보임")
+
+        app.buttons["소속 편집"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["StudioBoard, Studio"].firstMatch.waitForExistence(timeout: 4))
+        XCTAssertTrue(app.buttons["StudioBoard, Studio"].firstMatch.isSelected)
+        XCTAssertTrue(app.buttons["ShopBoard, 가게"].firstMatch.isSelected)
+        shot("s4-소속-편집")
+        app.buttons["affiliation.done"].firstMatch.tap()
+    }
+
+    /// Older boards are listed until they are decided; the calendar keeps other affiliations, faintly.
+    func testAffiliationCalendar() {
+        journal = Journal(name: isPad ? "ipad-affiliation-calendar" : "iphone-affiliation-calendar")
+        if isPad { XCUIDevice.shared.orientation = .landscapeLeft }
+        app.launchArguments += ["-demo", "YES", "-demoDestination", "calendar", "-calendar.mode", "week"]
+        app.launch()
+        XCTAssertTrue(app.buttons["calendar.compose"].firstMatch.waitForExistence(timeout: 10))
+        let faint = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS '다른 소속'"))
+        XCTAssertEqual(faint.count, 0)
+        shot("s5-캘린더-전체")
+        showSidebar()
+        let undecided = app.buttons["affiliation.undecided"].firstMatch
+        XCTAssertTrue(undecided.waitForExistence(timeout: 4))
+        app.buttons["scope.Studio"].firstMatch.tap()
+        sleep(1)
+        shot("s6-사이드바")
+        XCTAssertTrue(tapSidebar("sidebar.calendar", "캘린더"))
+        XCTAssertTrue(faint.firstMatch.waitForExistence(timeout: 4), "다른 소속 일정이 흐리게 남아 있지 않음")
+        shot("s7-캘린더-Studio")
+        showSidebar()
+        undecided.tap()
+        let chip = app.buttons["읽을 책, 개인"].firstMatch
+        XCTAssertTrue(chip.waitForExistence(timeout: 4))
+        chip.tap()
+        XCTAssertTrue(chip.isSelected)
+        shot("s8-소속-정하기")
+        app.buttons["affiliation.done"].firstMatch.tap()
+        XCTAssertTrue(undecided.waitForNonExistence(timeout: 4))
     }
 
     /// The four views, adding from an empty hour, dragging, and a repeating event's question.
@@ -638,9 +714,18 @@ final class PersonaUsabilityTests: XCTestCase {
         if !button.waitForExistence(timeout: 3) || !button.isHittable { showSidebar() }
         guard button.waitForExistence(timeout: 3) else { journal.problem("‘새 보드’ 버튼을 찾을 수 없음"); return false }
         button.tap()
+        guard pickAffiliation("가게") else { return false }
         sleep(2)
         return app.buttons["제목 없음"].firstMatch.waitForExistence(timeout: 3)
             || app.textFields["제목 없음"].firstMatch.exists
+    }
+
+    /// Every new board asks what it belongs to; one tap answers.
+    private func pickAffiliation(_ name: String) -> Bool {
+        let row = app.buttons["affiliation.pick.\(name)"].firstMatch
+        guard row.waitForExistence(timeout: 4) else { journal.problem("소속을 고르는 화면이 안 뜸"); return false }
+        row.tap()
+        return row.waitForNonExistence(timeout: 4)
     }
 
     private func renameOpenBoard(_ title: String) -> Bool {

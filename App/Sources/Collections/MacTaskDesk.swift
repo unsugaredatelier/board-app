@@ -20,6 +20,7 @@ struct MacTaskDesk: View {
     @Query(sort: \Board.createdAt, order: .reverse) private var boards: [Board]
     @Environment(\.modelContext) private var context
     @Environment(\.metrics) private var metrics
+    @AffiliationLens private var lens
     @State private var now = Date.now
     @State private var selection: UUID?
     @State private var query = ""
@@ -65,7 +66,7 @@ struct MacTaskDesk: View {
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let matching = taskQuery
         let rows = boards.filter {
-            matching.matches($0, category: $0.category, now: now)
+            matching.matches($0, category: $0.category, now: now) && lens.shows($0)
                 && (term.isEmpty || $0.displayTitle.localizedStandardContains(term)
                     || $0.locationPath?.localizedStandardContains(term) == true)
         }.sorted {
@@ -111,6 +112,7 @@ struct MacTaskDesk: View {
                 VStack(spacing: metrics.spacing.m) {
                     header(sections.reduce(0) { $0 + $1.rows.count })
                     composer
+                    HiddenOverdueNote(boards: boards).frame(maxWidth: .infinity, alignment: .leading)
                     if sections.isEmpty {
                         ContentUnavailableView {
                             Label(query.isEmpty ? "태스크가 없어요" : "검색 결과가 없어요", systemImage: "checklist")
@@ -384,6 +386,7 @@ struct MacTaskDesk: View {
         }
         Button("보드 열기", systemImage: "arrow.up.forward.square") { actions.select(task.id) }
         Button("이동…", systemImage: "folder") { actions.move(task) }
+        Button("소속…", systemImage: "building.2") { actions.changeAffiliation(task) }
         Button("삭제", systemImage: "trash", role: .destructive) { actions.delete(task) }
     }
 
@@ -438,8 +441,17 @@ struct MacTaskDesk: View {
         filter == .all ? nil : day(0)
     }
 
+    /// The top of an area needs an affiliation; a board brings its own and the inbox can wait.
     private func add() {
         guard !pending, !title.isEmpty else { return }
+        if parentID == nil, area != .inbox {
+            actions.askAffiliation("‘\(title)’의 소속", false) { insert($0) }
+        } else {
+            insert(lens.scope.map { [$0] })
+        }
+    }
+
+    private func insert(_ affiliations: Set<UUID>?) {
         let task: Board
         if let parentID {
             guard let parent, parent.id == parentID, parent.category != .archives else {
@@ -449,7 +461,10 @@ struct MacTaskDesk: View {
             }
             task = store.createChild(title: title, in: parent, role: .task)
         } else {
-            do { task = try store.createRoot(title: title, in: area, role: .task) }
+            do {
+                task = try store.createRoot(title: title, in: area, role: .task)
+                store.setAffiliations(affiliations, for: task)
+            }
             catch { failure = error.localizedDescription; return }
         }
         task.dueDate = date
@@ -461,6 +476,7 @@ struct MacTaskDesk: View {
         if !taskQuery.matches(task, category: task.category, now: now) {
             filter = task.dueDate.map { Calendar.current.isDate($0, inSameDayAs: now) } == true ? .today : .all
         }
+        if !lens.shows(task) { AffiliationScope.shared.current = nil }
         inserted = task.id
         adding = true
     }

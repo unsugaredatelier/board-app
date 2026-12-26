@@ -41,6 +41,8 @@ struct CalendarEntry: Identifiable {
     let repeats: Bool
     /// A date a repeating task will come back to. There to see, not yet to check off or move.
     let projected: Bool
+    /// Belongs to another affiliation than the one shown: there so its time isn't given away.
+    var faded = false
 
     /// Drawn height of a task or a very short event, in seconds.
     static let shortest: TimeInterval = 30 * 60
@@ -123,6 +125,7 @@ struct CalendarEntry: Identifiable {
         if !allDay { parts.append(start.formatted(date: .omitted, time: .shortened)) }
         if done { parts.append("완료") }
         if overdue { parts.append("기한 지남") }
+        if faded { parts.append("다른 소속") }
         if projected { parts.append("다음 반복") } else if repeats { parts.append("반복") }
         return parts.joined(separator: ", ")
     }
@@ -163,6 +166,9 @@ final class CalendarDrag {
 }
 
 extension View {
+    /// Quiet, but still readable and tappable.
+    func calendarFaded(_ entry: CalendarEntry) -> some View { opacity(entry.faded ? 0.38 : 1) }
+
     /// Makes an entry draggable when it can move, with a menu of what else can be done.
     /// On iPhone and iPad a long press picks it up. A menu there would open on the same press and
     /// catch the finger, so what can be dragged has none: its details offer the same actions.

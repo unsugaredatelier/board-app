@@ -37,6 +37,7 @@ struct SearchResultsView: View {
 
     @Environment(\.metrics) private var metrics
     @Environment(CanvasFocus.self) private var focus
+    @AffiliationLens private var lens
     @Query private var boards: [Board]
     @Query private var items: [CanvasItem]
 
@@ -59,7 +60,7 @@ struct SearchResultsView: View {
             if !boardHits.isEmpty {
                 Section(header: header("보드·태스크·일정", boardHits.count)) {
                     ForEach(boardHits) { board in
-                        result(kind: CanvasCard.board(board).kindName, title: board.displayTitle, snippet: nil, path: board.locationPath ?? "", query: query) {
+                        result(kind: CanvasCard.board(board).kindName, title: board.displayTitle, snippet: nil, path: place(board, board.locationPath ?? ""), query: query) {
                             actions.select(board.id)
                         }
                     }
@@ -70,7 +71,7 @@ struct SearchResultsView: View {
                     ForEach(itemHits) { item in
                         if let board = item.board {
                             result(kind: CanvasCard.item(item).kindName, title: CanvasCard.item(item).trayTitle,
-                                   snippet: snippet(searchable(item), query), path: board.breadcrumb, query: query) {
+                                   snippet: snippet(searchable(item), query), path: place(board, board.breadcrumb), query: query) {
                                 focus.target = item.id
                                 actions.select(board.id)
                             }
@@ -82,7 +83,7 @@ struct SearchResultsView: View {
                 Section(header: header("손글씨", inkHits.count)) {
                     ForEach(inkHits) { board in
                         result(kind: "손글씨", title: board.displayTitle,
-                               snippet: snippet(board.drawingText, query), path: board.breadcrumb, query: query) {
+                               snippet: snippet(board.drawingText, query), path: place(board, board.breadcrumb), query: query) {
                             actions.select(board.id)
                         }
                     }
@@ -99,6 +100,11 @@ struct SearchResultsView: View {
             Spacer(minLength: 0)
             Text("\(count)").typed(.index).foregroundStyle(Palette.ink3)
         }
+    }
+
+    /// Where it lives, then what it belongs to. Search always covers everything.
+    private func place(_ board: Board, _ path: String) -> String {
+        [path, lens.names(of: board) ?? ""].filter { !$0.isEmpty }.joined(separator: " — ")
     }
 
     private func searchable(_ item: CanvasItem) -> String {

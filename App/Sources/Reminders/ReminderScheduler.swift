@@ -170,7 +170,7 @@ final class ReminderScheduler: NSObject {
         guard let container else { return }
         let store = BoardStore(context: container.mainContext)
         let boards = (try? store.scheduleBoards()) ?? []
-        let digests = Self.sendsDailyDigest ? digestPlan(boards) : []
+        let digests = Self.sendsDailyDigest ? digestPlan(boards, names: AffiliationNames((try? store.affiliations()) ?? [])) : []
         // iOS keeps 64 waiting notifications per app; the summaries take their share.
         let plan = ReminderPlanner.plan(boards.filter { $0.remindersData != nil },
                                         limit: ReminderPlanner.defaultLimit - max(0, digests.count - 4))
@@ -218,7 +218,7 @@ final class ReminderScheduler: NSObject {
         }
     }
 
-    private func digestPlan(_ boards: [Board], now: Date = .now) -> [DailyDigest] {
+    private func digestPlan(_ boards: [Board], names: AffiliationNames, now: Date = .now) -> [DailyDigest] {
         let active = boards.filter { $0.category?.isHiddenByDefault != true }
         var outside: [DigestEvent] = []
         // The device's calendars count when the calendar screen shows them.
@@ -230,7 +230,7 @@ final class ReminderScheduler: NSObject {
                 .filter { !imported.contains($0.id) }
                 .map { DigestEvent(title: $0.title, start: $0.start, end: $0.end, isAllDay: $0.isAllDay) }
         }
-        return DailyDigestPlanner.plan(active, external: outside, now: now) {
+        return DailyDigestPlanner.plan(active, external: outside, now: now, mark: { names.short($0) }) {
             $0.formatted(date: .omitted, time: .shortened)
         }
     }
@@ -239,9 +239,11 @@ final class ReminderScheduler: NSObject {
     /// Rings today's summary for the given store in a few seconds (UI tests only).
     func previewDigest(container: ModelContainer) async {
         center.delegate = self
-        let boards = (try? BoardStore(context: container.mainContext).scheduleBoards()) ?? []
+        let store = BoardStore(context: container.mainContext)
+        let boards = (try? store.scheduleBoards()) ?? []
+        let names = AffiliationNames((try? store.affiliations()) ?? [])
         // Planned from midnight, so the first summary is today's.
-        guard let digest = digestPlan(boards, now: Calendar.current.startOfDay(for: .now)).first else { return }
+        guard let digest = digestPlan(boards, names: names, now: Calendar.current.startOfDay(for: .now)).first else { return }
         try? await center.add(UNNotificationRequest(identifier: digest.identifier, content: Self.content(for: digest),
                                                     trigger: UNTimeIntervalNotificationTrigger(timeInterval: 3, repeats: false)))
     }
