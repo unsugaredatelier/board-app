@@ -52,6 +52,17 @@ final class CanvasViewport {
     var fitFloor: CGFloat?
     /// The window's chrome; set by the board screen.
     var chrome: ChromeLayout?
+    /// A finger is scrolling or pinching the board right now. Cards don't move meanwhile.
+    @ObservationIgnored var isNavigating = false
+    @ObservationIgnored private var navigationEnded = Date.distantPast
+    /// A lifted finger that was scrolling is not a tap on the card under it.
+    var ignoresTaps: Bool { isNavigating || Date.now.timeIntervalSince(navigationEnded) < 0.15 }
+
+    func endNavigating() {
+        isNavigating = false
+        navigationEnded = .now
+    }
+
     /// A zoom the surface should animate to, keeping the middle of the screen in place, then clear.
     var zoomRequest: CGFloat?
 
@@ -144,6 +155,16 @@ extension EnvironmentValues {
         get { self[CanvasScaleKey.self] }
         set { self[CanvasScaleKey.self] = newValue }
     }
+}
+
+/// What a finger landing on the canvas would grab.
+enum CanvasGrip {
+    /// Nothing of ours: empty canvas, or something else is in charge.
+    case none
+    /// A card that isn't selected: dragging it scrolls the board.
+    case card
+    /// The selected card or one of its handles: one finger moves, resizes or turns it.
+    case selected
 }
 
 /// Something placed on a canvas: a child board (incl. task/event) or a canvas item.
