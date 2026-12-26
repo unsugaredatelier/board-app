@@ -58,7 +58,7 @@ struct Sidebar: View {
                         SidebarNode(board: board, selection: selection, expanded: $expanded, actions: actions)
                     }
                 } header: {
-                    CategoryHeader(category: category, empty: roots.isEmpty) { actions.newBoard(category) }
+                    CategoryHeader(category: category) { actions.newBoard(category) }
                         .dropDestination(for: String.self) { items, _ in
                             actions.drop(items, .category(category))
                         }
@@ -72,6 +72,9 @@ struct Sidebar: View {
         .environment(\.defaultMinListRowHeight, metrics.sidebarRowHeight)
         .onReceive(Timer.publish(every: 60, on: .main, in: .common).autoconnect()) { now = $0 }
         .listStyle(.sidebar)
+        #if os(iOS)
+        .listSectionSpacing(DeviceClass.current == .phone ? .compact : .default)
+        #endif
         .navigationTitle("보드")
         .toolbar {
             #if os(iOS)
@@ -111,6 +114,10 @@ struct Sidebar: View {
                     .padding(.horizontal, metrics.spacing.l)
                     .padding(.vertical, metrics.spacing.m)
             }
+            #if os(iOS)
+            // Without it the headers scrolling past show through the status text.
+            .background(DeviceClass.current == .phone ? Color(uiColor: .systemGroupedBackground) : .clear)
+            #endif
         }
     }
 }
@@ -176,7 +183,6 @@ private struct PlainTableSelection: NSViewRepresentable {
 
 private struct CategoryHeader: View {
     let category: BoardCategory
-    let empty: Bool
     let add: () -> Void
     @State private var hovering = false
     @Environment(\.metrics) private var metrics
@@ -189,13 +195,13 @@ private struct CategoryHeader: View {
             Text(category.displayName)
                 .typed(.label)
                 .tracking(category.displayName.isHangul ? 0.3 : 0)
-                .foregroundStyle(empty ? Palette.ink4 : Palette.ink2)
+                .foregroundStyle(Palette.ink2)
             Spacer()
             #if !os(iOS)
             addButton.opacity(hovering ? 1 : 0.72)
             #else
-            // iPad: always there, so a finger can add a board (hover only exists with a Pencil or pointer).
-            if DeviceClass.current == .pad { addButton }
+            // Always there, so a finger can add a board (hover only exists with a Pencil or pointer).
+            addButton
             #endif
         }
         .padding(.top, metrics.spacing.l)
@@ -206,15 +212,20 @@ private struct CategoryHeader: View {
     }
 
     private var addButton: some View {
-        let pad = DeviceClass.current == .pad
+        let phone = DeviceClass.current == .phone
+        let touch = DeviceClass.current != .mac
+        // On iPhone the button takes less height than its 44pt touch area, so six empty areas
+        // still fit on the first screen.
+        let height: CGFloat = DeviceClass.current == .pad ? 44 : 20
         return Button(action: add) {
             Image(systemName: "plus")
-                .font(.system(size: pad ? 14 : 12, weight: .medium))
-                .foregroundStyle(hovering ? Palette.accent : Palette.ink3)
-                .frame(width: pad ? 44 : 20, height: pad ? 44 : 20)
-                .contentShape(Rectangle().inset(by: pad ? -8 : 0))
+                .font(.system(size: phone ? 16 : touch ? 14 : 12, weight: .medium))
+                .foregroundStyle(hovering ? Palette.accent : touch ? Palette.ink2 : Palette.ink3)
+                .frame(width: touch ? 44 : 20, height: height)
+                .contentShape(Rectangle().inset(by: phone ? -12 : touch ? -8 : 0))
         }
         .buttonStyle(.plain)
+        .padding(.trailing, phone ? -8 : 0) // in line with the rows' chevrons
         .help("\(category.displayName)에 새 보드")
         .accessibilityLabel("\(category.displayName)에 새 보드")
     }
