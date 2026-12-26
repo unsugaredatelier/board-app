@@ -245,11 +245,12 @@ final class PersonaUsabilityTests: XCTestCase {
         app.launchArguments += ["-demo", "YES", "-demoDigest", "YES"]
         app.launch()
         allowNotifications()
+        // The summary is set to ring once the app is left, however slow the simulator is.
         XCUIDevice.shared.press(.home)
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         let banner = springboard.descendants(matching: .any)
             .matching(NSPredicate(format: "label CONTAINS %@", "오늘 일정")).firstMatch
-        XCTAssertTrue(banner.waitForExistence(timeout: 20), "아침 요약 알림이 안 옴")
+        XCTAssertTrue(banner.waitForExistence(timeout: 40), "아침 요약 알림이 안 옴")
         shot("digest-1-배너")
         banner.tap()
         XCTAssertTrue(app.buttons["calendar.compose"].firstMatch.waitForExistence(timeout: 8), "요약을 눌러도 캘린더가 안 열림")

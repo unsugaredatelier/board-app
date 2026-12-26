@@ -20,6 +20,9 @@ enum DemoData {
     static var opensPanel: Bool { isEnabled && UserDefaults.standard.bool(forKey: "demoPanel") }
     static var selectedTitle: String? { isEnabled ? UserDefaults.standard.string(forKey: "demoSelect") : nil }
 
+    /// `-demoDigest YES` rings the morning summary of the sample data after leaving the app (UI test).
+    static var ringsDigest: Bool { isEnabled && UserDefaults.standard.bool(forKey: "demoDigest") }
+
     static func seed(_ context: ModelContext) {
         let store = BoardStore(context: context)
         let cal = Calendar.current
