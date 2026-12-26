@@ -1,5 +1,6 @@
 #!/bin/bash
 # Runs the persona UI tests on an iPhone and an iPad simulator and collects screenshots + journals in ./usability.
+# Pass "iphone" or "ipad" to run only that one (CI runs them side by side).
 set -uo pipefail
 OUT="$PWD/usability"
 mkdir -p "$OUT"
@@ -19,6 +20,7 @@ print(c[-1][1]['udid'] if c else '')" "$1"
 status=0
 for spec in "iPhone 1[0-9] Pro$|iphone" "iPad Pro 13|ipad"; do
   pattern=${spec%%|*}; label=${spec##*|}
+  [ -n "${1:-}" ] && [ "$1" != "$label" ] && continue
   udid=$(pick "$pattern")
   [ -z "$udid" ] && { echo "no simulator for $pattern"; status=1; continue; }
   xcrun simctl boot "$udid" 2>/dev/null || true

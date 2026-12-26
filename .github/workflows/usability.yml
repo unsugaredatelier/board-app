@@ -1,7 +1,7 @@
 name: Usability
 
 # Persona walk-through on iPhone and iPad simulators. Screenshots and step journals go to the
-# usability-shots branch (artifact downloads are blocked from the cloud sessions).
+# usability-shots-iphone and usability-shots-ipad branches (artifact downloads are blocked from the cloud sessions).
 on:
   workflow_dispatch:
     inputs:
@@ -25,6 +25,10 @@ jobs:
   usability:
     runs-on: ${{ inputs.runner || 'macos-15' }}
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        device: [iphone, ipad]
     steps:
       - uses: actions/checkout@v4
       - name: Select newest stable Xcode
@@ -33,17 +37,17 @@ jobs:
           sudo xcode-select -s "$XCODE"
           xcodebuild -version
       - run: ci/generate-project.sh
-      - run: scripts/usability.sh
-      - name: Publish to the usability-shots branch
+      - run: scripts/usability.sh ${{ matrix.device }}
+      - name: Publish to the usability-shots-${{ matrix.device }} branch
         if: always()
         run: |
           SHA=$(git rev-parse --short HEAD)
           [ -d usability ] || exit 0
           cd usability
-          git init -q -b usability-shots
+          git init -q -b usability-shots-${{ matrix.device }}
           git config user.name "github-actions"
           git config user.email "github-actions@users.noreply.github.com"
           printf '# Usability run\n\nFrom %s (%s)\n' "$SHA" "$GITHUB_REF_NAME" > README.md
           find . -type f \( -name '*.png' -o -name '*.md' \) -not -path './crashes/*' -exec git add -- {} +
           git commit -q -m "Usability run for $SHA"
-          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" usability-shots
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" usability-shots-${{ matrix.device }}
