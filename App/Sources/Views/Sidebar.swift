@@ -22,6 +22,9 @@ struct Sidebar: View {
     @Query(filter: inboxFilter) private var inbox: [Board]
 
     @State private var drag = SidebarDrag()
+    /// iPhone and iPad: rows show handles to put them in order. A long press there opens the menu,
+    /// so it can't also pick a row up.
+    @State private var ordering = false
     @State private var now = Date.now
 
     private var unsortedCount: Int { inbox.filter(\.isUnsorted).count }
@@ -55,11 +58,34 @@ struct Sidebar: View {
             ForEach(BoardCategory.sections) { category in
                 let roots = boards.filter { $0.parent == nil && $0.rootCategory == category }
                 Section {
-                    ForEach(roots) { board in
-                        SidebarNode(board: board, siblings: roots, selection: selection, expanded: $expanded, actions: actions, drag: drag)
+                    if ordering {
+                        // One plain row per board: sub-boards stay folded and go along.
+                        ForEach(roots) { board in
+                            Text(board.displayTitle)
+                                .typed(.row)
+                                .lineLimit(1)
+                                .foregroundStyle(board.title.isEmpty ? Palette.ink3 : Palette.ink)
+                        }
+                        .onMove { from, to in
+                            guard let last = roots.last else { return }
+                            let moved = from.map { roots[$0].id.uuidString }
+                            if to < roots.count {
+                                _ = actions.place(moved, .before, roots[to])
+                            } else {
+                                _ = actions.place(moved, .after, last)
+                            }
+                        }
+                    } else {
+                        ForEach(roots) { board in
+                            SidebarNode(board: board, siblings: roots, selection: selection, expanded: $expanded, actions: actions, drag: drag)
+                        }
                     }
                 } header: {
-                    CategoryHeader(category: category, sort: roots.count > 1 ? { actions.sort(.category(category), $0) } : nil) {
+                    CategoryHeader(
+                        category: category,
+                        sort: roots.count > 1 && !ordering ? { actions.sort(.category(category), $0) } : nil,
+                        reorder: { withAnimation(Motion.standard) { ordering = true } }
+                    ) {
                         actions.newBoard(category)
                     }
                         .dropDestination(for: String.self) { items, _ in
@@ -69,6 +95,10 @@ struct Sidebar: View {
             }
         }
         .tint(Palette.ink)
+        #if os(iOS)
+        .environment(\.editMode, .constant(ordering ? .active : .inactive))
+        .onChange(of: selection) { ordering = false }
+        #endif
         #if os(macOS)
         .background(PlainTableSelection(selection: selection))
         #endif
@@ -90,7 +120,9 @@ struct Sidebar: View {
             }
             #endif
             ToolbarItem(placement: .primaryAction) {
-                if DeviceClass.current == .phone {
+                if ordering {
+                    Button("완료") { withAnimation(Motion.standard) { ordering = false } }
+                } else if DeviceClass.current == .phone {
                     Menu {
                         ForEach(BoardCategory.sections) { category in
                             Button(category.displayName, systemImage: category.symbol) { actions.newBoard(category) }
@@ -188,6 +220,8 @@ private struct CategoryHeader: View {
     let category: BoardCategory
     /// `nil` when there is nothing to put in order.
     let sort: ((BoardSort) -> Void)?
+    /// Starts putting boards in order by hand (iPhone and iPad; on the Mac they are just dragged).
+    let reorder: () -> Void
     let add: () -> Void
     @State private var hovering = false
     @Environment(\.metrics) private var metrics
@@ -222,6 +256,10 @@ private struct CategoryHeader: View {
         let phone = DeviceClass.current == .phone
         let touch = DeviceClass.current != .mac
         return Menu {
+            #if os(iOS)
+            Button("직접 순서 바꾸기", systemImage: "line.3.horizontal", action: reorder)
+            Divider()
+            #endif
             BoardSortButtons(sort: sort)
         } label: {
             Image(systemName: "arrow.up.arrow.down")
@@ -293,7 +331,9 @@ struct SidebarNode: View {
     let actions: BoardActions
     let drag: SidebarDrag
     var depth = 0
+    #if os(macOS)
     @State private var rowHeight: CGFloat = 0
+    #endif
 
     var body: some View {
         let children = board.subBoards
@@ -359,14 +399,8 @@ struct SidebarNode: View {
             .tag(Destination.board(board.id))
             .sidebarSelection(selection == .board(board.id))
         .contextMenu { BoardMenuItems(board: board, actions: actions, siblings: siblings) }
-        .onDrag { drag.begin(board) } preview: {
-            Text(board.displayTitle)
-                .typed(.rowStrong)
-                .foregroundStyle(Palette.ink)
-                .padding(.horizontal, 12).padding(.vertical, 8)
-                .background(Palette.surface, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Palette.hairlineStrong, lineWidth: 1))
-        }
+        #if os(macOS)
+        .onDrag { drag.begin(board) } preview: { dragPreview }
         // Rows leave a gap between their texts. Reaching into it lets a board be dropped between two others.
         .padding(.vertical, Self.dropReach)
         .contentShape(Rectangle())
@@ -377,6 +411,12 @@ struct SidebarNode: View {
             opensBelow: expanded.contains(board.id) && !board.subBoards.isEmpty, actions: actions
         ))
         .padding(.vertical, -Self.dropReach)
+        #else
+        .draggable(board.id.uuidString) { dragPreview }
+        .dropDestination(for: String.self) { items, _ in
+            actions.drop(items, .board(board))
+        }
+        #endif
         .swipeActions(edge: .trailing) {
             Button(role: .destructive) { actions.delete(board) } label: { Label("삭제", systemImage: "trash") }
             Button { actions.move(board) } label: { Label("이동", systemImage: "folder") }
@@ -386,8 +426,18 @@ struct SidebarNode: View {
 }
 
 extension SidebarNode {
+    private var dragPreview: some View {
+        Text(board.displayTitle)
+            .typed(.rowStrong)
+            .foregroundStyle(Palette.ink)
+            .padding(.horizontal, 12).padding(.vertical, 8)
+            .background(Palette.surface, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Palette.hairlineStrong, lineWidth: 1))
+    }
+
+    #if os(macOS)
     /// Rows meet without a gap: a drop exactly between two of them must count too.
-    private static var dropReach: CGFloat { DeviceClass.current == .mac ? 8 : 12 }
+    private static var dropReach: CGFloat { 8 }
 
     /// Where the dragged board would land: a line between two rows, or a frame around the board it goes into.
     @ViewBuilder
@@ -408,6 +458,7 @@ extension SidebarNode {
     private var dropLine: some View {
         Capsule().fill(Palette.accent).frame(height: 2).allowsHitTesting(false)
     }
+    #endif
 }
 
 /// The board being dragged in the sidebar and where it would land.
@@ -448,6 +499,7 @@ final class SidebarDrag {
     }
 }
 
+#if os(macOS)
 /// A sidebar board dropped on a row's upper or lower third goes next to it, in the middle inside it.
 /// Anything else dragged here (from the inbox) always goes inside.
 private struct SidebarDropDelegate: DropDelegate {
@@ -471,7 +523,7 @@ private struct SidebarDropDelegate: DropDelegate {
     }
 
     func performDrop(info: DropInfo) -> Bool {
-        // Land where the mark is: on iPad the location given at the drop itself can be off.
+        // Land where the mark is.
         let spot = drag.target?.board == board.id ? drag.target!.spot : spot(info)
         let dragged = drag.dragged
         drag.land()
@@ -503,6 +555,7 @@ private struct SidebarDropDelegate: DropDelegate {
         return .inside
     }
 }
+#endif
 
 struct SyncStatusBadge: View {
     let sync: SyncMonitor

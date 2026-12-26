@@ -355,7 +355,7 @@ final class PersonaUsabilityTests: XCTestCase {
         shot("a3-목록")
     }
 
-    /// Boards inside an area: sort them, undo, step one down from its menu, and drag it back up.
+    /// Boards inside an area: sort them, undo, step one down from its menu, and move them by hand.
     func testSortingBoardsInAnArea() {
         journal = Journal(name: isPad ? "ipad-order" : "iphone-order")
         if isPad { XCUIDevice.shared.orientation = .landscapeLeft }
@@ -384,19 +384,32 @@ final class PersonaUsabilityTests: XCTestCase {
         XCTAssertTrue(waitUntil { design.frame.midY < books.frame.midY }, "아래로 옮겼는데 순서가 그대로임")
         sleep(1)
 
-        // Onto the top edge of the other row: before it, not inside it.
-        let grip = books.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5))
-        let edge = design.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.12))
-        grip.press(forDuration: 0.8, thenDragTo: edge, withVelocity: .slow, thenHoldForDuration: 0.8)
-        XCTAssertTrue(waitUntil { books.exists && books.frame.midY < design.frame.midY }, "끌어 놓았는데 순서가 그대로임")
-        shot("o4-끌어-옮긴-뒤")
-        XCTAssertEqual(books.frame.minX, design.frame.minX, accuracy: 1, "다른 보드 안으로 들어감")
+        // By hand, with the rows' handles: up and down twice, since a drag that works once may not again.
+        app.buttons["Resources 정렬"].firstMatch.tap()
+        let byHand = app.buttons["직접 순서 바꾸기"].firstMatch
+        XCTAssertTrue(byHand.waitForExistence(timeout: 4))
+        byHand.tap()
+        let done = app.buttons["완료"].firstMatch
+        XCTAssertTrue(done.waitForExistence(timeout: 4))
+        sleep(1)
+        shot("o4-순서-바꾸기")
+        for round in 1...2 {
+            dragHandle(of: books, to: design, below: false)
+            XCTAssertTrue(waitUntil { books.frame.midY < design.frame.midY }, "\(round)번째: 위로 끌었는데 순서가 그대로임")
+            dragHandle(of: books, to: design, below: true)
+            XCTAssertTrue(waitUntil { design.frame.midY < books.frame.midY }, "\(round)번째: 아래로 끌었는데 순서가 그대로임")
+        }
+        done.tap()
+        XCTAssertTrue(app.buttons["Resources 정렬"].firstMatch.waitForExistence(timeout: 4))
+        XCTAssertLessThan(design.frame.midY, books.frame.midY, "완료한 뒤 순서가 달라짐")
+        shot("o5-완료한-뒤")
+    }
 
-        // Onto the middle: inside it.
-        books.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5))
-            .press(forDuration: 0.8, thenDragTo: design.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5)), withVelocity: .slow, thenHoldForDuration: 0.8)
-        XCTAssertTrue(app.buttons["디자인 레퍼런스 접기"].firstMatch.waitForExistence(timeout: 4), "가운데에 놓았는데 안으로 안 들어감")
-        shot("o5-안에-넣은-뒤")
+    private func dragHandle(of row: XCUIElement, to other: XCUIElement, below: Bool) {
+        let grip = row.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5))
+        let end = other.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: below ? 0.9 : 0.1))
+        grip.press(forDuration: 0.6, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.4)
+        sleep(1)
     }
 
     /// A board's row in the sidebar.
