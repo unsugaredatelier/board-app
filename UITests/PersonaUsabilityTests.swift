@@ -382,28 +382,30 @@ final class PersonaUsabilityTests: XCTestCase {
         undo.tap()
         XCTAssertTrue(waitUntil { books.frame.midY < design.frame.midY }, "되돌렸는데 순서가 그대로임")
 
-        // By hand, with the rows' handles: up and down twice, since a drag that works once may not again.
+        // By hand, with the rows' handles: down and up twice, since a drag that works once may not again.
         app.buttons["Resources 정렬"].firstMatch.tap()
         let byHand = app.buttons["직접 순서 바꾸기"].firstMatch
         XCTAssertTrue(byHand.waitForExistence(timeout: 12))
         byHand.tap()
         let done = app.buttons["완료"].firstMatch
         XCTAssertTrue(done.waitForExistence(timeout: 12))
+        // A drag between two points doesn't scroll to them first, so on iPhone the rows are brought up by hand.
+        for _ in 0..<4 where design.frame.maxY > app.frame.height * 0.7 { app.swipeUp(velocity: .slow); sleep(1) }
         sleep(1)
         shot("o4-순서-바꾸기")
         for round in 1...2 {
-            dragHandle(of: books, to: design, below: false)
-            XCTAssertTrue(waitUntil { books.frame.midY < design.frame.midY }, "\(round)번째: 위로 끌었는데 순서가 그대로임")
             dragHandle(of: books, to: design, below: true)
             XCTAssertTrue(waitUntil { design.frame.midY < books.frame.midY }, "\(round)번째: 아래로 끌었는데 순서가 그대로임")
+            dragHandle(of: books, to: design, below: false)
+            XCTAssertTrue(waitUntil { books.frame.midY < design.frame.midY }, "\(round)번째: 위로 끌었는데 순서가 그대로임")
         }
         done.tap()
         XCTAssertTrue(app.buttons["Resources 정렬"].firstMatch.waitForExistence(timeout: 12))
-        XCTAssertLessThan(design.frame.midY, books.frame.midY, "완료한 뒤 순서가 달라짐")
+        XCTAssertLessThan(books.frame.midY, design.frame.midY, "완료한 뒤 순서가 달라짐")
         shot("o5-완료한-뒤")
 
-        // The menu, three times in a row: up, down and up again. A slow simulator takes a short press for a tap.
-        for (step, name) in ["위로 옮기기", "아래로 옮기기", "위로 옮기기"].enumerated() {
+        // The menu, three times in a row: down, up and down again. A slow simulator takes a short press for a tap.
+        for (step, name) in ["아래로 옮기기", "위로 옮기기", "아래로 옮기기"].enumerated() {
             sleep(1)
             books.press(forDuration: 3)
             let item = app.buttons[name].firstMatch
@@ -413,7 +415,7 @@ final class PersonaUsabilityTests: XCTestCase {
             }
             if step == 0 { shot("o3-보드-메뉴") }
             item.tap()
-            let down = step == 1
+            let down = step != 1
             XCTAssertTrue(waitUntil { (design.frame.midY < books.frame.midY) == down }, "\(name): 순서가 그대로임")
         }
     }
@@ -430,41 +432,6 @@ final class PersonaUsabilityTests: XCTestCase {
         let end = other.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: below ? 0.9 : 0.1))
         grip.press(forDuration: 0.6, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.4)
         sleep(1)
-    }
-
-    /// Measures, without failing, how often a long press on a row opens its menu: on the title or the
-    /// empty part, for a short and a long press, before and after sorting.
-    func testMenuPressRate() {
-        journal = Journal(name: isPad ? "ipad-press" : "iphone-press")
-        if isPad { XCUIDevice.shared.orientation = .landscapeLeft }
-        app.launchArguments += ["-demo", "YES"]
-        app.launch()
-        let board = row("브랜드 리뉴얼")
-        XCTAssertTrue(board.waitForExistence(timeout: 15))
-        sleep(3)
-        // The app before this PR has no sorting; there the presses come right away.
-        if app.buttons["Projects 정렬"].firstMatch.exists {
-            app.buttons["Projects 정렬"].firstMatch.tap()
-            app.buttons["이름순"].firstMatch.tap()
-            app.buttons["되돌리기"].firstMatch.tap()
-            sleep(2)
-        }
-        for seconds in [1.2, 3.0] {
-            for (place, dx) in [("제목", 0.12), ("빈 곳", 0.55)] {
-                var opened = 0
-                for _ in 0..<3 {
-                    board.coordinate(withNormalizedOffset: CGVector(dx: dx, dy: 0.5)).press(forDuration: seconds)
-                    if app.buttons["이름 변경"].firstMatch.waitForExistence(timeout: 5) {
-                        opened += 1
-                        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.03)).tap()
-                    } else {
-                        showSidebar()
-                    }
-                    sleep(2)
-                }
-                journal.note("\(place), \(seconds)초: 메뉴 \(opened)/3")
-            }
-        }
     }
 
     /// A board's row in the sidebar.
