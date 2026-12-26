@@ -370,7 +370,7 @@ final class PersonaUsabilityTests: XCTestCase {
         reveal(meeting)
         XCTAssertTrue(meeting.isHittable, "팀 회의가 시간표에 없음")
         let before = meeting.label
-        // Three times: on the iPad the system's own drag and drop lost some drops.
+        // Three times: the system's own drag and drop lost some drops.
         for round in 1...3 {
             let from = entry("팀 회의").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
             from.press(forDuration: 1.0, thenDragTo: from.withOffset(CGVector(dx: 0, dy: 130)), withVelocity: .slow, thenHoldForDuration: 0.6)

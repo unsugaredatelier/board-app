@@ -132,7 +132,7 @@ struct CalendarView: View {
         } message: { Text(importError ?? "") }
     }
 
-    /// Asks which occurrences a change is for. On the iPad the question points at where the item
+    /// Asks which occurrences a change is for. The question points at where the item
     /// was dropped, so it hangs on a spot there.
     private var question: some View {
         GeometryReader { proxy in
@@ -140,7 +140,6 @@ struct CalendarView: View {
             let place = asking?.place.map { CGPoint(x: $0.x - frame.minX, y: $0.y - frame.minY) }
             Color.clear
                 .frame(width: 1, height: 1)
-                .allowsHitTesting(false)
                 .confirmationDialog(asking?.deletes == true ? "반복 일정 삭제" : "반복 일정 변경",
                                     isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }),
                                     titleVisibility: .visible, presenting: asking) { question in
