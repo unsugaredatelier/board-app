@@ -340,6 +340,7 @@ struct RecurrencePicker: View {
             Stepper(value: Binding(get: { current.interval }, set: { recurrence?.interval = max(1, $0) }), in: 1...30) {
                 InspectorLabel(title: intervalText(current)).frame(maxWidth: .infinity, alignment: .leading)
             }
+            if current.frequency == .weekly { weekdays(current) }
             InspectorToggle("끝나는 날", isOn: Binding(get: { current.endDate != nil }, set: { on in
                 recurrence?.endDate = on ? Self.endOfDay(Calendar.current.date(byAdding: .month, value: 1, to: max(due, .now)) ?? due) : nil
             }))
@@ -353,6 +354,36 @@ struct RecurrencePicker: View {
                     .opacity(0.7)
             }
         }
+    }
+
+    /// "월 화 수 …": the days of a weekly rule. The item's own weekday is always one of them.
+    private func weekdays(_ rule: Recurrence) -> some View {
+        let calendar = Calendar.current
+        let own = calendar.component(.weekday, from: due)
+        let order = (0..<7).map { (calendar.firstWeekday - 1 + $0) % 7 + 1 }
+        return HStack(spacing: metrics.spacing.xs) {
+            ForEach(order, id: \.self) { day in
+                let on = day == own || rule.weekdays.contains(day)
+                Button {
+                    var next = rule.weekdays.union([own])
+                    if on { next.remove(day) } else { next.insert(day) }
+                    // Empty means "the item's own weekday", which then follows it to another date.
+                    recurrence?.weekdays = next == [own] ? [] : next
+                } label: {
+                    Text(calendar.veryShortStandaloneWeekdaySymbols[day - 1])
+                        .typed(.meta)
+                        .foregroundStyle(on ? Palette.paper : Palette.ink2)
+                        .frame(maxWidth: .infinity, minHeight: DeviceClass.current == .mac ? 24 : 34)
+                        .background(on ? Palette.ink : Palette.fill, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(day == own)
+                .accessibilityLabel(calendar.standaloneWeekdaySymbols[day - 1])
+                .accessibilityAddTraits(on ? .isSelected : [])
+            }
+        }
+        .frame(minHeight: metrics.minHitTarget)
     }
 
     /// The chosen day still counts.

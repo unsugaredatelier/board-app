@@ -58,7 +58,7 @@ struct EventComposer: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: metrics.spacing.l) {
-                    Picker("종류", selection: Binding(get: { draft.role }, set: { draft.role = $0 })) {
+                    Picker("종류", selection: Binding(get: { draft.role }, set: switchKind)) {
                         Text("일정").tag(BoardRole.event)
                         Text("태스크").tag(BoardRole.task)
                     }
@@ -140,6 +140,22 @@ struct EventComposer: View {
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("composer.place")
+    }
+
+    /// The time chosen so far carries over to the other kind.
+    private func switchKind(_ role: BoardRole) {
+        guard role != draft.role else { return }
+        if role == .task {
+            draft.dueDate = draft.startDate
+            draft.hasDueTime = !draft.isAllDay
+        } else if let due = draft.dueDate {
+            let allDay = !draft.hasDueTime
+            let length = draft.isAllDay == allDay ? (draft.endDate ?? due).timeIntervalSince(draft.startDate ?? due) : 3600
+            draft.startDate = due
+            draft.endDate = allDay ? EventTiming.allDay(from: due, through: due).end : due.addingTimeInterval(max(900, length))
+            draft.isAllDay = allDay
+        }
+        draft.role = role
     }
 
     private func submit() {
