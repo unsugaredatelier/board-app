@@ -212,6 +212,218 @@ final class PersonaUsabilityTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["BoardEvent"].firstMatch.waitForExistence(timeout: 5))
     }
 
+    /// An alarm at a chosen date and time, on a task without a due date.
+    func testChosenAlarmTime() {
+        journal = Journal(name: isPad ? "ipad-alarm" : "iphone-alarm")
+        if isPad { XCUIDevice.shared.orientation = .landscapeLeft }
+        app.launchArguments += ["-demo", "YES", "-demoBoard", "이사 준비", "-demoPanel", "YES", "-demoSelect", "버릴 가구 정하기"]
+        app.launch()
+        let add = card("알림 추가")
+        XCTAssertTrue(add.waitForExistence(timeout: 10), "마감일 없는 태스크에 알림 칸이 없음")
+        add.tap()
+        let custom = app.buttons["날짜·시간 직접 지정"].firstMatch
+        XCTAssertTrue(custom.waitForExistence(timeout: 4))
+        custom.tap()
+        allowNotifications()
+        let pickers = app.datePickers
+        XCTAssertTrue(pickers.firstMatch.waitForExistence(timeout: 4), "날짜·시각 선택 칸이 안 생김")
+        shot("alarm-1-직접지정")
+        // Turning the time wheel must not close the picker (rows keep their identity).
+        pickers.element(boundBy: pickers.count - 1).tap()
+        let wheel = app.pickerWheels.firstMatch
+        XCTAssertTrue(wheel.waitForExistence(timeout: 4), "시각 선택 휠이 안 열림")
+        wheel.swipeUp()
+        sleep(1)
+        XCTAssertTrue(app.pickerWheels.firstMatch.exists, "휠을 돌리자 시각 선택이 닫힘")
+        shot("alarm-2-시각-고르기")
+    }
+
+    /// Adding from the panel: the same card of fields as an existing item, in every size it has to
+    /// fit, and the working-day repeats.
+    func testPanelAdd() {
+        journal = Journal(name: isPad ? "ipad-add" : "iphone-add")
+        app.launchArguments += ["-demo", "YES", "-demoBoard", "이사 준비", "-demoPanel", "YES", "-panel.open", "YES"]
+        app.launch()
+        let orientations: [UIDeviceOrientation] = isPad ? [.landscapeLeft, .portrait] : [.portrait]
+        for index in orientations.indices {
+            let orientation = orientations[index]
+            XCUIDevice.shared.orientation = orientation
+            sleep(2)
+            XCTAssertTrue(openPanel(), "패널이 안 열림")
+            let name = orientation == .portrait ? "세로" : "가로"
+            let title = "월세 보내기 \(index + 1)"
+
+            field("태스크 추가").tap()
+            let due = app.switches["마감일"].firstMatch
+            XCTAssertTrue(due.waitForExistence(timeout: 4), "\(name): 입력칸을 눌러도 마감일 칸이 안 나옴")
+            sleep(1)
+            shot("add-\(index)-1-\(name)-입력칸")
+            field("태스크 추가").typeText(title)
+            // A fresh simulator covers the keyboard with a tip about swipe typing.
+            for name in ["Continue", "계속"] where app.buttons[name].exists { app.buttons[name].tap(); sleep(1) }
+            turnOn(due)
+            XCTAssertTrue(app.switches["시간 지정"].firstMatch.waitForExistence(timeout: 4), "\(name): 마감일을 켜도 날짜 칸이 안 나옴")
+            let rule = index == 0 ? "특정일 포함 첫 번째 평일" : "매월 마지막 평일"
+            chooseRepeat(rule)
+            sleep(1)
+            shot("add-\(index)-2-\(name)-\(rule)")
+            XCTAssertEqual(app.buttons["특정일"].firstMatch.exists, index == 0, "\(name): 특정일 칸은 특정일 규칙에만")
+            for element in [field("태스크 추가"), app.buttons["panel.add.fields"].firstMatch, app.buttons["반복"].firstMatch, app.switches["마감일"].firstMatch] {
+                XCTAssertTrue(app.frame.contains(element.frame), "\(name): 화면 밖으로 나간 칸 \(element)")
+            }
+            app.buttons["panel.add.submit"].firstMatch.tap()
+            XCTAssertTrue(app.staticTexts[title].firstMatch.waitForExistence(timeout: 4), "\(name): 추가한 태스크가 목록에 없음")
+            XCTAssertFalse(app.switches["마감일"].firstMatch.exists, "\(name): 추가한 뒤에도 창이 안 접힘")
+            shot("add-\(index)-3-\(name)-추가-후")
+
+            XCTAssertTrue(tapPanelTab("events"))
+            field("일정 추가").tap()
+            XCTAssertTrue(app.switches["종일"].firstMatch.waitForExistence(timeout: 4), "\(name): 일정 추가에 종일 칸이 없음")
+            sleep(1)
+            shot("add-\(index)-4-\(name)-일정")
+            app.buttons["panel.add.fields"].firstMatch.tap()
+            XCTAssertTrue(tapPanelTab("tasks"))
+        }
+    }
+
+    private func turnOn(_ toggle: XCUIElement) {
+        guard toggle.value as? String == "0" else { return }
+        // The row is one wide element: the switch itself sits at its right end.
+        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+        sleep(1)
+    }
+
+    private func chooseRepeat(_ rule: String) {
+        let menu = app.buttons["반복"].firstMatch
+        if !menu.isHittable { app.scrollViews.firstMatch.swipeUp() }
+        XCTAssertTrue(menu.waitForExistence(timeout: 4), "반복 칸이 없음")
+        menu.tap()
+        let item = app.buttons[rule].firstMatch
+        XCTAssertTrue(item.waitForExistence(timeout: 4), "반복에 ‘\(rule)’이 없음")
+        shot("add-반복-메뉴")
+        item.tap()
+    }
+
+    /// The morning summary as it looks on the iPhone, rung early with the sample data.
+    func testMorningDigest() throws {
+        try XCTSkipIf(isPad, "아침 요약은 아이폰에만 와요")
+        journal = Journal(name: "iphone-digest")
+        app.launchArguments += ["-demo", "YES", "-demoDigest", "YES"]
+        app.launch()
+        allowNotifications()
+        // The summary is set to ring once the app is left, however slow the simulator is.
+        XCUIDevice.shared.press(.home)
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let banner = springboard.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@", "오늘 일정")).firstMatch
+        XCTAssertTrue(banner.waitForExistence(timeout: 40), "아침 요약 알림이 안 옴")
+        sleep(1) // sliding in
+        shot("digest-1-배너")
+        banner.tap()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 20), "요약을 눌러도 앱이 안 열림")
+        // Whichever view the calendar was left in.
+        XCTAssertTrue(mode("month").waitForExistence(timeout: 20), "요약을 눌러도 캘린더가 안 열림")
+        shot("digest-2-눌러서-캘린더")
+    }
+
+    private func allowNotifications() {
+        let alert = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
+        guard alert.waitForExistence(timeout: 6) else { return }
+        for name in ["Allow", "허용"] where alert.buttons[name].exists { alert.buttons[name].tap(); return }
+    }
+
+    /// The inbox holds unsorted things only; filing one under 잡무 takes it out, and undo puts it back.
+    func testInboxSorting() {
+        journal = Journal(name: isPad ? "ipad-inbox" : "iphone-inbox")
+        if isPad { XCUIDevice.shared.orientation = .landscapeLeft }
+        app.launchArguments += ["-demo", "YES", "-demoDestination", "inbox"]
+        app.launch()
+        let milk = app.buttons["우유 사기 분류"].firstMatch
+        XCTAssertTrue(milk.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["치과 검진 분류"].firstMatch.exists, "미분류 일정도 수집함에 있어야 함")
+        XCTAssertFalse(app.buttons["전구 갈기 분류"].firstMatch.exists, "잡무의 태스크가 수집함에 섞임")
+        shot("i1-수집함")
+        milk.tap()
+        let chores = app.buttons["잡무"].firstMatch
+        XCTAssertTrue(chores.waitForExistence(timeout: 4))
+        shot("i2-분류-메뉴")
+        chores.tap()
+        XCTAssertTrue(milk.waitForNonExistence(timeout: 4), "분류했는데 수집함에 남아 있음")
+        app.buttons["되돌리기"].firstMatch.tap()
+        XCTAssertTrue(milk.waitForExistence(timeout: 4), "되돌렸는데 수집함에 없음")
+    }
+
+    /// The four views, adding from an empty hour, dragging, and a repeating event's question.
+    func testCalendarPlanning() {
+        journal = Journal(name: isPad ? "ipad-calendar" : "iphone-calendar")
+        if isPad { XCUIDevice.shared.orientation = .landscapeLeft }
+        app.launchArguments += ["-demo", "YES", "-demoDestination", "calendar"]
+        app.launch()
+        XCTAssertTrue(mode("month").waitForExistence(timeout: 10))
+        sleep(1); shot("c1-월")
+        mode("list").tap(); sleep(1); shot("c2-목록")
+        mode("week").tap(); sleep(1); shot("c3-주")
+        mode("day").tap(); sleep(1); shot("c4-일")
+
+        // Pick a repeating event up and drop it an hour or so later: it must ask first.
+        let meeting = entry("팀 회의")
+        reveal(meeting)
+        XCTAssertTrue(meeting.isHittable, "팀 회의가 시간표에 없음")
+        let from = meeting.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
+        let before = meeting.label
+        from.press(forDuration: 1.0, thenDragTo: from.withOffset(CGVector(dx: 0, dy: 130)), withVelocity: .slow, thenHoldForDuration: 0.6)
+        let onlyThis = app.buttons["이 일정만"].firstMatch
+        XCTAssertTrue(onlyThis.waitForExistence(timeout: 5), "반복 일정을 옮겨도 범위를 묻지 않음")
+        shot("c5-반복-범위-질문")
+        onlyThis.tap()
+        let undo = app.buttons["되돌리기"].firstMatch
+        XCTAssertTrue(undo.waitForExistence(timeout: 4), "옮긴 뒤 되돌리기가 없음")
+        sleep(1)
+        XCTAssertNotEqual(entry("팀 회의").label, before, "옮겼는데 시간이 그대로임")
+        shot("c6-옮긴-뒤")
+        undo.tap()
+        sleep(1)
+        XCTAssertEqual(entry("팀 회의").label, before, "되돌렸는데 원래 시간이 아님")
+
+        // Tomorrow's empty morning: tap it, choose a board, save.
+        app.buttons["다음"].firstMatch.tap()
+        sleep(1)
+        let empty = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'calendar.empty.'")).firstMatch
+        XCTAssertTrue(empty.waitForExistence(timeout: 4))
+        app.coordinate(withNormalizedOffset: CGVector(dx: isPad ? 0.5 : 0.6, dy: 0.5)).tap()
+        let title = app.textFields["composer.title"].firstMatch
+        XCTAssertTrue(title.waitForExistence(timeout: 5), "빈 시간을 눌러도 추가 창이 안 열림")
+        title.tap(); title.typeText("PlanB")
+        shot("c7-추가")
+        let place = app.descendants(matching: .any)["composer.place"].firstMatch
+        if !place.isHittable { app.swipeUp() }
+        place.tap()
+        XCTAssertTrue(app.buttons["이사 준비"].firstMatch.waitForExistence(timeout: 4))
+        shot("c8-저장할-곳")
+        app.buttons["이사 준비"].firstMatch.tap()
+        app.buttons["composer.save"].tap()
+        XCTAssertTrue(entry("PlanB").waitForExistence(timeout: 5), "추가한 일정이 시간표에 없음")
+        entry("PlanB").tap()
+        XCTAssertTrue(app.buttons["보드 열기"].firstMatch.waitForExistence(timeout: 4), "일정을 눌러도 상세가 안 열림")
+        sleep(1); shot("c9-상세")
+    }
+
+    private func mode(_ name: String) -> XCUIElement { app.buttons["calendar.mode.\(name)"].firstMatch }
+
+    /// A block or bar on the calendar's grids, by title.
+    private func entry(_ title: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "일정, \(title)")).firstMatch
+    }
+
+    /// Scrolls the hours until the element can be tapped.
+    private func reveal(_ element: XCUIElement) {
+        for _ in 0..<4 where !(element.exists && element.isHittable) {
+            let middle = app.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.5))
+            middle.press(forDuration: 0.02, thenDragTo: middle.withOffset(CGVector(dx: 0, dy: 260)))
+            sleep(1)
+        }
+    }
+
     /// Pictures: turn, resize, get the file back, and add one from the photo library.
     func testPictures() {
         journal = Journal(name: isPad ? "ipad-picture" : "iphone-picture")
@@ -271,6 +483,73 @@ final class PersonaUsabilityTests: XCTestCase {
         } else {
             journal.note("파일 앱에 저장할 위치가 안 열림")
         }
+    }
+
+    /// Touching a card must not get in the way of moving around the board: a drag scrolls until the
+    /// card is selected, two fingers always zoom, and a second tap lets go of a picture.
+    func testMovingAroundOverCards() {
+        journal = Journal(name: isPad ? "ipad-pan" : "iphone-pan")
+        if isPad { XCUIDevice.shared.orientation = .landscapeLeft }
+        app.launchArguments += ["-demo", "YES", "-demoBoard", "디자인 레퍼런스", "-panel.open", "NO", "-pen.palette.shown", "NO"]
+        app.launch()
+        let poster = card("이미지, 포스터.png"), postcard = card("이미지, 엽서.png")
+        XCTAssertTrue(poster.waitForExistence(timeout: 10), "이미지가 보드에 안 보임")
+        sleep(2)
+        shot("m1-처음")
+        let turn = app.buttons["오른쪽으로 90° 회전"].firstMatch
+        func gap() -> CGVector { CGVector(dx: postcard.frame.midX - poster.frame.midX, dy: postcard.frame.midY - poster.frame.midY) }
+
+        // Not selected: the whole board follows the finger.
+        var before = poster.frame
+        let together = gap()
+        dragCard(poster, by: CGVector(dx: 60, dy: 90))
+        XCTAssertGreaterThan(poster.frame.minY - before.minY, 50, "이미지 위에서 끌어도 보드가 안 움직임")
+        XCTAssertGreaterThan(poster.frame.minX - before.minX, 30, "이미지 위에서 끌어도 보드가 안 움직임")
+        XCTAssertEqual(gap().dx, together.dx, accuracy: 2, "보드 대신 이미지가 움직임")
+        XCTAssertEqual(gap().dy, together.dy, accuracy: 2, "보드 대신 이미지가 움직임")
+        XCTAssertFalse(turn.exists, "끌기만 했는데 이미지가 선택됨")
+        shot("m2-보드-이동")
+
+        // Two fingers over a picture zoom the board.
+        before = poster.frame
+        poster.pinch(withScale: 0.7, velocity: -1)
+        sleep(1)
+        XCTAssertLessThan(poster.frame.width, before.width * 0.95, "이미지 위에서 두 손가락 축소가 안 됨")
+        shot("m3-축소")
+
+        // Selected: now one finger moves the picture itself.
+        poster.tap()
+        XCTAssertTrue(turn.waitForExistence(timeout: 4), "한 번 눌러도 선택이 안 됨")
+        let still = postcard.frame
+        before = poster.frame
+        dragCard(poster, by: CGVector(dx: 0, dy: 70))
+        XCTAssertGreaterThan(poster.frame.minY - before.minY, 40, "선택한 이미지가 안 움직임")
+        XCTAssertEqual(postcard.frame.minY, still.minY, accuracy: 2, "선택한 이미지를 끌었는데 보드가 움직임")
+        shot("m4-이미지-이동")
+
+        // Two fingers still zoom, and leave the selected picture where it is on the board.
+        let ratio = gap().dy / poster.frame.width
+        before = poster.frame
+        poster.pinch(withScale: 1.4, velocity: 1)
+        sleep(1)
+        XCTAssertGreaterThan(poster.frame.width, before.width * 1.05, "선택한 이미지 위에서 확대가 안 됨")
+        XCTAssertEqual(gap().dy / poster.frame.width, ratio, accuracy: 0.04, "두 손가락으로 확대하는데 이미지가 움직임")
+        shot("m5-선택-후-확대")
+
+        // Tapping it again lets go, and dragging scrolls once more.
+        poster.tap()
+        sleep(1)
+        XCTAssertFalse(turn.exists, "다시 눌러도 선택이 안 풀림")
+        let apart = gap()
+        dragCard(poster, by: CGVector(dx: 0, dy: -60))
+        XCTAssertEqual(gap().dy, apart.dy, accuracy: 2, "선택을 풀었는데 이미지가 움직임")
+        shot("m6-선택-해제")
+    }
+
+    private func dragCard(_ element: XCUIElement, by delta: CGVector) {
+        let from = element.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        from.press(forDuration: 0.05, thenDragTo: from.withOffset(delta), withVelocity: .slow, thenHoldForDuration: 0.3)
+        sleep(1)
     }
 
     /// Upload from the photo library (the simulator ships with sample photos).
@@ -432,8 +711,14 @@ final class PersonaUsabilityTests: XCTestCase {
         tab.tap(); sleep(1); return true
     }
 
+    /// The panel comes back on the tab used last, which an earlier test may have left on events.
+    private func showsTaskTab() -> Bool {
+        if field("태스크 추가").exists { return true }
+        return field("일정 추가").exists && tapPanelTab("tasks") && field("태스크 추가").exists
+    }
+
     private func openPanel() -> Bool {
-        if field("태스크 추가").exists || field("일정 추가").exists { return true }
+        if showsTaskTab() { return true }
         dismissKeyboard()
         if isPad {
             guard (tapIfPresent("패널 열기") || tapAny("패널")) else { return false }
@@ -446,7 +731,7 @@ final class PersonaUsabilityTests: XCTestCase {
             bottom.tap()
         }
         sleep(2)
-        let ok = field("태스크 추가").waitForExistence(timeout: 4)
+        let ok = showsTaskTab() || field("태스크 추가").waitForExistence(timeout: 4)
         if !ok {
             let fields = app.textFields.allElementsBoundByIndex.map { "\($0.label)|\($0.placeholderValue ?? "")" }
             journal.problem("패널을 열었는데 ‘태스크 추가’ 입력칸이 없음 (보이는 입력칸: \(fields))")

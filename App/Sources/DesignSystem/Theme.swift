@@ -404,20 +404,21 @@ extension BoardCategory {
     /// Kept for old call sites; everything category-related is graphite now.
     var tint: Color { Palette.ink2 }
 
-    /// "01" … "06".
+    /// "01" … "06". The inbox is not an area and shows no number.
     var index: String {
-        let i = (BoardCategory.allCases.firstIndex(of: self) ?? 0) + 1
+        let i = (BoardCategory.sections.firstIndex(of: self) ?? 0) + 1
         return String(format: "%02d", i)
     }
 
     var symbol: String {
         switch self {
+        case .inbox: "tray"
         case .projects: "flag"
         case .areas: "circle.grid.2x2"
         case .resources: "books.vertical"
         case .archives: "archivebox"
         case .worries: "cloud"
-        case .chores: "tray"
+        case .chores: "basket"
         }
     }
 }

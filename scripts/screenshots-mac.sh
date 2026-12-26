@@ -42,4 +42,12 @@ shoot mac-2-events-dark dark -panel.tab events
 shoot mac-3-task-detail-dark dark -demoSelect "관리비 정산"
 shoot mac-4-tasks-light light -panel.tab tasks
 shoot mac-5-event-detail-light light -demoSelect "부동산 미팅"
+shoot mac-6-inbox light -demoDestination inbox
+shoot mac-7-task-list light -demoDestination tasks
+shoot mac-8-calendar-week light -demoDestination calendar -calendar.mode week
+shoot mac-9-calendar-month light -demoDestination calendar -calendar.mode month
+shoot mac-10-calendar-day-dark dark -demoDestination calendar -calendar.mode day
+shoot mac-11-calendar-list light -demoDestination calendar -calendar.mode list
+shoot mac-12-add-task-light light -panel.tab tasks -demoAdd YES
+shoot mac-13-add-event-dark dark -panel.tab events -demoAdd YES
 ls -la "$OUT"

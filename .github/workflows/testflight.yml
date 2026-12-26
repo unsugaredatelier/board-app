@@ -15,12 +15,18 @@ on:
         type: choice
         options: [both, ios, macos]
         default: both
+      upload:
+        description: "Upload to TestFlight (off = only check that the signed archive builds)"
+        type: boolean
+        default: true
 
 permissions:
   contents: read
+  checks: read
 
 concurrency:
-  group: testflight
+  # A build check without upload must not hold up a real deploy.
+  group: ${{ inputs.upload && 'testflight' || 'testflight-check' }}
   cancel-in-progress: false
 
 jobs:
@@ -63,9 +69,45 @@ jobs:
           xcodebuild -version
       - name: Generate Xcode project
         if: steps.gate.outputs.run == 'yes'
+        run: ci/generate-project.sh
+      # Deploys can start right after a merge: these tests stand in for CI unless it already passed.
+      - name: Package tests (skipped if CI passed for this code)
+        if: steps.gate.outputs.run == 'yes'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          brew install xcodegen
-          xcodegen generate
+          api() { gh api -X GET "repos/$GITHUB_REPOSITORY/$1" "${@:2}"; }
+          commits=$GITHUB_SHA
+          # A merge that leaves the PR's files unchanged is the code that PR's CI tested.
+          pr_head=$(api "commits/$GITHUB_SHA" --jq '.parents[1].sha // empty') || pr_head=
+          if [ -n "$pr_head" ]; then
+            merged=$(api "commits/$GITHUB_SHA" --jq .commit.tree.sha) || merged=
+            tested=$(api "commits/$pr_head" --jq .commit.tree.sha) || tested=
+            if [ -n "$merged" ] && [ "$merged" = "$tested" ]; then commits="$commits $pr_head"; fi
+          fi
+          for commit in $commits; do
+            # Look at the job, not the run: a CI run that stepped aside for its PR run is green too.
+            passed=$(api "commits/$commit/check-runs" \
+              -f check_name="Packages tests + app build (macOS)" \
+              --jq '[.check_runs[] | select(.conclusion == "success")] | length') || passed=0
+            if [ "$passed" -gt 0 ]; then echo "CI already passed for $commit."; exit 0; fi
+          done
+          swift test --package-path Packages/BoardCore
+          swift test --package-path Packages/BoardData
+      - uses: actions/cache@v4
+        if: steps.gate.outputs.run == 'yes'
+        with:
+          path: ${{ runner.temp }}/packages
+          key: swift-packages-${{ hashFiles('project.yml') }}
+      - name: Fetch Swift packages
+        if: steps.gate.outputs.run == 'yes'
+        run: |
+          for attempt in 1 2 3 4; do
+            xcodebuild -resolvePackageDependencies -project BoardApp.xcodeproj -scheme BoardApp \
+              -clonedSourcePackagesDirPath "$RUNNER_TEMP/packages" && exit 0
+            sleep $((attempt * 10))
+          done
+          exit 1
       - name: Install existing iOS distribution identity
         if: steps.gate.outputs.run == 'yes' && matrix.platform == 'ios'
         env:
@@ -99,11 +141,12 @@ jobs:
           fi
           xcodebuild archive -project BoardApp.xcodeproj -scheme BoardApp \
             -destination "$DEST" -archivePath "$RUNNER_TEMP/BoardApp.xcarchive" \
+            -clonedSourcePackagesDirPath "$RUNNER_TEMP/packages" \
             "${SIGN[@]}" \
             DEVELOPMENT_TEAM="$TEAM" CURRENT_PROJECT_VERSION="${{ github.run_number }}" \
             -quiet
       - name: Upload to App Store Connect
-        if: steps.gate.outputs.run == 'yes'
+        if: steps.gate.outputs.run == 'yes' && inputs.upload
         env:
           TEAM: ${{ secrets.APPLE_TEAM_ID }}
           KEY_ID: ${{ secrets.ASC_KEY_ID }}

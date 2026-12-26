@@ -4,14 +4,58 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+    inputs:
+      runner:
+        description: "macOS runner (Intel is slower, but starts when Apple silicon runners are full)"
+        type: choice
+        options: [macos-15, macos-15-intel]
+        default: macos-15
 
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+  actions: read
+  pull-requests: read
+
 jobs:
+  # A push to a branch with an open PR starts this workflow twice. The pull_request run tests the
+  # same commit merged into its base, so the push run steps aside once that run really exists.
+  gate:
+    name: Skip if the PR run covers this push
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      skip: ${{ steps.check.outputs.skip }}
+    steps:
+      - id: check
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          api() { gh api -X GET "repos/$GITHUB_REPOSITORY/$1" "${@:2}"; }
+          prs=$(api pulls -f state=open -f head="$GITHUB_REPOSITORY_OWNER:$BRANCH" --jq length)
+          if [ "$prs" = 0 ]; then echo "No open PR: running here."; exit 0; fi
+          # No run appears when the PR conflicts with its base; then this push run does the tests.
+          for _ in 1 2 3 4 5 6; do
+            runs=$(api actions/workflows/ci.yml/runs -f event=pull_request -f branch="$BRANCH" \
+              -f head_sha="$GITHUB_SHA" --jq '[.workflow_runs[] | select(.conclusion != "cancelled")] | length')
+            if [ "$runs" != 0 ]; then
+              echo "The pull_request run covers $GITHUB_SHA."
+              echo "skip=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "No pull_request run found: running here."
+
   core-linux:
     name: BoardCore tests (Linux)
+    needs: gate
+    if: ${{ !cancelled() && needs.gate.outputs.skip != 'true' }}
     runs-on: ubuntu-latest
     container: swift:6.1
     steps:
@@ -20,7 +64,9 @@ jobs:
 
   apple:
     name: Packages tests + app build (macOS)
-    runs-on: macos-15
+    needs: gate
+    if: ${{ !cancelled() && needs.gate.outputs.skip != 'true' }}
+    runs-on: ${{ inputs.runner || 'macos-15' }}
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
@@ -34,9 +80,7 @@ jobs:
       - name: BoardData tests (SwiftData, in memory)
         run: swift test --package-path Packages/BoardData
       - name: Generate Xcode project
-        run: |
-          brew install xcodegen
-          xcodegen generate
+        run: ci/generate-project.sh
       - name: Build iOS / iPadOS (simulator)
         run: |
           xcodebuild build -project BoardApp.xcodeproj -scheme BoardApp \

@@ -13,12 +13,17 @@ enum DemoData {
     static var isEnabled: Bool { UserDefaults.standard.bool(forKey: "demo") }
     /// Title of the board to open at launch (`-demoBoard 이사 준비`).
     static var initialBoardTitle: String? { UserDefaults.standard.string(forKey: "demoBoard") }
-    /// `-demoDestination tasks|calendar|graph`
+    /// `-demoDestination tasks|inbox|calendar|graph`
     static var initialDestination: String? { UserDefaults.standard.string(forKey: "demoDestination") }
 
     /// `-demoPanel YES` opens the panel sheet on iPhone; `-demoSelect 계약서 확인` selects a card.
     static var opensPanel: Bool { isEnabled && UserDefaults.standard.bool(forKey: "demoPanel") }
+    /// `-demoAdd YES` opens the panel's add form with a working-day repeat filled in.
+    static var opensAddForm: Bool { isEnabled && UserDefaults.standard.bool(forKey: "demoAdd") }
     static var selectedTitle: String? { isEnabled ? UserDefaults.standard.string(forKey: "demoSelect") : nil }
+
+    /// `-demoDigest YES` rings the morning summary of the sample data after leaving the app (UI test).
+    static var ringsDigest: Bool { isEnabled && UserDefaults.standard.bool(forKey: "demoDigest") }
 
     static func seed(_ context: ModelContext) {
         let store = BoardStore(context: context)
@@ -92,6 +97,10 @@ enum DemoData {
             let milk = try store.createFromCollection(title: "우유 사기", role: .task)
             milk.dueDate = day(0)
             try store.createFromCollection(title: "세탁소 맡기기", role: .task)
+            try store.createEvent(title: "치과 검진", start: day(3, hour: 11), end: day(3, hour: 12), allDay: false)
+            let home = try store.createRoot(title: "집안일", in: .chores)
+            store.createChild(title: "전구 갈기", in: home, role: .task)
+            try seedCalendar(store, day: day)
             try store.save()
         } catch {
             assertionFailure("demo seed failed: \(error)")
@@ -137,12 +146,35 @@ enum DemoData {
         return item
     }
 
+    /// A believable week around today: overlapping meetings, a repeating one, a trip, planned tasks.
+    private static func seedCalendar(_ store: BoardStore, day: (Int, Int?) -> Date) throws {
+        let work = try store.createRoot(title: "브랜드 리뉴얼", in: .projects)
+        func event(_ title: String, _ offset: Int, _ from: Double, _ to: Double, _ rule: Recurrence? = nil) {
+            let board = store.createChild(title: title, in: work, role: .event)
+            board.startDate = day(offset, nil).addingTimeInterval(from * 3600)
+            board.endDate = day(offset, nil).addingTimeInterval(to * 3600)
+            board.recurrence = rule
+        }
+        event("팀 회의", -7, 10, 11, Recurrence(frequency: .weekly))
+        event("시안 리뷰", 0, 10.5, 12)
+        event("점심 약속", 0, 12.5, 13.5)
+        event("인쇄소 방문", 1, 15, 17)
+        event("촬영", -1, 13, 16.5)
+        event("고객 통화", -1, 14, 14.5)
+        let copy = store.createChild(title: "카피 초안 쓰기", in: work, role: .task)
+        copy.dueDate = day(0, 14); copy.hasDueTime = true
+        let trip = store.createChild(title: "부산 출장", in: work, role: .event)
+        trip.startDate = day(2, nil); trip.endDate = day(4, nil); trip.isAllDay = true
+        store.createChild(title: "로고 후보 고르기", in: work, role: .task)
+    }
+
     /// Enough unplaced tasks and events to fill every group of the board panel.
     private static func seedPanel(_ store: BoardStore, _ board: Board, day: (Int, Int?) -> Date) {
         let boxes = store.createChild(title: "포장 상자 주문하기", in: board, role: .task)
         boxes.dueDate = day(0, 21); boxes.hasDueTime = true; boxes.reminders = [.minutesBefore(10)]
         let bills = store.createChild(title: "관리비 정산", in: board, role: .task)
         bills.dueDate = day(4, nil); bills.recurrence = Recurrence(frequency: .monthly)
+        bills.reminders = [.at(day(3, 18)), .daysBefore(0, minuteOfDay: 540)]
         let furniture = store.createChild(title: "버릴 가구 정하기", in: board, role: .task)
         store.createChild(title: "소파 치수 재기", in: furniture, role: .task)
         let measured = store.createChild(title: "새집 도면 받기", in: board, role: .task)

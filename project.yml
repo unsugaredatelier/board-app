@@ -47,7 +47,9 @@ targets:
         ITSAppUsesNonExemptEncryption: false
         NSCalendarsFullAccessUsageDescription: 구글·애플 캘린더의 일정을 이 앱 캘린더에 회색으로 보여주기 위해 읽어요. 수정하지 않아요.
         NSPhotoLibraryAddUsageDescription: 보드에 올린 이미지를 사진 앱에 저장할 때 써요. 기존 사진은 읽지 않아요.
-        UIBackgroundModes: [remote-notification]
+        UIBackgroundModes: [remote-notification, fetch]
+        # iPhone: brings the 07:00 summary up to date between launches (ReminderScheduler).
+        BGTaskSchedulerPermittedIdentifiers: [com.unsugaredatelier.boardapp.refresh]
         UILaunchScreen: {}
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: true

@@ -370,6 +370,7 @@ struct GraphView: View {
     /// Categories differ by form, never by hue.
     static func style(for category: BoardCategory?) -> NodeStyle {
         switch category {
+        case .inbox: NodeStyle(fill: Palette.paper, stroke: Palette.ink3, strokeWidth: 1)
         case .projects: NodeStyle(fill: Palette.ink)
         case .areas: NodeStyle(fill: Palette.ink2)
         case .resources: NodeStyle(fill: Palette.paper, stroke: Palette.ink, strokeWidth: 1.5)
