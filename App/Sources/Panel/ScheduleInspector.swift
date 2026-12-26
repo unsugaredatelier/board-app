@@ -191,6 +191,29 @@ struct InspectorLabel: View {
     }
 }
 
+/// Label left, value right; the value goes on its own line when both don't fit (portrait iPad).
+private struct InspectorRow<Value: View>: View {
+    let title: String
+    var symbol: String?
+    @ViewBuilder let value: Value
+    @Environment(\.metrics) private var metrics
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: metrics.spacing.s) {
+                InspectorLabel(title: title, symbol: symbol).fixedSize()
+                Spacer(minLength: metrics.spacing.s)
+                value.fixedSize()
+            }
+            VStack(alignment: .trailing, spacing: metrics.spacing.xs) {
+                HStack { InspectorLabel(title: title, symbol: symbol); Spacer(minLength: 0) }
+                value
+            }
+        }
+        .frame(minHeight: metrics.minHitTarget)
+    }
+}
+
 private struct InspectorToggle: View {
     let title: String
     let symbol: String?
@@ -293,9 +316,7 @@ struct RecurrencePicker: View {
     }
 
     var body: some View {
-        HStack(spacing: metrics.spacing.s) {
-            InspectorLabel(title: "반복", symbol: "repeat").fixedSize()
-            Spacer(minLength: metrics.spacing.s)
+        InspectorRow(title: "반복", symbol: "repeat") {
             Menu {
                 Picker("반복", selection: Binding(get: { choice }, set: choose)) {
                     Text(Choice.never.title).tag(Choice.never)
@@ -314,12 +335,9 @@ struct RecurrencePicker: View {
             .accessibilityLabel("반복")
             .accessibilityValue(choice.title)
         }
-        .frame(minHeight: metrics.minHitTarget)
         if let current = recurrence {
             if current.workday?.usesDay == true {
-                HStack(spacing: metrics.spacing.s) {
-                    InspectorLabel(title: "특정일").fixedSize()
-                    Spacer(minLength: metrics.spacing.s)
+                InspectorRow(title: "특정일") {
                     Menu {
                         Picker("특정일", selection: Binding(get: { current.anchorDay ?? 1 }, set: { recurrence?.anchorDay = $0 })) {
                             ForEach(1...31, id: \.self) { Text("\($0)일").tag($0) }
@@ -335,10 +353,10 @@ struct RecurrencePicker: View {
                     .accessibilityLabel("특정일")
                     .accessibilityValue("매월 \(current.anchorDay ?? 1)일")
                 }
-                .frame(minHeight: metrics.minHitTarget)
             }
-            Stepper(value: Binding(get: { current.interval }, set: { recurrence?.interval = max(1, $0) }), in: 1...30) {
-                InspectorLabel(title: intervalText(current)).frame(maxWidth: .infinity, alignment: .leading)
+            InspectorRow(title: intervalText(current)) {
+                Stepper(intervalText(current), value: Binding(get: { current.interval }, set: { recurrence?.interval = max(1, $0) }), in: 1...30)
+                    .labelsHidden()
             }
             if current.frequency == .weekly { weekdays(current) }
             InspectorToggle("끝나는 날", isOn: Binding(get: { current.endDate != nil }, set: { on in
