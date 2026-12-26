@@ -21,6 +21,63 @@ if let main = mine.max(by: { area($0) < area($1) }) { print(main[kCGWindowNumber
 SWIFT
 swiftc -o build/window-id build/window-id.swift
 
+# Drags one sidebar board onto the top edge of another with the real mouse, and checks the order.
+cat > build/drag-board.swift <<'SWIFT'
+import AppKit
+import ApplicationServices
+let app = AXUIElementCreateApplication(pid_t(CommandLine.arguments[1])!)
+let (moved, target) = (CommandLine.arguments[2], CommandLine.arguments[3])
+func value(_ e: AXUIElement, _ name: String) -> CFTypeRef? {
+    var v: CFTypeRef?
+    return AXUIElementCopyAttributeValue(e, name as CFString, &v) == .success ? v : nil
+}
+func frame(_ e: AXUIElement) -> CGRect {
+    var p = CGPoint.zero, s = CGSize.zero
+    if let v = value(e, kAXPositionAttribute) { AXValueGetValue(v as! AXValue, .cgPoint, &p) }
+    if let v = value(e, kAXSizeAttribute) { AXValueGetValue(v as! AXValue, .cgSize, &s) }
+    return CGRect(origin: p, size: s)
+}
+/// The leftmost text with this title: the sidebar's.
+func find(_ title: String) -> CGRect? {
+    var hits: [CGRect] = []
+    func walk(_ e: AXUIElement, _ depth: Int) {
+        if depth > 40 { return }
+        if [kAXValueAttribute, kAXTitleAttribute, kAXDescriptionAttribute].contains(where: { value(e, $0) as? String == title }) { hits.append(frame(e)) }
+        for child in value(e, kAXChildrenAttribute) as? [AXUIElement] ?? [] { walk(child, depth + 1) }
+    }
+    walk(app, 0)
+    return hits.filter { $0.width > 0 }.min { $0.minX < $1.minX }
+}
+func mouse(_ type: CGEventType, _ p: CGPoint) {
+    CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: p, mouseButton: .left)?.post(tap: .cghidEventTap)
+    usleep(30_000)
+}
+print("accessibility allowed:", AXIsProcessTrusted())
+guard let from = find(moved), let to = find(target) else { print("rows not found"); exit(1) }
+print("before:", from, to)
+let start = CGPoint(x: from.minX + 20, y: from.midY), end = CGPoint(x: to.minX + 30, y: to.minY + 3)
+mouse(.mouseMoved, start); mouse(.leftMouseDown, start); usleep(300_000)
+for i in 1...30 {
+    let t = CGFloat(i) / 30
+    mouse(.leftMouseDragged, CGPoint(x: start.x + (end.x - start.x) * t, y: start.y + (end.y - start.y) * t))
+}
+for _ in 0..<10 { mouse(.leftMouseDragged, end) }
+if CommandLine.arguments.count > 4 {
+    let shot = Process()
+    shot.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+    shot.arguments = ["-x", CommandLine.arguments[4]]
+    try? shot.run(); shot.waitUntilExit()
+}
+mouse(.leftMouseUp, end)
+sleep(2)
+guard let a = find(moved), let b = find(target) else { print("rows gone"); exit(1) }
+print("after:", a, b)
+let ok = a.minY < b.minY && abs(a.minX - b.minX) < 2
+print(ok ? "drag OK" : "drag FAILED")
+exit(ok ? 0 : 1)
+SWIFT
+swiftc -o build/drag-board build/drag-board.swift
+
 shoot() { # name appearance [launch args...]
   local name=$1 look=$2; shift 2
   osascript -e "tell application \"System Events\" to tell appearance preferences to set dark mode to $([ "$look" = dark ] && echo true || echo false)" || true
@@ -30,6 +87,9 @@ shoot() { # name appearance [launch args...]
   sleep 8
   osascript -e 'tell application "System Events" to set frontmost of (first process whose unix id is '"$pid"') to true' || true
   sleep 1
+  if [ -n "${DRAG:-}" ]; then
+    ./build/drag-board "$pid" "${DRAG%%>*}" "${DRAG##*>}" "$OUT/$name-while-dragging.png" 2>&1 | tee "$OUT/$name.txt" || true
+  fi
   # The runner's display is smaller than the window: capture the window itself, not the screen.
   screencapture -x -o -l "$(./build/window-id "$pid")" "$OUT/$name.png" || screencapture -x "$OUT/$name.png"
   kill "$pid" 2>/dev/null || true
@@ -50,4 +110,5 @@ shoot mac-10-calendar-day-dark dark -demoDestination calendar -calendar.mode day
 shoot mac-11-calendar-list light -demoDestination calendar -calendar.mode list
 shoot mac-12-add-task-light light -panel.tab tasks -demoAdd YES
 shoot mac-13-add-event-dark dark -panel.tab events -demoAdd YES
+DRAG="디자인 레퍼런스>읽을 책" shoot mac-14-sidebar-order dark -demoDestination inbox
 ls -la "$OUT"

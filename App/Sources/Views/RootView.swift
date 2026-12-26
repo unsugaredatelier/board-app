@@ -40,7 +40,7 @@ struct RootView: View {
     @State private var errorMessage: String?
     @State private var feedback = 0
     @State private var windowWidth: CGFloat = 0
-    @State private var advanced: (token: UUID, message: String, receipt: BoardStore.CompletionReceipt)?
+    @State private var advanced: (token: UUID, message: String, undo: () throws -> Bool)?
 
     private var store: BoardStore { BoardStore(context: context) }
     /// Any board, including task and event boards opened from a card or a list.
@@ -255,6 +255,14 @@ struct RootView: View {
                 if case .board(let parent) = destination { expanded.formUnion(parent.path.map(\.id)) }
                 return moved
             },
+            place: { ids, side, target in
+                let dropped = ids.compactMap(UUID.init(uuidString:)).compactMap { id in
+                    boards.first { $0.id == id } ?? (try? store.board(id: id))
+                }
+                guard !dropped.isEmpty else { return false }
+                return withAnimation(Motion.standard) { perform { try store.place(dropped, side, target) } }
+            },
+            sort: { sort($0, by: $1) },
             select: { selection = $0 },
             toggleTask: { task in
                 if task.isCompleted {
@@ -282,7 +290,17 @@ struct RootView: View {
         let token = UUID()
         let message = !task.isCompleted ? "다음 회차 " + (task.dueDate.map { ScheduleFormat.relativeDay($0) } ?? "")
             : (includingSubtasks ? "하위 태스크까지 처리했어요" : (repeats ? "반복을 마쳤어요" : "완료했어요"))
-        withAnimation(Motion.quick) { advanced = (token, message, receipt) }
+        withAnimation(Motion.quick) { advanced = (token, message, { try store.undoCompletion(receipt) }) }
+    }
+
+    /// Sorting replaces an order made by hand, so it can be undone.
+    private func sort(_ place: BoardStore.Destination, by order: BoardSort) {
+        var receipt: BoardStore.OrderReceipt?
+        let sorted = withAnimation(Motion.standard) { perform { receipt = try store.sort(place, by: order) } }
+        guard sorted, let receipt else { return }
+        withAnimation(Motion.quick) {
+            advanced = (UUID(), "\(order.displayName)으로 정렬했어요", { try store.undo(receipt) })
+        }
     }
 
     @ViewBuilder
@@ -292,10 +310,10 @@ struct RootView: View {
                 Text(advanced.message).typed(.meta).foregroundStyle(Palette.ink).lineLimit(2)
                 Button("되돌리기") {
                     do {
-                        if try store.undoCompletion(advanced.receipt) {
+                        if try advanced.undo() {
                             SaveStatus.shared.flush(store)
                         } else {
-                            errorMessage = "그사이 태스크가 변경되거나 삭제되어 되돌릴 수 없어요."
+                            errorMessage = "그사이 바뀌거나 삭제되어 되돌릴 수 없어요."
                         }
                     } catch { errorMessage = error.localizedDescription }
                     self.advanced = nil

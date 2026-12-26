@@ -10,6 +10,11 @@ on:
         type: choice
         options: [macos-15, macos-15-intel]
         default: macos-15
+      mac_runner:
+        description: "Runner for the Mac app (macos-26 shows today's window chrome, but is often full)"
+        type: choice
+        options: [macos-26, macos-15-intel]
+        default: macos-26
 
 concurrency:
   group: screenshots-${{ github.ref }}
@@ -51,10 +56,15 @@ jobs:
 
   mac:
     # macOS 26: the toolbar and window chrome people see today.
-    runs-on: macos-26
+    runs-on: ${{ inputs.mac_runner || 'macos-26' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+      - name: Select newest stable Xcode
+        run: |
+          XCODE=$(ls -d /Applications/Xcode_*.app | grep -vi beta | sort -V | tail -1)
+          sudo xcode-select -s "$XCODE"
+          xcodebuild -version
       - run: ci/generate-project.sh
       - run: scripts/screenshots-mac.sh
       - name: Publish to the ui-shots-mac branch
