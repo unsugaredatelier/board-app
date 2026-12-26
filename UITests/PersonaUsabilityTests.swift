@@ -405,7 +405,8 @@ final class PersonaUsabilityTests: XCTestCase {
         if isPad { XCUIDevice.shared.orientation = .landscapeLeft }
         app.launchArguments += ["-demo", "YES", "-demoDestination", "calendar", "-calendar.mode", "week"]
         app.launch()
-        XCTAssertTrue(app.buttons["calendar.compose"].firstMatch.waitForExistence(timeout: 10))
+        // The first test on a fresh simulator: the first launch is slow.
+        XCTAssertTrue(app.buttons["calendar.compose"].firstMatch.waitForExistence(timeout: 40))
         let faint = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS '다른 소속'"))
         XCTAssertEqual(faint.count, 0)
         shot("s5-캘린더-전체")
