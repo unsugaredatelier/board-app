@@ -1,6 +1,7 @@
 #!/bin/bash
 # Runs the persona UI tests on an iPhone and an iPad simulator and collects screenshots + journals in ./usability.
 # Pass "iphone" or "ipad" to run only that one (CI runs them side by side).
+# ONLY_TESTS="testA testB" runs just those, to check a fix quickly.
 set -uo pipefail
 OUT="$PWD/usability"
 mkdir -p "$OUT"
@@ -27,6 +28,17 @@ for spec in "iPhone 1[0-9] Pro$|iphone" "iPad Pro 13|ipad"; do
   xcrun simctl bootstatus "$udid" -b
   xcrun simctl status_bar "$udid" override --time "9:41" --batteryState charged --batteryLevel 100 2>/dev/null || true
   xcrun simctl ui "$udid" appearance light
+  if [ -n "${ONLY_TESTS:-}" ]; then
+    only=()
+    for t in $ONLY_TESTS; do only+=(-only-testing:"BoardAppUITests/PersonaUsabilityTests/$t"); done
+    TEST_RUNNER_SHOT_DIR="$OUT" xcodebuild test-without-building -project BoardApp.xcodeproj -scheme BoardApp \
+      -destination "id=$udid" -derivedDataPath build "${only[@]}" \
+      -resultBundlePath "build/$label-only.xcresult" 2>&1 | grep -E "error|failed|passed|Test Case|XCTAssert" | tail -40 \
+      | tee "$OUT/xcodebuild-$label-only.txt"
+    [ "${PIPESTATUS[0]}" -ne 0 ] && status=1
+    xcrun simctl shutdown "$udid" || true
+    continue
+  fi
   TEST_RUNNER_SHOT_DIR="$OUT" xcodebuild test-without-building -project BoardApp.xcodeproj -scheme BoardApp \
     -destination "id=$udid" -derivedDataPath build -only-testing:"BoardAppUITests/PersonaUsabilityTests/testTextFieldsKeepKeyboard" \
     -only-testing:"BoardAppUITests/PersonaUsabilityTests/testCalendarDraft" \

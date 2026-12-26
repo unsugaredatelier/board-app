@@ -10,6 +10,10 @@ on:
         type: choice
         options: [macos-15, macos-15-intel]
         default: macos-15
+      tests:
+        description: "Only these tests, separated by spaces (empty = all)"
+        type: string
+        default: ""
   push:
     branches: ['claude/**', 'gpt/**']
     paths: ['UITests/**', 'scripts/usability.sh', '.github/workflows/usability.yml', 'App/**']
@@ -38,6 +42,8 @@ jobs:
           xcodebuild -version
       - run: ci/generate-project.sh
       - run: scripts/usability.sh ${{ matrix.device }}
+        env:
+          ONLY_TESTS: ${{ inputs.tests }}
       - name: Publish to the usability-shots-${{ matrix.device }} branch
         if: always()
         run: |
