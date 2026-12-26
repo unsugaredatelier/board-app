@@ -40,18 +40,22 @@ struct Sidebar: View {
             Section {
                 DestinationRow(title: "태스크", symbol: "checklist", count: todayCount, urgent: overdueCount > 0)
                     .tag(Destination.tasks)
+                    .sidebarSelection(selection == .tasks)
                 DestinationRow(title: "수집함", symbol: "tray", count: unsortedCount)
                     .tag(Destination.inbox)
+                    .sidebarSelection(selection == .inbox)
                 DestinationRow(title: "캘린더", symbol: "calendar")
                     .tag(Destination.calendar)
+                    .sidebarSelection(selection == .calendar)
                 DestinationRow(title: "그래프", symbol: "point.3.connected.trianglepath.dotted")
                     .tag(Destination.graph)
+                    .sidebarSelection(selection == .graph)
             }
             ForEach(BoardCategory.sections) { category in
                 let roots = boards.filter { $0.parent == nil && $0.rootCategory == category }
                 Section {
                     ForEach(roots) { board in
-                        SidebarNode(board: board, expanded: $expanded, actions: actions)
+                        SidebarNode(board: board, selection: selection, expanded: $expanded, actions: actions)
                     }
                 } header: {
                     CategoryHeader(category: category, empty: roots.isEmpty) { actions.newBoard(category) }
@@ -62,6 +66,9 @@ struct Sidebar: View {
             }
         }
         .tint(Palette.ink)
+        #if os(macOS)
+        .background(PlainTableSelection(selection: selection))
+        #endif
         .environment(\.defaultMinListRowHeight, metrics.sidebarRowHeight)
         .onReceive(Timer.publish(every: 60, on: .main, in: .common).autoconnect()) { now = $0 }
         .listStyle(.sidebar)
@@ -107,6 +114,65 @@ struct Sidebar: View {
         }
     }
 }
+
+private extension View {
+    /// The Mac's own highlight is a solid vermilion that ink and accent text sink into, so the
+    /// selected row gets the quiet graphite fill instead. It looks the same in an inactive window.
+    @ViewBuilder
+    func sidebarSelection(_ selected: Bool) -> some View {
+        #if os(macOS)
+        listRowBackground(
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(selected ? Palette.fillStrong : Color.clear)
+                .padding(.horizontal, 10)
+        )
+        #else
+        self
+        #endif
+    }
+}
+
+#if os(macOS)
+/// Turns off the highlight AppKit draws in the sidebar's table; SwiftUI has no setting for it.
+/// Selection itself, including the arrow keys, stays the list's own.
+private struct PlainTableSelection: NSViewRepresentable {
+    /// Only here so a change of selection checks the table again.
+    let selection: Destination?
+
+    final class Probe: NSView {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            apply()
+        }
+
+        func apply() {
+            // The table may not exist until the list has laid out.
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                var ancestor = self.superview
+                while let view = ancestor {
+                    if let table = Self.table(in: view) {
+                        if table.selectionHighlightStyle != .none { table.selectionHighlightStyle = .none }
+                        return
+                    }
+                    ancestor = view.superview
+                }
+            }
+        }
+
+        private static func table(in view: NSView) -> NSTableView? {
+            if let table = view as? NSTableView { return table }
+            for child in view.subviews {
+                if let table = table(in: child) { return table }
+            }
+            return nil
+        }
+    }
+
+    func makeNSView(context: Context) -> Probe { Probe() }
+    func updateNSView(_ view: Probe, context: Context) { view.apply() }
+}
+#endif
 
 private struct CategoryHeader: View {
     let category: BoardCategory
@@ -161,20 +227,17 @@ private struct DestinationRow: View {
     var count: Int = 0
     var urgent = false
     @Environment(\.metrics) private var metrics
-    /// `.increased` on the Mac's filled selection, where graphite and accent would disappear.
-    @Environment(\.backgroundProminence) private var prominence
 
     var body: some View {
-        let filled = prominence == .increased
         HStack(spacing: metrics.spacing.s) {
             Image(systemName: symbol)
                 .imageScale(.medium)
-                .foregroundStyle(filled ? Color.white : Palette.ink2)
+                .foregroundStyle(Palette.ink2)
                 .frame(width: DeviceClass.current == .mac ? 20 : 28)
-            Text(title).typed(.row).foregroundStyle(filled ? Color.white : Palette.ink)
+            Text(title).typed(.row).foregroundStyle(Palette.ink)
             Spacer(minLength: 0)
             if count > 0 {
-                Text("\(count)").typed(.index).foregroundStyle(filled ? Color.white : urgent ? Palette.accent : Palette.ink3)
+                Text("\(count)").typed(.index).foregroundStyle(urgent ? Palette.accent : Palette.ink3)
             }
         }
         .accessibilityElement(children: .combine)
@@ -185,6 +248,7 @@ private struct DestinationRow: View {
 /// One board in the sidebar, with its sub-boards nested below.
 struct SidebarNode: View {
     let board: Board
+    let selection: Destination?
     @Binding var expanded: Set<UUID>
     let actions: BoardActions
     var depth = 0
@@ -201,7 +265,7 @@ struct SidebarNode: View {
             }
         if !children.isEmpty, expanded.contains(board.id) {
             ForEach(children) { child in
-                SidebarNode(board: child, expanded: $expanded, actions: actions, depth: depth + 1)
+                SidebarNode(board: child, selection: selection, expanded: $expanded, actions: actions, depth: depth + 1)
             }
         }
         #else
@@ -210,7 +274,7 @@ struct SidebarNode: View {
         } else {
             DisclosureGroup(isExpanded: isExpanded) {
                 ForEach(children) { child in
-                    SidebarNode(board: child, expanded: $expanded, actions: actions)
+                    SidebarNode(board: child, selection: selection, expanded: $expanded, actions: actions)
                 }
             } label: {
                 row
@@ -251,6 +315,7 @@ struct SidebarNode: View {
             .foregroundStyle(board.title.isEmpty ? Palette.ink3 : Palette.ink)
             .frame(maxWidth: .infinity, alignment: .leading)
             .tag(Destination.board(board.id))
+            .sidebarSelection(selection == .board(board.id))
         .contextMenu { BoardMenuItems(board: board, actions: actions) }
         .draggable(board.id.uuidString) {
             Text(board.displayTitle)
