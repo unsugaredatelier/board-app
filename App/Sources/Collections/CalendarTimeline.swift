@@ -268,7 +268,7 @@ private struct TimelineBlock: View {
         let roomy = height > 36
         HStack(alignment: .top, spacing: 6) {
             if entry.isTask {
-                CalendarCheck(entry: entry, size: 12, toggle: handlers.toggle).padding(.leading, 5).padding(.top, 2)
+                CalendarCheck(entry: entry, size: 12, toggle: handlers.toggle).padding(.leading, 5).padding(.top, 4)
             } else {
                 Rectangle().fill(entry.outside == nil ? Palette.ink : Palette.ink3).frame(width: 3)
             }
@@ -280,9 +280,11 @@ private struct TimelineBlock: View {
                     .foregroundStyle(entry.done || entry.projected || entry.outside != nil ? Palette.ink2 : Palette.ink)
                     .lineLimit(roomy ? 2 : 1)
                 if roomy {
-                    HStack(spacing: 4) {
-                        Text(timeText).lineLimit(1)
-                        if entry.repeats { Image(systemName: "repeat").imageScale(.small).accessibilityHidden(true) }
+                    // Whole times only: beside another event there may be room for the start, or nothing.
+                    ViewThatFits(in: .horizontal) {
+                        times(timeText)
+                        times(CalendarClock.text(entry.start))
+                        Color.clear.frame(width: 0, height: 0)
                     }
                     .typed(.caption)
                     .foregroundStyle(Palette.ink2)
@@ -317,6 +319,13 @@ private struct TimelineBlock: View {
             guard resizable else { return }
             let change: TimeInterval = direction == .increment ? 900 : -900
             handlers.resize(entry, max(entry.start.addingTimeInterval(900), entry.end.addingTimeInterval(change)))
+        }
+    }
+
+    private func times(_ text: String) -> some View {
+        HStack(spacing: 4) {
+            Text(text).lineLimit(1).fixedSize()
+            if entry.repeats { Image(systemName: "repeat").imageScale(.small).accessibilityHidden(true) }
         }
     }
 
