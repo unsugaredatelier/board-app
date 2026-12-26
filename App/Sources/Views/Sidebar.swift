@@ -386,7 +386,8 @@ struct SidebarNode: View {
 }
 
 extension SidebarNode {
-    private static var dropReach: CGFloat { DeviceClass.current == .mac ? 5 : 9 }
+    /// Rows meet without a gap: a drop exactly between two of them must count too.
+    private static var dropReach: CGFloat { DeviceClass.current == .mac ? 8 : 12 }
 
     /// Where the dragged board would land: a line between two rows, or a frame around the board it goes into.
     @ViewBuilder

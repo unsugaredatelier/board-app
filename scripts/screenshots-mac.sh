@@ -55,7 +55,7 @@ func mouse(_ type: CGEventType, _ p: CGPoint) {
 print("accessibility allowed:", AXIsProcessTrusted())
 guard let from = find(moved), let to = find(target) else { print("rows not found"); exit(1) }
 print("before:", from, to)
-let start = CGPoint(x: from.minX + 20, y: from.midY), end = CGPoint(x: to.minX + 30, y: to.minY - 1)
+let start = CGPoint(x: from.minX + 20, y: from.midY), end = CGPoint(x: to.minX + 30, y: to.minY + 3)
 mouse(.mouseMoved, start); mouse(.leftMouseDown, start); usleep(300_000)
 for i in 1...30 {
     let t = CGFloat(i) / 30
