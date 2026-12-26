@@ -1,7 +1,7 @@
 import Foundation
 
-/// Repeat rule for a task. All occurrences share one board; completing an occurrence
-/// moves the due date forward instead of creating a new board.
+/// Repeat rule for a task or event. All occurrences share one board. Completing a task's occurrence
+/// moves its due date forward; an event keeps its first date and the rest are worked out (`Occurrences`).
 public struct Recurrence: Codable, Hashable, Sendable {
     public enum Frequency: String, Codable, Sendable, CaseIterable {
         case daily, weekly, monthly, yearly
@@ -33,6 +33,8 @@ public struct Recurrence: Codable, Hashable, Sendable {
     public var anchorDay: Int?
     /// Builds before this field read the rule as plain monthly.
     public var workday: WorkdayRule?
+    /// Events only: starts of occurrences that were deleted or taken out of the series.
+    public var excluded: [Date]?
 
     public init(frequency: Frequency, interval: Int = 1, weekdays: Set<Int> = [], endDate: Date? = nil, anchorDay: Int? = nil, workday: WorkdayRule? = nil) {
         self.frequency = frequency

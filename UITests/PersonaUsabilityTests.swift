@@ -347,6 +347,77 @@ final class PersonaUsabilityTests: XCTestCase {
         XCTAssertTrue(milk.waitForExistence(timeout: 4), "되돌렸는데 수집함에 없음")
     }
 
+    /// The four views, adding from an empty hour, dragging, and a repeating event's question.
+    func testCalendarPlanning() {
+        journal = Journal(name: isPad ? "ipad-calendar" : "iphone-calendar")
+        if isPad { XCUIDevice.shared.orientation = .landscapeLeft }
+        app.launchArguments += ["-demo", "YES", "-demoDestination", "calendar"]
+        app.launch()
+        XCTAssertTrue(mode("month").waitForExistence(timeout: 10))
+        sleep(1); shot("c1-월")
+        mode("list").tap(); sleep(1); shot("c2-목록")
+        mode("week").tap(); sleep(1); shot("c3-주")
+        mode("day").tap(); sleep(1); shot("c4-일")
+
+        // Pick a repeating event up and drop it an hour or so later: it must ask first.
+        let meeting = entry("팀 회의")
+        reveal(meeting)
+        XCTAssertTrue(meeting.isHittable, "팀 회의가 시간표에 없음")
+        let from = meeting.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
+        let before = meeting.label
+        from.press(forDuration: 1.0, thenDragTo: from.withOffset(CGVector(dx: 0, dy: 130)), withVelocity: .slow, thenHoldForDuration: 0.6)
+        let onlyThis = app.buttons["이 일정만"].firstMatch
+        XCTAssertTrue(onlyThis.waitForExistence(timeout: 5), "반복 일정을 옮겨도 범위를 묻지 않음")
+        shot("c5-반복-범위-질문")
+        onlyThis.tap()
+        let undo = app.buttons["되돌리기"].firstMatch
+        XCTAssertTrue(undo.waitForExistence(timeout: 4), "옮긴 뒤 되돌리기가 없음")
+        sleep(1)
+        XCTAssertNotEqual(entry("팀 회의").label, before, "옮겼는데 시간이 그대로임")
+        shot("c6-옮긴-뒤")
+        undo.tap()
+        sleep(1)
+        XCTAssertEqual(entry("팀 회의").label, before, "되돌렸는데 원래 시간이 아님")
+
+        // Tomorrow's empty morning: tap it, choose a board, save.
+        app.buttons["다음"].firstMatch.tap()
+        sleep(1)
+        let empty = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'calendar.empty.'")).firstMatch
+        XCTAssertTrue(empty.waitForExistence(timeout: 4))
+        app.coordinate(withNormalizedOffset: CGVector(dx: isPad ? 0.5 : 0.6, dy: 0.5)).tap()
+        let title = app.textFields["composer.title"].firstMatch
+        XCTAssertTrue(title.waitForExistence(timeout: 5), "빈 시간을 눌러도 추가 창이 안 열림")
+        title.tap(); title.typeText("PlanB")
+        shot("c7-추가")
+        let place = app.descendants(matching: .any)["composer.place"].firstMatch
+        if !place.isHittable { app.swipeUp() }
+        place.tap()
+        XCTAssertTrue(app.buttons["이사 준비"].firstMatch.waitForExistence(timeout: 4))
+        shot("c8-저장할-곳")
+        app.buttons["이사 준비"].firstMatch.tap()
+        app.buttons["composer.save"].tap()
+        XCTAssertTrue(entry("PlanB").waitForExistence(timeout: 5), "추가한 일정이 시간표에 없음")
+        entry("PlanB").tap()
+        XCTAssertTrue(app.buttons["보드 열기"].firstMatch.waitForExistence(timeout: 4), "일정을 눌러도 상세가 안 열림")
+        sleep(1); shot("c9-상세")
+    }
+
+    private func mode(_ name: String) -> XCUIElement { app.buttons["calendar.mode.\(name)"].firstMatch }
+
+    /// A block or bar on the calendar's grids, by title.
+    private func entry(_ title: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "일정, \(title)")).firstMatch
+    }
+
+    /// Scrolls the hours until the element can be tapped.
+    private func reveal(_ element: XCUIElement) {
+        for _ in 0..<4 where !(element.exists && element.isHittable) {
+            let middle = app.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.5))
+            middle.press(forDuration: 0.02, thenDragTo: middle.withOffset(CGVector(dx: 0, dy: 260)))
+            sleep(1)
+        }
+    }
+
     /// Pictures: turn, resize, get the file back, and add one from the photo library.
     func testPictures() {
         journal = Journal(name: isPad ? "ipad-picture" : "iphone-picture")

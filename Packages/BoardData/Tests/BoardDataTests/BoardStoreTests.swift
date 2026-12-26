@@ -344,4 +344,79 @@ final class BoardStoreTests: XCTestCase {
         XCTAssertTrue(try store.undoCompletion(receipt))
         XCTAssertEqual(weekly.reminders, [.at(ring)])
     }
+
+    // MARK: Repeating events
+
+    private func weeklyEvent(in parent: Board? = nil) throws -> (Board, Calendar, (Int, Int) -> Date) {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .current
+        func at(_ day: Int, _ hour: Int) -> Date { calendar.date(from: DateComponents(year: 2026, month: 12, day: day, hour: hour))! }
+        let event = Board(title: "주간 회의", role: .event)
+        event.startDate = at(7, 10); event.endDate = at(7, 11)
+        event.recurrence = Recurrence(frequency: .weekly)
+        event.reminders = [.minutesBefore(10)]
+        if let parent { store.add(event, to: parent) } else { try store.add(event, in: .inbox) }
+        return (event, calendar, at)
+    }
+
+    private func starts(_ event: Board, _ calendar: Calendar) -> [Int] {
+        let month = calendar.dateInterval(of: .month, for: event.startDate!)!
+        return Occurrences.of(event, overlapping: month, calendar: calendar).map { calendar.component(.day, from: $0.start) }
+    }
+
+    func testMovingOneOccurrenceLeavesTheSeries() throws {
+        let project = try store.createRoot(title: "프로젝트", in: .projects)
+        let (event, calendar, at) = try weeklyEvent(in: project)
+        let receipt = try store.reschedule(event, slot: at(14, 10), to: DateInterval(start: at(15, 15), end: at(15, 16)), allDay: false, scope: .this)
+        XCTAssertEqual(starts(event, calendar), [7, 21, 28])
+        let single = try XCTUnwrap(store.board(id: receipt.result))
+        XCTAssertEqual(single.startDate, at(15, 15))
+        XCTAssertNil(single.recurrence)
+        XCTAssertEqual(single.parent?.id, project.id)
+        XCTAssertEqual(single.reminders, [.minutesBefore(10)])
+        XCTAssertTrue(try store.undo(receipt))
+        XCTAssertEqual(starts(event, calendar), [7, 14, 21, 28])
+        try store.save()
+        XCTAssertEqual(try store.scheduleBoards().count, 1)
+    }
+
+    func testMovingFollowingSplitsTheSeries() throws {
+        let (event, calendar, at) = try weeklyEvent()
+        let receipt = try store.reschedule(event, slot: at(21, 10), to: DateInterval(start: at(22, 9), end: at(22, 10)), allDay: false, scope: .following)
+        XCTAssertEqual(starts(event, calendar), [7, 14])
+        let rest = try XCTUnwrap(store.board(id: receipt.result))
+        XCTAssertEqual(starts(rest, calendar), [22, 29])
+        XCTAssertEqual(rest.category, .inbox)
+    }
+
+    func testMovingAllShiftsEveryOccurrence() throws {
+        let (event, calendar, at) = try weeklyEvent()
+        let receipt = try store.reschedule(event, slot: at(21, 10), to: DateInterval(start: at(22, 9), end: at(22, 11)), allDay: false, scope: .all)
+        XCTAssertEqual(starts(event, calendar), [8, 15, 22, 29])
+        XCTAssertEqual(event.startDate, at(8, 9))
+        XCTAssertEqual(event.endDate, at(8, 11))
+        event.startDate = at(9, 9)
+        XCTAssertFalse(try store.undo(receipt), "그사이 바뀌었으면 되돌리지 않음")
+    }
+
+    func testRemovingOccurrences() throws {
+        let (event, calendar, at) = try weeklyEvent()
+        XCTAssertNotNil(store.remove(slot: at(14, 10), from: event, following: false))
+        XCTAssertEqual(starts(event, calendar), [7, 21, 28])
+        XCTAssertNotNil(store.remove(slot: at(28, 10), from: event, following: true))
+        XCTAssertEqual(starts(event, calendar), [7, 21])
+        XCTAssertNil(store.remove(slot: at(7, 10), from: event, following: true), "첫 회부터 모두 = 전체 삭제")
+    }
+
+    func testReschedulingATaskAndBack() throws {
+        let task = try store.createFromCollection(title: "보고서", role: .task)
+        let calendar = Calendar.current
+        let nine = calendar.date(bySettingHour: 9, minute: 30, second: 0, of: .now)!
+        let receipt = store.reschedule(task, due: nine, timed: true)
+        XCTAssertEqual(task.dueDate, nine)
+        XCTAssertTrue(task.hasDueTime)
+        store.reschedule(task, due: nine, timed: false)
+        XCTAssertEqual(task.dueDate, calendar.startOfDay(for: nine))
+        XCTAssertFalse(try store.undo(receipt))
+    }
 }

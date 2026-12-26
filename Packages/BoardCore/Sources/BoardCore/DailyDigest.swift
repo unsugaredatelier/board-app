@@ -43,11 +43,13 @@ public enum DailyDigestPlanner {
         time: (Date) -> String
     ) -> [DailyDigest] {
         let tasks = items.filter { $0.role == .task && !$0.isCompleted && $0.dueDate != nil }
-        let events = external + items.compactMap { item -> DigestEvent? in
-            guard item.role == .event, let start = item.startDate else { return nil }
-            return DigestEvent(title: item.title, start: start, end: item.endDate, isAllDay: item.isAllDay)
-        }
         let today = calendar.startOfDay(for: now)
+        let window = DateInterval(start: today, end: calendar.date(byAdding: .day, value: days + 1, to: today) ?? today)
+        let events = external + items.flatMap { item in
+            Occurrences.of(item, overlapping: window, calendar: calendar).map {
+                DigestEvent(title: item.title, start: $0.start, end: $0.end, isAllDay: item.isAllDay)
+            }
+        }
         return (0...days).compactMap { offset -> DailyDigest? in
             guard let day = calendar.date(byAdding: .day, value: offset, to: today),
                   let fire = calendar.date(bySettingHour: hour, minute: 0, second: 0, of: day), fire > now

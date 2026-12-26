@@ -131,6 +131,10 @@ struct PanelEventRow: View {
                         .typed(.meta)
                         .foregroundStyle(Palette.ink2)
                         .lineLimit(2)
+                    if event.recurrence != nil {
+                        Image(systemName: "repeat").font(.system(size: 10, weight: .medium)).foregroundStyle(Palette.ink2)
+                            .accessibilityLabel("반복")
+                    }
                     if event.hasActiveReminders {
                         Image(systemName: "bell").font(.system(size: 10, weight: .medium)).foregroundStyle(Palette.ink2)
                             .accessibilityLabel("알림")
@@ -164,30 +168,39 @@ enum ScheduleFormat {
             guard let due = board.dueDate else { return nil }
             return relativeDay(due, now: now) + (board.hasDueTime ? " " + due.formatted(date: .omitted, time: .shortened) : "")
         case .event:
-            guard let start = board.startDate else { return nil }
+            guard let (start, finish) = shownSpan(of: board, now: now) else { return nil }
             if board.isAllDay {
-                let last = EventTiming.lastDay(start: start, end: board.endDate)
+                let last = EventTiming.lastDay(start: start, end: finish)
                 let range = Calendar.current.isDate(start, inSameDayAs: last) ? "" : " – " + relativeDay(last, now: now)
                 return relativeDay(start, now: now) + range + " 종일"
             }
-            let end = board.endDate.map { "–" + $0.formatted(date: .omitted, time: .shortened) } ?? ""
+            let end = finish.map { "–" + $0.formatted(date: .omitted, time: .shortened) } ?? ""
             return relativeDay(start, now: now) + " " + start.formatted(date: .omitted, time: .shortened) + end
         }
     }
 
+    /// The dates to show where there is room for one: a repeating event's running or next occurrence.
+    private static func shownSpan(of event: Board, now: Date) -> (start: Date, end: Date?)? {
+        guard let start = event.startDate else { return nil }
+        if event.recurrence != nil, let next = Occurrences.next(of: event, onOrAfter: Calendar.current.startOfDay(for: now)) {
+            return (next.start, next.end)
+        }
+        return (start, event.endDate)
+    }
+
     /// Under a date column: only the hours, or the span when it runs over several days.
     /// "오후 8:00~9:00", "종일", "12월 30일 – 1월 5일".
-    static func agendaTime(for event: Board, calendar: Calendar = .current) -> String {
-        guard let start = event.startDate else { return "날짜 없음" }
+    static func agendaTime(for event: Board, now: Date = .now, calendar: Calendar = .current) -> String {
+        guard let (start, finish) = shownSpan(of: event, now: now) else { return "날짜 없음" }
         let first = calendar.startOfDay(for: start)
-        let last = EventTiming.lastDay(start: start, end: event.endDate, calendar: calendar)
+        let last = EventTiming.lastDay(start: start, end: finish, calendar: calendar)
         let days = (calendar.dateComponents([.day], from: first, to: last).day ?? 0) + 1
         if days > 1 {
             let style = Date.FormatStyle.dateTime.month(.abbreviated).day()
             return first.formatted(style) + " – " + last.formatted(style)
         }
         if event.isAllDay { return "종일" }
-        guard let end = event.endDate, end > start else { return start.formatted(date: .omitted, time: .shortened) }
+        guard let end = finish, end > start else { return start.formatted(date: .omitted, time: .shortened) }
         return (start..<end).formatted(date: .omitted, time: .shortened)
     }
 

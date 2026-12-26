@@ -12,6 +12,7 @@ private struct Item: ReminderAttributes {
     var endDate: Date? = nil
     var isAllDay = false
     var reminders: [Reminder] = []
+    var recurrence: Recurrence? = nil
 }
 
 final class ReminderTests: XCTestCase {

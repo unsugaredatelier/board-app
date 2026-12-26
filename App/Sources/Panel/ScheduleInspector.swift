@@ -143,10 +143,27 @@ struct ScheduleFields: View {
                 set: { board.endDate = max($0, board.startDate ?? $0); touch() }
             ), from: board.startDate ?? .distantPast, parts: parts)
         }
+        RecurrencePicker(recurrence: Binding(get: { board.recurrence }, set: setEventRecurrence), due: board.startDate ?? .now)
         ReminderEditor(board: board, presets: board.startDate == nil ? [] : board.isAllDay ? Reminder.allDayPresets : Reminder.timedPresets)
     }
 
+    /// A working-day rule decides the dates, so choosing one moves the event onto the first of them.
+    private func setEventRecurrence(_ rule: Recurrence?) {
+        let old = board.recurrence
+        board.recurrence = rule
+        if let rule, let start = board.startDate, rule.workday != nil, rule.workday != old?.workday || rule.anchorDay != old?.anchorDay {
+            let span = EventTiming.moving(start: start, end: board.endDate, to: rule.firstOccurrence(onOrAfter: start), allDay: board.isAllDay)
+            board.startDate = span.start
+            board.endDate = span.end
+        }
+        touch()
+    }
+
     private func apply(_ span: DateInterval) {
+        // The rule follows its first date, and occurrences taken out stay out at the new time.
+        if let rule = board.recurrence, let old = board.startDate, old != span.start {
+            board.recurrence = rule.moved(from: old, to: span.start)
+        }
         board.startDate = span.start
         board.endDate = span.end
         touch()
@@ -176,11 +193,11 @@ struct InspectorLabel: View {
 
 private struct InspectorToggle: View {
     let title: String
-    let symbol: String
+    let symbol: String?
     @Binding var isOn: Bool
     @Environment(\.metrics) private var metrics
 
-    init(_ title: String, symbol: String, isOn: Binding<Bool>) {
+    init(_ title: String, symbol: String? = nil, isOn: Binding<Bool>) {
         self.title = title
         self.symbol = symbol
         _isOn = isOn
@@ -323,12 +340,24 @@ struct RecurrencePicker: View {
             Stepper(value: Binding(get: { current.interval }, set: { recurrence?.interval = max(1, $0) }), in: 1...30) {
                 InspectorLabel(title: intervalText(current)).frame(maxWidth: .infinity, alignment: .leading)
             }
+            InspectorToggle("끝나는 날", isOn: Binding(get: { current.endDate != nil }, set: { on in
+                recurrence?.endDate = on ? Self.endOfDay(Calendar.current.date(byAdding: .month, value: 1, to: max(due, .now)) ?? due) : nil
+            }))
+            if let end = current.endDate {
+                InspectorDate("마지막 반복", selection: Binding(get: { end }, set: { recurrence?.endDate = Self.endOfDay($0) }),
+                              from: Calendar.current.startOfDay(for: due), parts: .date)
+            }
             if current.workday != nil {
                 InspectorLabel(title: "주말과 공휴일은 빼고 정해요")
                     .typed(.meta)
                     .opacity(0.7)
             }
         }
+    }
+
+    /// The chosen day still counts.
+    private static func endOfDay(_ date: Date) -> Date {
+        (Calendar.current.dateInterval(of: .day, for: date)?.end ?? date).addingTimeInterval(-1)
     }
 
     /// Long names wrap instead of pushing the panel wider.
@@ -344,15 +373,16 @@ struct RecurrencePicker: View {
     private func choose(_ new: Choice) {
         guard new != choice else { return }
         let interval = recurrence?.interval ?? 1
+        let end = recurrence?.endDate
         switch new {
         case .never:
             recurrence = nil
         case .every(let frequency):
-            recurrence = Recurrence(frequency: frequency, interval: interval)
+            recurrence = Recurrence(frequency: frequency, interval: interval, endDate: end)
         case .workday(let rule):
             let day = recurrence?.anchorDay ?? Calendar.current.component(.day, from: due)
             recurrence = Recurrence(frequency: .monthly, interval: recurrence?.frequency == .monthly ? interval : 1,
-                                    anchorDay: rule.usesDay ? day : nil, workday: rule)
+                                    endDate: end, anchorDay: rule.usesDay ? day : nil, workday: rule)
         }
     }
 

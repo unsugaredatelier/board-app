@@ -88,10 +88,9 @@ public enum Reminder: Hashable, Codable, Sendable {
 }
 
 /// What the reminder planner reads from a task or event.
-public protocol ReminderAttributes: ScheduleAttributes {
+public protocol ReminderAttributes: ScheduleAttributes, AllDayAttributes {
     var id: UUID { get }
     var title: String { get }
-    var isAllDay: Bool { get }
     var reminders: [Reminder] { get }
 }
 
@@ -134,30 +133,35 @@ public enum ReminderPlanner {
         var seen = Set<String>()
         var result: [PlannedReminder] = []
         for item in items where !item.reminders.isEmpty {
-            let anchor: Date?
+            var anchors: [(start: Date?, end: Date?)]
             let allDay: Bool
-            var end: Date? = nil
             switch item.role {
             case .board:
                 continue
             case .task:
                 guard !item.isCompleted else { continue }
-                anchor = item.dueDate
+                anchors = [(item.dueDate, nil)]
                 allDay = !item.hasDueTime
             case .event:
-                anchor = item.startDate
+                anchors = [(item.startDate, item.endDate)]
                 allDay = item.isAllDay
-                end = item.endDate
+                if item.recurrence != nil {
+                    // Its coming occurrences: enough to keep ringing until the app plans again.
+                    let window = DateInterval(start: now, duration: 60 * 86400)
+                    anchors = Occurrences.of(item, overlapping: window, calendar: calendar).prefix(12).map { ($0.start, $0.end) }
+                }
             }
-            for reminder in item.reminders {
-                // Only an alarm with a time of its own can ring for an item without a date.
-                guard anchor != nil || reminder.isAbsolute,
-                      let fire = reminder.fireDate(anchor: anchor ?? now, allDay: allDay, calendar: calendar), fire > now
-                else { continue }
-                let planned = PlannedReminder(boardID: item.id, role: item.role, title: item.title,
-                                              fireDate: fire, anchor: anchor, allDay: allDay, end: end)
-                // Two alarms landing on the same minute ring once.
-                if seen.insert(planned.identifier).inserted { result.append(planned) }
+            for (anchor, end) in anchors {
+                for reminder in item.reminders {
+                    // Only an alarm with a time of its own can ring for an item without a date.
+                    guard anchor != nil || reminder.isAbsolute,
+                          let fire = reminder.fireDate(anchor: anchor ?? now, allDay: allDay, calendar: calendar), fire > now
+                    else { continue }
+                    let planned = PlannedReminder(boardID: item.id, role: item.role, title: item.title,
+                                                  fireDate: fire, anchor: anchor, allDay: allDay, end: end)
+                    // Two alarms landing on the same minute ring once.
+                    if seen.insert(planned.identifier).inserted { result.append(planned) }
+                }
             }
         }
         result.sort { ($0.fireDate, $0.identifier) < ($1.fireDate, $1.identifier) }

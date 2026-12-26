@@ -84,6 +84,17 @@ public struct BoardStore {
         return board
     }
 
+    /// Puts a board that was filled in before it existed at the top of a category.
+    @discardableResult
+    public func add(_ board: Board, in category: BoardCategory) throws -> Board {
+        board.categoryRaw = category.rawValue
+        board.createdAt = Date()
+        board.updatedAt = Date()
+        board.sortIndex = try nextRootSortIndex(in: category)
+        context.insert(board)
+        return board
+    }
+
     /// A board inside `parent`. With a position it is placed on the canvas;
     /// without one it waits in the parent's "미배치" tray (quick input).
     @discardableResult

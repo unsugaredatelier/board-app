@@ -28,6 +28,7 @@ for spec in "iPhone 1[0-9] Pro$|iphone" "iPad Pro 13|ipad"; do
   TEST_RUNNER_SHOT_DIR="$OUT" xcodebuild test-without-building -project BoardApp.xcodeproj -scheme BoardApp \
     -destination "id=$udid" -derivedDataPath build -only-testing:"BoardAppUITests/PersonaUsabilityTests/testTextFieldsKeepKeyboard" \
     -only-testing:"BoardAppUITests/PersonaUsabilityTests/testCalendarDraft" \
+    -only-testing:"BoardAppUITests/PersonaUsabilityTests/testCalendarPlanning" \
     -only-testing:"BoardAppUITests/PersonaUsabilityTests/testInboxSorting" \
     -only-testing:"BoardAppUITests/PersonaUsabilityTests/testPictures" \
     -only-testing:"BoardAppUITests/PersonaUsabilityTests/testPhotoUpload" \

@@ -78,26 +78,29 @@ extension Panel {
         return PanelTasks(sections: sections, completed: completed)
     }
 
-    public static func agenda<Node: BoardTreeNode & ScheduleAttributes>(
+    public static func agenda<Node: BoardTreeNode & ScheduleAttributes & AllDayAttributes>(
         of board: Node, now: Date = Date(), calendar: Calendar = .current
     ) -> PanelAgenda<Node> {
         let events = board.treeChildren.filter(\.role.isSchedule)
             .flatMap { [$0] + $0.descendants }
             .filter { $0.role == .event }
         let today = calendar.startOfDay(for: now)
-        var byDay: [Date: [Node]] = [:]
+        var byDay: [Date: [(start: Date, event: Node)]] = [:]
         var undated: [Node] = [], past: [Node] = []
         for event in events {
             guard let start = event.startDate else { undated.append(event); continue }
-            if EventTiming.lastDay(start: start, end: event.endDate, calendar: calendar) < today {
+            // A repeating event is listed once, under its next occurrence.
+            if let next = event.recurrence.flatMap({ _ in Occurrences.next(of: event, onOrAfter: today, calendar: calendar) }) {
+                byDay[max(today, calendar.startOfDay(for: next.start)), default: []].append((next.start, event))
+            } else if EventTiming.lastDay(start: start, end: event.endDate, calendar: calendar) < today {
                 past.append(event)
             } else {
-                byDay[max(today, calendar.startOfDay(for: start)), default: []].append(event)
+                byDay[max(today, calendar.startOfDay(for: start)), default: []].append((start, event))
             }
         }
         func start(_ node: Node) -> Date { node.startDate ?? .distantPast }
         return PanelAgenda(
-            days: byDay.keys.sorted().map { day in (day, (byDay[day] ?? []).sorted { start($0) < start($1) }) },
+            days: byDay.keys.sorted().map { day in (day, (byDay[day] ?? []).sorted { $0.start < $1.start }.map(\.event)) },
             undated: undated,
             past: past.sorted { start($0) > start($1) }
         )
