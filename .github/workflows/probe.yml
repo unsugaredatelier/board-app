@@ -2,15 +2,22 @@ name: Probe
 on:
   push:
     branches: [claude/project-thread-o4p18y]
-    paths: ['ci/probe/**']
+concurrency:
+  group: probe
+  cancel-in-progress: true
 jobs:
   probe:
     runs-on: macos-26
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+      - run: ci/generate-project.sh
       - run: |
-          defaults write -g AppleAccentColor -int 0
-          swiftc -swift-version 5 -o /tmp/probe ci/probe/main.swift
-          /tmp/probe
-          cd /tmp; for f in probe-*.jpg; do echo "IMG $f"; base64 -i $f | fold -w 4000 | sed 's/^/B64 /'; done
+          sed -i '' -e '/^shoot mac-/d' -e '/^ls -la/d' scripts/screenshots-mac.sh
+          cat >> scripts/screenshots-mac.sh <<'S'
+          shoot a-inbox light -demoDestination inbox
+          shoot b-tasks-dark dark -demoDestination tasks
+          shoot c-board light -panel.open NO
+          S
+          scripts/screenshots-mac.sh
+          cd screenshots-mac; for f in *.png; do sips -s format jpeg -s formatOptions 60 $f --out $f.jpg >/dev/null; echo "IMG $f"; base64 -i $f.jpg | fold -w 4000 | sed 's/^/B64 /'; done
