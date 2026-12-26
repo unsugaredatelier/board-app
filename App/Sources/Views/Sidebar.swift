@@ -72,6 +72,9 @@ struct Sidebar: View {
         .environment(\.defaultMinListRowHeight, metrics.sidebarRowHeight)
         .onReceive(Timer.publish(every: 60, on: .main, in: .common).autoconnect()) { now = $0 }
         .listStyle(.sidebar)
+        #if os(iOS)
+        .listSectionSpacing(DeviceClass.current == .phone ? .compact : .default)
+        #endif
         .navigationTitle("보드")
         .toolbar {
             #if os(iOS)
@@ -111,6 +114,10 @@ struct Sidebar: View {
                     .padding(.horizontal, metrics.spacing.l)
                     .padding(.vertical, metrics.spacing.m)
             }
+            #if os(iOS)
+            // Without it the headers scrolling past show through the status text.
+            .background(DeviceClass.current == .phone ? Color(uiColor: .systemGroupedBackground) : .clear)
+            #endif
         }
     }
 }
@@ -209,15 +216,16 @@ private struct CategoryHeader: View {
         let touch = DeviceClass.current != .mac
         // On iPhone the button takes less height than its 44pt touch area, so six empty areas
         // still fit on the first screen.
-        let height: CGFloat = phone ? 28 : touch ? 44 : 20
+        let height: CGFloat = DeviceClass.current == .pad ? 44 : 20
         return Button(action: add) {
             Image(systemName: "plus")
                 .font(.system(size: phone ? 16 : touch ? 14 : 12, weight: .medium))
                 .foregroundStyle(hovering ? Palette.accent : touch ? Palette.ink2 : Palette.ink3)
                 .frame(width: touch ? 44 : 20, height: height)
-                .contentShape(Rectangle().inset(by: touch ? -8 : 0))
+                .contentShape(Rectangle().inset(by: phone ? -12 : touch ? -8 : 0))
         }
         .buttonStyle(.plain)
+        .padding(.trailing, phone ? -8 : 0) // in line with the rows' chevrons
         .help("\(category.displayName)에 새 보드")
         .accessibilityLabel("\(category.displayName)에 새 보드")
     }
