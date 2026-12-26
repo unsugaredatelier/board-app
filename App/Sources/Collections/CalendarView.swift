@@ -76,7 +76,7 @@ struct CalendarView: View {
 
     private var compact: Bool { DeviceClass.current == .phone || (size.width > 0 && size.width < 700) }
     /// Room for the column with the small month, the tray and an item's details.
-    private var showsSide: Bool { !compact && (size.width >= 860 || mode == .month) }
+    private var showsSide: Bool { !compact && (size.width >= 860 || mode == .month || mode == .day) }
 
     var body: some View {
         let days = shownDays
@@ -171,7 +171,7 @@ struct CalendarView: View {
         case .list:
             ScrollView {
                 if !showsSide {
-                    CalendarTray(overdue: overdueTasks, undated: undatedTasks, handlers: handlers, drag: drag)
+                    CalendarTray(overdue: overdueTasks, undated: undatedTasks, handlers: handlers, drag: drag, aboveList: true)
                         .padding(.horizontal, metrics.margin)
                         .padding(.bottom, metrics.spacing.s)
                 }

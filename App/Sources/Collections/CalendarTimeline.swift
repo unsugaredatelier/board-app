@@ -125,10 +125,14 @@ struct CalendarTimeline: View {
         return .time(CalendarLayout.time(on: day, minutes: minutes, calendar: calendar))
     }
 
-    /// Now when today is shown, otherwise the first thing planned, otherwise the morning.
+    /// Just before now when today is shown and the day has begun, otherwise just before the first
+    /// thing planned, and the morning at the latest: never a screen of empty night hours.
     private func openingHour(_ timed: [CalendarEntry]) -> Int {
-        if days.contains(where: calendar.isDateInToday) { return max(0, calendar.component(.hour, from: .now) - 2) }
-        let first = timed.map { calendar.component(.hour, from: $0.start) }.min() ?? 8
+        let now = calendar.component(.hour, from: .now)
+        if now >= 7, days.contains(where: calendar.isDateInToday) { return now - 2 }
+        // Something that began the day before is already running at midnight.
+        let first = timed.filter { entry in days.contains { calendar.isDate($0, inSameDayAs: entry.start) } }
+            .map { calendar.component(.hour, from: $0.start) }.min() ?? 8
         return max(0, min(first, 9) - 1)
     }
 }

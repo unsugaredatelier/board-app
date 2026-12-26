@@ -181,12 +181,14 @@ struct CalendarTray: View {
     let undated: [Board]
     let handlers: CalendarHandlers
     let drag: CalendarDrag
+    /// Above the list there is nowhere to drop a task, and the list itself should stay in view.
+    var aboveList = false
 
     @AppStorage("calendar.trayOpen") private var isOpen = true
     @State private var showsAll = false
     @Environment(\.metrics) private var metrics
 
-    private static let few = 6
+    private var few: Int { aboveList ? 3 : 6 }
 
     var body: some View {
         let all = overdue + undated
@@ -208,13 +210,13 @@ struct CalendarTray: View {
                 .accessibilityLabel("계획할 태스크 \(all.count)개")
                 .accessibilityValue(isOpen ? "펼침" : "접힘")
                 if isOpen {
-                    Text("캘린더로 끌어다 놓으면 그 시간에 넣어요")
+                    Text(aboveList ? "눌러서 날짜를 정하세요" : "캘린더로 끌어다 놓으면 그 시간에 넣어요")
                         .typed(.caption).foregroundStyle(Palette.ink2).padding(.bottom, metrics.spacing.xs)
-                    ForEach(showsAll ? all : Array(all.prefix(Self.few))) { task in
+                    ForEach(showsAll ? all : Array(all.prefix(few))) { task in
                         row(task)
                     }
-                    if all.count > Self.few {
-                        Button(showsAll ? "줄이기" : "\(all.count - Self.few)개 더 보기") { showsAll.toggle() }
+                    if all.count > few {
+                        Button(showsAll ? "줄이기" : "\(all.count - few)개 더 보기") { showsAll.toggle() }
                             .buttonStyle(.text(Palette.ink2))
                             .frame(minHeight: metrics.minHitTarget)
                     }
