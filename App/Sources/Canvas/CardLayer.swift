@@ -1,6 +1,9 @@
 import SwiftUI
 import BoardCore
 import BoardData
+#if os(iOS)
+import UIKit
+#endif
 
 /// Cards and arrows drawn over the drawing surface, following its scroll and zoom.
 /// Empty areas let touches through to the surface, so scrolling and ink work everywhere else.
@@ -148,7 +151,6 @@ private struct PlacedCard: View, Equatable {
     @State private var dragOffset: CGSize = .zero
     /// A second finger turned this drag into a pinch; the card stays where it was.
     @State private var dragAbandoned = false
-    @GestureState private var isDragging = false
     @State private var resizeDelta: CGSize = .zero
     /// The angle while the rotation handle is being dragged.
     @State private var liveRotation: Double?
@@ -204,11 +206,8 @@ private struct PlacedCard: View, Equatable {
             // Select at once; waiting to rule out a double tap made every selection feel slow.
             .onTapGesture(count: 2) { interaction.doubleTap(card) }
             .simultaneousGesture(TapGesture().onEnded { interaction.tap(card) })
-            .gesture(moveGesture, including: isEditing || !(isSelected || Self.movesUnselected) ? .subviews : .all)
-            // Also runs when the system cancels the drag, which `onEnded` doesn't hear about.
-            .onChange(of: isDragging) { _, dragging in
-                if !dragging { dragOffset = .zero; dragAbandoned = false }
-            }
+            .modifier(CardMove(isEnabled: !isEditing && (isSelected || Self.movesUnselected),
+                               changed: dragged, ended: dropped, cancelled: { dragOffset = .zero; dragAbandoned = false }))
             .contextMenu { interaction.menu(card) }
             .accessibilityElement(children: .combine)
             .accessibilityLabel(card.accessibilityDescription)
@@ -263,21 +262,20 @@ private struct PlacedCard: View, Equatable {
         }
     }
 
-    private var moveGesture: some Gesture {
-        DragGesture(minimumDistance: 3, coordinateSpace: .global)
-            .updating($isDragging) { _, state, _ in state = true }
-            .onChanged { value in
-                if interaction.isNavigating() { dragAbandoned = true }
-                dragOffset = dragAbandoned ? .zero : value.translation
-            }
-            .onEnded { value in
-                guard !dragAbandoned else { return }
-                var frame = card.frame
-                frame.origin.x += value.translation.width / zoom
-                frame.origin.y += value.translation.height / zoom
-                dragOffset = .zero
-                interaction.moved(card, frame)
-            }
+    private func dragged(_ translation: CGSize) {
+        if interaction.isNavigating() { dragAbandoned = true }
+        dragOffset = dragAbandoned ? .zero : translation
+    }
+
+    private func dropped(_ translation: CGSize) {
+        let abandoned = dragAbandoned
+        dragOffset = .zero
+        dragAbandoned = false
+        guard !abandoned else { return }
+        var frame = card.frame
+        frame.origin.x += translation.width / zoom
+        frame.origin.y += translation.height / zoom
+        interaction.moved(card, frame)
     }
 
     /// An 8pt square on the selection outline's corner; the touch area stays `minHitTarget`.
@@ -352,6 +350,71 @@ private struct PlacedCard: View, Equatable {
             .allowsHitTesting(false)
     }
 }
+
+/// Drag to move a card, with translations in screen points.
+private struct CardMove: ViewModifier {
+    let isEnabled: Bool
+    let changed: (CGSize) -> Void
+    let ended: (CGSize) -> Void
+    let cancelled: () -> Void
+
+    func body(content: Content) -> some View {
+        #if os(iOS)
+        content.gesture(OneFingerPan(isEnabled: isEnabled, changed: changed, ended: ended, cancelled: cancelled))
+        #else
+        content.gesture(
+            DragGesture(minimumDistance: 3, coordinateSpace: .global)
+                .onChanged { changed($0.translation) }
+                .onEnded { ended($0.translation) },
+            including: isEnabled ? .all : .subviews
+        )
+        #endif
+    }
+}
+
+#if os(iOS)
+/// A SwiftUI drag also follows the first finger of a pinch, which nudged the selected card a few
+/// points every time the board was zoomed over it. This one gives up as soon as a second finger lands.
+private struct OneFingerPan: UIGestureRecognizerRepresentable {
+    let isEnabled: Bool
+    let changed: (CGSize) -> Void
+    let ended: (CGSize) -> Void
+    let cancelled: () -> Void
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        func gestureRecognizer(_ recognizer: UIGestureRecognizer,
+                               shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+            other is UIPinchGestureRecognizer
+        }
+    }
+
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
+
+    func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
+        let pan = UIPanGestureRecognizer()
+        pan.maximumNumberOfTouches = 1
+        pan.delegate = context.coordinator
+        pan.isEnabled = isEnabled
+        return pan
+    }
+
+    func updateUIGestureRecognizer(_ pan: UIPanGestureRecognizer, context: Context) {
+        if pan.isEnabled != isEnabled { pan.isEnabled = isEnabled }
+    }
+
+    func handleUIGestureRecognizerAction(_ pan: UIPanGestureRecognizer, context: Context) {
+        // In the window, so neither the card's rotation nor its own movement changes the reading.
+        let moved = pan.translation(in: pan.view?.window)
+        let translation = CGSize(width: moved.x, height: moved.y)
+        switch pan.state {
+        case .began, .changed: changed(translation)
+        case .ended: ended(translation)
+        case .cancelled, .failed: cancelled()
+        default: break
+        }
+    }
+}
+#endif
 
 /// Arrows between card edges: 1pt graphite line, round caps, open chevron head.
 private struct ArrowsView: View {
