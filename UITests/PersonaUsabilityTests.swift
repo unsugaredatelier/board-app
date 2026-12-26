@@ -367,13 +367,19 @@ final class PersonaUsabilityTests: XCTestCase {
         XCTAssertFalse(app.buttons["Worries 정렬"].firstMatch.exists, "보드가 하나면 정렬 버튼이 없어야 함")
 
         app.buttons["Resources 정렬"].firstMatch.tap()
-        let byName = app.buttons["이름순"].firstMatch
-        XCTAssertTrue(byName.waitForExistence(timeout: 4))
+        XCTAssertTrue(app.buttons["이름순"].firstMatch.waitForExistence(timeout: 4))
         shot("o1-정렬-메뉴")
-        byName.tap()
+        app.buttons["이름순"].firstMatch.tap()
         XCTAssertTrue(waitUntil { design.frame.midY < books.frame.midY }, "이름순인데 순서가 그대로임")
         shot("o2-이름순")
-        app.buttons["되돌리기"].firstMatch.tap()
+        sortResources("만든 순")
+        XCTAssertTrue(waitUntil { books.frame.midY < design.frame.midY }, "만든 순인데 순서가 그대로임")
+        // Undo is offered for a few seconds only, so it is tapped before anything is measured.
+        sleep(8)
+        sortResources("이름순")
+        let undo = app.buttons["되돌리기"].firstMatch
+        XCTAssertTrue(undo.waitForExistence(timeout: 4), "정렬한 뒤 되돌리기가 없음")
+        undo.tap()
         XCTAssertTrue(waitUntil { books.frame.midY < design.frame.midY }, "되돌렸는데 순서가 그대로임")
 
         sleep(1)
@@ -404,6 +410,13 @@ final class PersonaUsabilityTests: XCTestCase {
         XCTAssertTrue(app.buttons["Resources 정렬"].firstMatch.waitForExistence(timeout: 4))
         XCTAssertLessThan(design.frame.midY, books.frame.midY, "완료한 뒤 순서가 달라짐")
         shot("o5-완료한-뒤")
+    }
+
+    private func sortResources(_ order: String) {
+        app.buttons["Resources 정렬"].firstMatch.tap()
+        let item = app.buttons[order].firstMatch
+        XCTAssertTrue(item.waitForExistence(timeout: 4))
+        item.tap()
     }
 
     private func dragHandle(of row: XCUIElement, to other: XCUIElement, below: Bool) {
