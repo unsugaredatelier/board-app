@@ -221,8 +221,10 @@ private struct CalendarDropDelegate: DropDelegate {
     func dropExited(info: DropInfo) { drag.target = nil }
 
     func performDrop(info: DropInfo) -> Bool {
-        guard let entry = drag.entry, let landing = target(info.location) else { return false }
+        // Land where the mark is: on iPad the location given at the drop itself can be off.
+        let entry = drag.entry, landing = drag.target ?? target(info.location)
         drag.finish()
+        guard let entry, let landing else { return false }
         commit(entry, landing)
         return true
     }
