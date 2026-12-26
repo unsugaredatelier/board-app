@@ -107,7 +107,12 @@ struct CalendarTimeline: View {
                     NowLine(days: days, column: column, hourHeight: hourHeight, gutter: gutter)
                 }
                 .frame(height: 24 * hourHeight, alignment: .topLeading)
-                .calendarDrop(drag, target: { target(at: $0, column: column) }, commit: handlers.drop)
+                .calendarDrop(drag, scroll: { shown, down in
+                    let hour = down ? Int(shown.upperBound / hourHeight) : Int((shown.lowerBound / hourHeight).rounded(.up)) - 1
+                    withAnimation(.linear(duration: 0.3)) {
+                        scroller.scrollTo(min(23, max(0, hour)), anchor: down ? .bottom : .top)
+                    }
+                }, target: { target(at: $0, column: column) }, commit: handlers.drop)
                 .padding(.vertical, 8)
             }
             .onAppear { scroller.scrollTo(openingHour(timed), anchor: .top) }

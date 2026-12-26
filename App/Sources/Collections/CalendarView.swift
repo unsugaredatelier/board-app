@@ -56,6 +56,8 @@ struct CalendarView: View {
         let id = UUID()
         let entry: CalendarEntry
         let change: Change
+        /// Where it was dropped, in the window.
+        var place: CGPoint? = nil
         var deletes: Bool { if case .delete = change { true } else { false } }
     }
 
@@ -107,6 +109,7 @@ struct CalendarView: View {
         .toolbar { toolbar }
         .background { modeShortcuts }
         .overlay(alignment: .bottom) { undoBar }
+        .calendarCarried(drag)
         .sheet(isPresented: Binding(get: { !showsSide && selectedBoard != nil }, set: { if !$0 { selection = nil } })) {
             ScrollView { detail.padding(metrics.margin) }
                 .background(Palette.surface)
@@ -117,18 +120,7 @@ struct CalendarView: View {
                 finish("‘\(task.displayTitle)’ 계획했어요", store.reschedule(task, due: due, timed: timed))
             }
         }
-        .confirmationDialog(asking?.deletes == true ? "반복 일정 삭제" : "반복 일정 변경",
-                            isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }),
-                            titleVisibility: .visible, presenting: asking) { question in
-            Button("이 일정만", role: question.deletes ? .destructive : nil) { answer(question, .this) }
-            if question.entry.slot > (question.entry.board?.startDate ?? .distantFuture) {
-                Button("이 일정과 이후 모두", role: question.deletes ? .destructive : nil) { answer(question, .following) }
-            }
-            Button("전체 반복 일정", role: question.deletes ? .destructive : nil) { answer(question, .all) }
-            Button("취소", role: .cancel) {}
-        } message: { question in
-            Text("‘\(question.entry.displayTitle)’ · \(question.entry.start.formatted(.dateTime.month().day().weekday(.abbreviated)))")
-        }
+        .overlay { question }
         .onChange(of: scenePhase) { _, phase in if phase == .active { external.refresh() } }
         .task(id: showExternal) {
             if showExternal && external.access == .unknown { await external.requestAccess() }
@@ -138,6 +130,31 @@ struct CalendarView: View {
         .alert("완료하지 못했어요", isPresented: Binding(get: { importError != nil }, set: { if !$0 { importError = nil } })) {
             Button("확인", role: .cancel) {}
         } message: { Text(importError ?? "") }
+    }
+
+    /// Asks which occurrences a change is for. On the iPad the question points at where the item
+    /// was dropped, so it hangs on a spot there.
+    private var question: some View {
+        GeometryReader { proxy in
+            let frame = proxy.frame(in: .global)
+            let place = asking?.place.map { CGPoint(x: $0.x - frame.minX, y: $0.y - frame.minY) }
+            Color.clear
+                .frame(width: 1, height: 1)
+                .allowsHitTesting(false)
+                .confirmationDialog(asking?.deletes == true ? "반복 일정 삭제" : "반복 일정 변경",
+                                    isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }),
+                                    titleVisibility: .visible, presenting: asking) { question in
+                    Button("이 일정만", role: question.deletes ? .destructive : nil) { answer(question, .this) }
+                    if question.entry.slot > (question.entry.board?.startDate ?? .distantFuture) {
+                        Button("이 일정과 이후 모두", role: question.deletes ? .destructive : nil) { answer(question, .following) }
+                    }
+                    Button("전체 반복 일정", role: question.deletes ? .destructive : nil) { answer(question, .all) }
+                    Button("취소", role: .cancel) {}
+                } message: { question in
+                    Text("‘\(question.entry.displayTitle)’ · \(question.entry.start.formatted(.dateTime.month().day().weekday(.abbreviated)))")
+                }
+                .position(place ?? CGPoint(x: frame.width / 2, y: frame.height / 2))
+        }
     }
 
     @ViewBuilder
@@ -525,7 +542,7 @@ struct CalendarView: View {
     private func change(_ entry: CalendarEntry, to span: DateInterval, allDay: Bool) {
         guard let board = entry.board, span.start != entry.start || span.end != entry.end || allDay != entry.allDay else { return }
         if entry.repeats {
-            asking = Question(entry: entry, change: .move(span, allDay: allDay))
+            asking = Question(entry: entry, change: .move(span, allDay: allDay), place: drag.takeLanding())
         } else {
             move(board, entry, span, allDay, .all)
         }
@@ -643,7 +660,7 @@ struct CalendarView: View {
     private var pageSwipe: some Gesture {
         DragGesture(minimumDistance: 32).onEnded { value in
             // Not while something is being dragged to another time.
-            guard drag.target == nil else { return }
+            guard !drag.isBusy else { return }
             let delta = value.translation
             guard abs(delta.width) > 60, abs(delta.width) > 2 * abs(delta.height) else { return }
             shift(delta.width < 0 ? 1 : -1)

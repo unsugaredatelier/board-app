@@ -369,21 +369,38 @@ final class PersonaUsabilityTests: XCTestCase {
         let meeting = entry("팀 회의")
         reveal(meeting)
         XCTAssertTrue(meeting.isHittable, "팀 회의가 시간표에 없음")
-        let from = meeting.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
         let before = meeting.label
-        from.press(forDuration: 1.0, thenDragTo: from.withOffset(CGVector(dx: 0, dy: 130)), withVelocity: .slow, thenHoldForDuration: 0.6)
-        let onlyThis = app.buttons["이 일정만"].firstMatch
-        XCTAssertTrue(onlyThis.waitForExistence(timeout: 5), "반복 일정을 옮겨도 범위를 묻지 않음")
-        shot("c5-반복-범위-질문")
-        onlyThis.tap()
-        let undo = app.buttons["되돌리기"].firstMatch
-        XCTAssertTrue(undo.waitForExistence(timeout: 4), "옮긴 뒤 되돌리기가 없음")
-        sleep(1)
-        XCTAssertNotEqual(entry("팀 회의").label, before, "옮겼는데 시간이 그대로임")
-        shot("c6-옮긴-뒤")
-        undo.tap()
-        sleep(1)
-        XCTAssertEqual(entry("팀 회의").label, before, "되돌렸는데 원래 시간이 아님")
+        // Three times: on the iPad the system's own drag and drop lost some drops.
+        for round in 1...3 {
+            let from = entry("팀 회의").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
+            from.press(forDuration: 1.0, thenDragTo: from.withOffset(CGVector(dx: 0, dy: 130)), withVelocity: .slow, thenHoldForDuration: 0.6)
+            let onlyThis = app.buttons["이 일정만"].firstMatch
+            XCTAssertTrue(onlyThis.waitForExistence(timeout: 5), "반복 일정을 옮겨도 범위를 묻지 않음 (\(round)번째)")
+            if round == 1 { shot("c5-반복-범위-질문") }
+            onlyThis.tap()
+            let undo = app.buttons["되돌리기"].firstMatch
+            XCTAssertTrue(undo.waitForExistence(timeout: 4), "옮긴 뒤 되돌리기가 없음 (\(round)번째)")
+            sleep(1)
+            XCTAssertNotEqual(entry("팀 회의").label, before, "옮겼는데 시간이 그대로임 (\(round)번째)")
+            if round == 1 { shot("c6-옮긴-뒤") }
+            undo.tap()
+            sleep(1)
+            XCTAssertEqual(entry("팀 회의").label, before, "되돌렸는데 원래 시간이 아님 (\(round)번째)")
+        }
+
+        // The iPad shows the tasks still to plan beside the hours: put one on the afternoon.
+        if isPad {
+            let task = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "태스크, 전구 갈기")).firstMatch
+            XCTAssertTrue(task.waitForExistence(timeout: 4), "계획할 태스크가 옆에 없음")
+            task.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.5))
+                .press(forDuration: 1.0, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7)),
+                       withVelocity: .slow, thenHoldForDuration: 0.6)
+            let undo = app.buttons["되돌리기"].firstMatch
+            XCTAssertTrue(undo.waitForExistence(timeout: 5), "태스크를 시간표에 놓아도 계획되지 않음")
+            shot("c6b-태스크-계획")
+            undo.tap()
+            sleep(1)
+        }
 
         // Tomorrow's empty morning: tap it, choose a board, save.
         app.buttons["다음"].firstMatch.tap()

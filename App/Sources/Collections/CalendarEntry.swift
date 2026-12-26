@@ -150,6 +150,15 @@ final class CalendarDrag {
 
     @ObservationIgnored var entry: CalendarEntry?
     var target: Target?
+    /// Where the finger is while an item is carried on the iPad, in the window.
+    var finger: CGPoint?
+    @ObservationIgnored fileprivate var zones: [ObjectIdentifier: CalendarDropZone] = [:]
+    @ObservationIgnored private var ended = Date.distantPast
+    @ObservationIgnored private var scrolling: Task<Void, Never>?
+    /// Where the last item was let go, for a question about it to point at.
+    @ObservationIgnored private var landing: CGPoint?
+    /// Being dragged, or let go a moment ago: the same movement is not also a swipe.
+    var isBusy: Bool { entry != nil && target != nil || finger != nil || Date.now.timeIntervalSince(ended) < 0.5 }
 
     func begin(_ entry: CalendarEntry) -> NSItemProvider {
         self.entry = entry
@@ -159,7 +168,100 @@ final class CalendarDrag {
     func finish() {
         entry = nil
         target = nil
+        finger = nil
     }
+
+    // MARK: Carrying on the iPad
+
+    fileprivate func carry(_ entry: CalendarEntry, to point: CGPoint) {
+        self.entry = entry
+        finger = point
+        follow()
+        if scrolling == nil, edge != 0 {
+            scrolling = Task { @MainActor [weak self] in
+                // A moment's wait, so passing over the edge does not scroll.
+                try? await Task.sleep(for: .milliseconds(250))
+                while !Task.isCancelled, let self, self.edge != 0, let finger = self.finger, let zone = self.zone(at: finger) {
+                    zone.scroll?(zone.shown, self.edge > 0)
+                    try? await Task.sleep(for: .milliseconds(320))
+                }
+                if !Task.isCancelled { self?.scrolling = nil }
+            }
+        }
+    }
+
+    /// Moves the mark to what is under the finger, also when the hours scroll beneath it.
+    fileprivate func follow() {
+        guard let finger else { return }
+        let next = zone(at: finger).flatMap { $0.target($0.local(finger)) }
+        if target != next { target = next }
+    }
+
+    /// -1 or 1 with the finger close to the upper or lower end of hours that go on beyond it.
+    private var edge: Int {
+        guard let finger, let zone = self.zone(at: finger), zone.scroll != nil else { return 0 }
+        if finger.y < zone.visible.minY + 40, zone.visible.minY > zone.frame.minY + 1 { return -1 }
+        if finger.y > zone.visible.maxY - 40, zone.visible.maxY < zone.frame.maxY - 1 { return 1 }
+        return 0
+    }
+
+    private func stopScrolling() {
+        scrolling?.cancel()
+        scrolling = nil
+    }
+
+    /// The place of the last drop, once.
+    func takeLanding() -> CGPoint? {
+        defer { landing = nil }
+        return landing
+    }
+
+    fileprivate func letGo(at point: CGPoint) {
+        let entry = self.entry, zone = self.zone(at: point)
+        let target = zone.flatMap { $0.target($0.local(point)) }
+        stopScrolling()
+        ended = .now
+        finish()
+        if let entry, let zone, let target {
+            landing = point
+            zone.commit(entry, target)
+            landing = nil
+        }
+    }
+
+    fileprivate func cancel() {
+        stopScrolling()
+        ended = .now
+        finish()
+    }
+
+    /// The smallest one wins where they overlap, such as the all-day row over the scrolled hours.
+    private func zone(at point: CGPoint) -> CalendarDropZone? {
+        zones.values.filter { $0.visible.contains(point) }
+            .min { $0.visible.width * $0.visible.height < $1.visible.width * $1.visible.height }
+    }
+}
+
+/// Shows a little more above or (`true`) below the part in sight.
+typealias CalendarEdgeScroll = @MainActor (ClosedRange<CGFloat>, Bool) -> Void
+
+/// A part of the calendar that takes items, with its place in the window.
+@MainActor
+private final class CalendarDropZone {
+    var frame = CGRect.zero
+    /// The part not scrolled out of sight.
+    var visible = CGRect.zero
+    var target: (CGPoint) -> CalendarDrag.Target? = { _ in nil }
+    var commit: (CalendarEntry, CalendarDrag.Target) -> Void = { _, _ in }
+    var scroll: CalendarEdgeScroll?
+
+    /// The part in sight, from the top of the whole.
+    var shown: ClosedRange<CGFloat> {
+        let top = visible.minY - frame.minY
+        return top...max(top, visible.maxY - frame.minY)
+    }
+
+    func local(_ point: CGPoint) -> CGPoint { CGPoint(x: point.x - frame.minX, y: point.y - frame.minY) }
 }
 
 extension View {
@@ -176,7 +278,9 @@ extension View {
             contextMenu { menu(entry) }
         }
         #else
-        if entry.canMove {
+        if entry.canMove, DeviceClass.current == .pad {
+            gesture(CalendarCarry(entry: entry, drag: drag))
+        } else if entry.canMove {
             calendarLift(entry, drag)
         } else {
             contextMenu { menu(entry) }
@@ -185,24 +289,123 @@ extension View {
     }
 
     private func calendarLift(_ entry: CalendarEntry, _ drag: CalendarDrag) -> some View {
-        onDrag { drag.begin(entry) } preview: {
-            Text(entry.displayTitle)
-                .typed(.meta)
-                .foregroundStyle(Palette.ink)
-                .lineLimit(1)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .frame(maxWidth: 220)
-                .background(Palette.raised, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+        onDrag { drag.begin(entry) } preview: { CarriedTitle(entry: entry) }
+    }
+
+    /// Draws the title of the item carried on the iPad above the finger.
+    func calendarCarried(_ drag: CalendarDrag) -> some View { overlay { CarriedMark(drag: drag) } }
+
+    /// Accepts dragged entries. `target` turns a position in this view into where they'd land.
+    /// `scroll` moves on while an item is held at an end (the system does that for its own drags).
+    func calendarDrop(_ drag: CalendarDrag, scroll: CalendarEdgeScroll? = nil,
+                      target: @escaping (CGPoint) -> CalendarDrag.Target?,
+                      commit: @escaping (CalendarEntry, CalendarDrag.Target) -> Void) -> some View {
+        modifier(CalendarDropArea(drag: drag, scroll: scroll, target: target, commit: commit))
+    }
+}
+
+private struct CalendarDropArea: ViewModifier {
+    let drag: CalendarDrag
+    let scroll: CalendarEdgeScroll?
+    let target: (CGPoint) -> CalendarDrag.Target?
+    let commit: (CalendarEntry, CalendarDrag.Target) -> Void
+
+    @State private var zone = CalendarDropZone()
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if DeviceClass.current == .pad {
+            // The shown days change without this view going away, so the closures are kept current.
+            let _ = keep()
+            content
+                .onGeometryChange(for: [CGRect].self) { proxy in
+                    let frame = proxy.frame(in: .global)
+                    let shown = proxy.bounds(of: .scrollView)?.offsetBy(dx: frame.minX, dy: frame.minY)
+                    return [frame, shown.map(frame.intersection) ?? frame]
+                } action: { places in
+                    zone.frame = places[0]
+                    zone.visible = places[1]
+                    drag.follow()
+                }
+                .onAppear { drag.zones[ObjectIdentifier(zone)] = zone }
+                .onDisappear { drag.zones[ObjectIdentifier(zone)] = nil }
+        } else {
+            content.onDrop(of: [.text], delegate: CalendarDropDelegate(drag: drag, target: target, commit: commit))
         }
     }
 
-    /// Accepts dragged entries. `target` turns a position in this view into where they'd land.
-    func calendarDrop(_ drag: CalendarDrag, target: @escaping (CGPoint) -> CalendarDrag.Target?,
-                      commit: @escaping (CalendarEntry, CalendarDrag.Target) -> Void) -> some View {
-        onDrop(of: [.text], delegate: CalendarDropDelegate(drag: drag, target: target, commit: commit))
+    private func keep() {
+        zone.target = target
+        zone.commit = commit
+        zone.scroll = scroll
     }
 }
+
+/// The title that follows the finger or pointer.
+private struct CarriedTitle: View {
+    let entry: CalendarEntry
+
+    var body: some View {
+        Text(entry.displayTitle)
+            .typed(.meta)
+            .foregroundStyle(Palette.ink)
+            .lineLimit(1)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .frame(maxWidth: 220)
+            .background(Palette.raised, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+    }
+}
+
+private struct CarriedMark: View {
+    let drag: CalendarDrag
+
+    var body: some View {
+        GeometryReader { proxy in
+            if let finger = drag.finger, let entry = drag.entry {
+                let origin = proxy.frame(in: .global).origin
+                CarriedTitle(entry: entry)
+                    .overlay { RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Palette.hairlineStrong) }
+                    .fixedSize(horizontal: false, vertical: true)
+                    .position(x: finger.x - origin.x, y: finger.y - origin.y - 36)
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+#if os(iOS)
+/// Hold, then move. A UIKit long press leaves scrolling alone until it has been held, and unlike
+/// the system's drag and drop the calendar itself sees where the finger is let go.
+private struct CalendarCarry: UIGestureRecognizerRepresentable {
+    let entry: CalendarEntry
+    let drag: CalendarDrag
+
+    func makeUIGestureRecognizer(context: Context) -> UILongPressGestureRecognizer {
+        let press = UILongPressGestureRecognizer()
+        press.minimumPressDuration = 0.35
+        return press
+    }
+
+    func handleUIGestureRecognizerAction(_ recognizer: UILongPressGestureRecognizer, context: Context) {
+        let point = context.converter.location(in: .global)
+        switch recognizer.state {
+        case .began:
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            drag.carry(entry, to: point)
+        case .changed:
+            if let carried = drag.entry { drag.carry(carried, to: point) }
+        case .ended:
+            drag.letGo(at: point)
+        case .cancelled, .failed:
+            drag.cancel()
+        default:
+            break
+        }
+    }
+}
+#endif
 
 private struct CalendarDropDelegate: DropDelegate {
     let drag: CalendarDrag
