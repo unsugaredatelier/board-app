@@ -136,6 +136,14 @@ jobs:
           mkdir -p "$RUNNER_TEMP/out"
           ditto -c -k --keepParent "$APP" "$RUNNER_TEMP/out/BoardApp-schema-macOS.zip"
 
+      # The new certificate's id: pass it as `revoke` next time, so only one is ever kept.
+      - name: Development certificates after the build
+        if: ${{ !inputs.list_only }}
+        env:
+          KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ISSUER: ${{ secrets.ASC_ISSUER_ID }}
+        run: '"$RUNNER_TEMP/venv/bin/python" ci/dev_certs.py list'
+
       - uses: actions/upload-artifact@v4
         if: ${{ !inputs.list_only }}
         with:
