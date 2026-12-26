@@ -332,6 +332,29 @@ final class PersonaUsabilityTests: XCTestCase {
         for name in ["Allow", "허용"] where alert.buttons[name].exists { alert.buttons[name].tap(); return }
     }
 
+    /// Every area has its own + on an empty store, and it makes the board in that area.
+    func testAreaAddButtons() {
+        journal = Journal(name: isPad ? "ipad-areas" : "iphone-areas")
+        if isPad { XCUIDevice.shared.orientation = .landscapeLeft }
+        app.launchArguments += ["-uitestFreshStore", "YES", "-panel.open", "NO"]
+        app.launch()
+        XCTAssertTrue(app.buttons["Projects에 새 보드"].firstMatch.waitForExistence(timeout: 10))
+        shot("a1-빈-영역")
+        for area in ["Projects", "Areas", "Resources", "Archives", "Worries", "잡무"] {
+            XCTAssertTrue(app.buttons["\(area)에 새 보드"].firstMatch.isHittable, "\(area)의 추가 버튼을 누를 수 없음")
+        }
+        app.buttons["Areas에 새 보드"].firstMatch.tap()
+        XCTAssertTrue(renameOpenBoard("건강"))
+        shot("a2-만든-보드")
+        showSidebar()
+        // The new row sits between the header it was added under and the next one.
+        let row = app.cells.containing(.staticText, identifier: "건강").firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 4), "만든 보드가 목록에 없음")
+        XCTAssertGreaterThan(row.frame.midY, app.buttons["Areas에 새 보드"].firstMatch.frame.midY)
+        XCTAssertLessThan(row.frame.midY, app.buttons["Resources에 새 보드"].firstMatch.frame.midY)
+        shot("a3-목록")
+    }
+
     /// The inbox holds unsorted things only; filing one under 잡무 takes it out, and undo puts it back.
     func testInboxSorting() {
         journal = Journal(name: isPad ? "ipad-inbox" : "iphone-inbox")
