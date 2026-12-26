@@ -399,8 +399,9 @@ struct SidebarNode: View {
             .tag(Destination.board(board.id))
             .sidebarSelection(selection == .board(board.id))
         .contextMenu { BoardMenuItems(board: board, actions: actions, siblings: siblings) }
-        #if os(macOS)
+        // Not `.draggable`: on iPhone and iPad it kept the long press from opening the menu.
         .onDrag { drag.begin(board) } preview: { dragPreview }
+        #if os(macOS)
         // Rows leave a gap between their texts. Reaching into it lets a board be dropped between two others.
         .padding(.vertical, Self.dropReach)
         .contentShape(Rectangle())
@@ -412,7 +413,6 @@ struct SidebarNode: View {
         ))
         .padding(.vertical, -Self.dropReach)
         #else
-        .draggable(board.id.uuidString) { dragPreview }
         .dropDestination(for: String.self) { items, _ in
             actions.drop(items, .board(board))
         }

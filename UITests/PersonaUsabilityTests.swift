@@ -376,8 +376,8 @@ final class PersonaUsabilityTests: XCTestCase {
         app.buttons["되돌리기"].firstMatch.tap()
         XCTAssertTrue(waitUntil { books.frame.midY < design.frame.midY }, "되돌렸는데 순서가 그대로임")
 
-        sleep(2) // The rows are still settling after the undo; a press then counts as a tap.
-        books.press(forDuration: 2)
+        sleep(1)
+        books.press(forDuration: 1.2)
         let down = app.buttons["아래로 옮기기"].firstMatch
         XCTAssertTrue(down.waitForExistence(timeout: 4))
         shot("o3-보드-메뉴")
