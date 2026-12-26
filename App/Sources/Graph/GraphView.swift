@@ -21,6 +21,7 @@ struct GraphView: View {
     @Query private var boards: [Board]
     @Query private var items: [CanvasItem]
 
+    @AffiliationLens private var lens
     @AppStorage("graph.hideSchedule") private var hideSchedule = false
     @AppStorage("graph.hideCompleted") private var hideCompleted = true
     @AppStorage("graph.hideArchives") private var hideArchives = true
@@ -256,6 +257,7 @@ struct GraphView: View {
         #endif
         ToolbarItemGroup(placement: .primaryAction) {
             Menu {
+                if focus == nil, !lens.all.isEmpty { AffiliationOptions(lens: lens) }
                 Section("카테고리") {
                     ForEach(BoardCategory.allCases.filter { $0 != .archives }) { category in
                         Toggle(category.displayName, isOn: categoryBinding(category))
@@ -273,12 +275,13 @@ struct GraphView: View {
                 Divider()
                 Button("필터 초기화") {
                     hiddenCategoriesRaw = ""
+                    if focus == nil { AffiliationScope.shared.current = nil }
                     hideSchedule = false
                     hideCompleted = true
                     hideArchives = true
                 }
             } label: {
-                Label("필터", systemImage: hiddenCategories.isEmpty && !hideSchedule && hideCompleted && hideArchives
+                Label("필터", systemImage: (focus != nil || lens.scope == nil) && hiddenCategories.isEmpty && !hideSchedule && hideCompleted && hideArchives
                       ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
             }
             if graphState.isRunning {
@@ -434,6 +437,7 @@ struct GraphView: View {
             guard let category = board.category else { return false }
             if hiddenCategories.contains(category) { return false }
             if hideArchives && category == .archives && board.id != focus { return false }
+            if focus == nil && !lens.shows(board) { return false }
             if hideSchedule && board.role.isSchedule { return false }
             if hideCompleted && board.isCompleted { return false }
             return true

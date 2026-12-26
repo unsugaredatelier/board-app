@@ -182,11 +182,18 @@ public struct BoardStore {
             case .category(let category):
                 if board.parent == nil && board.rootCategory == category { continue }
                 removeArrows(touching: board, on: board.parent)
+                // Taken out of a board, it keeps the affiliation it followed there.
+                if board.ownAffiliations == nil { board.ownAffiliations = board.affiliations }
                 board.parent = nil
                 board.categoryRaw = category.rawValue
             case .board(let parent):
                 if board.parent === parent { continue }
                 removeArrows(touching: board, on: board.parent)
+                // Filed from the inbox, or already the same: it follows its new board from now on.
+                let above = parent.affiliations
+                if !above.isEmpty, board.rootCategory == .inbox || board.ownAffiliations == above {
+                    board.ownAffiliations = nil
+                }
                 board.categoryRaw = nil
                 board.parent = parent
             }
@@ -338,6 +345,7 @@ public struct BoardStore {
                 fixed += 1
             }
         }
+        fixed += try mergeAffiliations()
         if fixed > 0 { try save() }
         return fixed
     }

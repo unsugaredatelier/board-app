@@ -21,6 +21,7 @@ struct Sidebar: View {
     private static let inboxFilter: Predicate<Board> = #Predicate<Board> { $0.categoryRaw == "inbox" }
     @Query(filter: inboxFilter) private var inbox: [Board]
 
+    @AffiliationLens private var lens
     @State private var now = Date.now
 
     private var unsortedCount: Int { inbox.filter(\.isUnsorted).count }
@@ -28,16 +29,32 @@ struct Sidebar: View {
     /// Tasks due today or overdue, outside Archives.
     private var todayCount: Int {
         let query = TaskQuery(dateFilter: .today)
-        return openTasks.filter { query.matches($0, category: $0.category, now: now) || TaskQuery.isOverdue($0, now: now) && $0.category != .archives }.count
+        return openTasks.filter { lens.shows($0) }.filter { query.matches($0, category: $0.category, now: now) || TaskQuery.isOverdue($0, now: now) && $0.category != .archives }.count
     }
 
     private var overdueCount: Int {
-        openTasks.filter { TaskQuery.isOverdue($0, now: now) && $0.category != .archives }.count
+        openTasks.filter { lens.shows($0) && TaskQuery.isOverdue($0, now: now) && $0.category != .archives }.count
     }
 
     var body: some View {
+        let names = AffiliationNames(lens.all)
+        let undecided = lens.all.isEmpty ? [] : lens.undecided(in: boards)
         List(selection: $selection) {
             Section {
+                Group {
+                    if lens.all.isEmpty {
+                        Button("소속 만들기") { actions.editAffiliations() }
+                            .buttonStyle(.text(Palette.accent))
+                    } else {
+                        AffiliationSwitch(edit: actions.editAffiliations)
+                    }
+                    if !undecided.isEmpty {
+                        Button("소속을 정할 보드 \(undecided.count)") { actions.editAffiliations() }
+                            .buttonStyle(.text(Palette.accent))
+                            .accessibilityIdentifier("affiliation.undecided")
+                    }
+                }
+                .selectionDisabled()
                 DestinationRow(title: "태스크", symbol: "checklist", count: todayCount, urgent: overdueCount > 0)
                     .tag(Destination.tasks)
                     .sidebarSelection(selection == .tasks)
@@ -52,10 +69,10 @@ struct Sidebar: View {
                     .sidebarSelection(selection == .graph)
             }
             ForEach(BoardCategory.sections) { category in
-                let roots = boards.filter { $0.parent == nil && $0.rootCategory == category }
+                let roots = boards.filter { $0.parent == nil && $0.rootCategory == category && lens.showsBranch($0) }
                 Section {
                     ForEach(roots) { board in
-                        SidebarNode(board: board, selection: selection, expanded: $expanded, actions: actions)
+                        SidebarNode(board: board, selection: selection, expanded: $expanded, actions: actions, lens: lens, names: names)
                     }
                 } header: {
                     CategoryHeader(category: category, empty: roots.isEmpty) { actions.newBoard(category) }
@@ -251,10 +268,12 @@ struct SidebarNode: View {
     let selection: Destination?
     @Binding var expanded: Set<UUID>
     let actions: BoardActions
+    let lens: AffiliationLens
+    let names: AffiliationNames
     var depth = 0
 
     var body: some View {
-        let children = board.subBoards
+        let children = board.subBoards.filter { lens.showsBranch($0) }
         #if os(iOS)
         // On iPhone and iPad a DisclosureGroup row only expands when tapped, so a board with
         // sub-boards could not be opened from the sidebar. The row opens the board; the chevron expands.
@@ -265,7 +284,7 @@ struct SidebarNode: View {
             }
         if !children.isEmpty, expanded.contains(board.id) {
             ForEach(children) { child in
-                SidebarNode(board: child, selection: selection, expanded: $expanded, actions: actions, depth: depth + 1)
+                SidebarNode(board: child, selection: selection, expanded: $expanded, actions: actions, lens: lens, names: names, depth: depth + 1)
             }
         }
         #else
@@ -274,7 +293,7 @@ struct SidebarNode: View {
         } else {
             DisclosureGroup(isExpanded: isExpanded) {
                 ForEach(children) { child in
-                    SidebarNode(board: child, selection: selection, expanded: $expanded, actions: actions)
+                    SidebarNode(board: child, selection: selection, expanded: $expanded, actions: actions, lens: lens, names: names)
                 }
             } label: {
                 row
@@ -282,6 +301,8 @@ struct SidebarNode: View {
         }
         #endif
     }
+
+    private var hasChevron: Bool { board.subBoards.contains { lens.showsBranch($0) } }
 
     private var chevron: some View {
         let open = expanded.contains(board.id)
@@ -308,12 +329,23 @@ struct SidebarNode: View {
         )
     }
 
+    /// Marked where the affiliation is set. While one is shown, only boards shared with another are.
+    private var marked: Bool {
+        board.ownAffiliations != nil && (lens.scope == nil || board.affiliations.count > 1)
+    }
+
     private var row: some View {
-        Text(board.displayTitle)
-            .typed(.row)
-            .lineLimit(1)
-            .foregroundStyle(board.title.isEmpty ? Palette.ink3 : Palette.ink)
-            .frame(maxWidth: .infinity, alignment: .leading)
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(board.displayTitle)
+                .typed(.row)
+                .lineLimit(1)
+                .foregroundStyle(board.title.isEmpty ? Palette.ink3 : Palette.ink)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if marked { AffiliationTag(board: board, names: names) }
+        }
+            #if os(iOS)
+            .padding(.trailing, hasChevron ? 40 : 0)
+            #endif
             .tag(Destination.board(board.id))
             .sidebarSelection(selection == .board(board.id))
         .contextMenu { BoardMenuItems(board: board, actions: actions) }

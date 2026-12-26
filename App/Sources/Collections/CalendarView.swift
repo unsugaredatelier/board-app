@@ -24,6 +24,7 @@ struct CalendarView: View {
     /// Raw values of the areas switched off, comma separated.
     @AppStorage("calendar.hiddenCategories") private var hiddenCategories = ""
 
+    @AffiliationLens private var lens
     @State private var external = ExternalCalendar()
     @State private var selectedDay = Calendar.current.startOfDay(for: .now)
     @State private var selection: Selection?
@@ -285,6 +286,7 @@ struct CalendarView: View {
                 .keyboardShortcut(.rightArrow, modifiers: .command)
                 .help("다음 (⌘→)")
             Menu {
+                if !lens.all.isEmpty { AffiliationOptions(lens: lens) }
                 Section("영역") {
                     ForEach(BoardCategory.allCases.filter { !$0.isHiddenByDefault }) { category in
                         Toggle(category.displayName, isOn: Binding(get: { !hidden.contains(category.rawValue) }, set: { show in
@@ -306,6 +308,7 @@ struct CalendarView: View {
                 }
                 Button("기본 보기로 복원") {
                     hiddenCategories = ""
+                    AffiliationScope.shared.current = nil
                     showTasks = true; showCompleted = true; showHolidays = true
                     includeArchives = false; showExternal = false
                 }
@@ -331,7 +334,7 @@ struct CalendarView: View {
 
     private var hidden: Set<String> { Set(hiddenCategories.split(separator: ",").map(String.init)) }
     private var isFiltered: Bool {
-        !hidden.isEmpty || !showTasks || !showCompleted || !showHolidays || includeArchives || showExternal
+        lens.scope != nil || !hidden.isEmpty || !showTasks || !showCompleted || !showHolidays || includeArchives || showExternal
     }
 
     // MARK: The selected day
@@ -477,7 +480,9 @@ struct CalendarView: View {
     private func add(_ board: Board, to destination: BoardStore.Destination) -> Bool {
         do {
             switch destination {
-            case .category(let category): try store.add(board, in: category)
+            case .category(let category):
+                if board.ownAffiliations == nil { board.ownAffiliations = lens.scope.map { [$0] } }
+                try store.add(board, in: category)
             case .board(let parent): store.add(board, to: parent)
             }
             guard SaveStatus.shared.flush(store) else { return false }
@@ -692,9 +697,13 @@ struct CalendarView: View {
         for board in schedule where isShown(board) {
             switch board.role {
             case .event:
-                result += Occurrences.of(board, overlapping: interval, calendar: calendar).map { .event(board, $0) }
+                result += Occurrences.of(board, overlapping: interval, calendar: calendar).map {
+                    var entry = CalendarEntry.event(board, $0)
+                    entry.faded = !lens.shows(board)
+                    return entry
+                }
             case .task:
-                guard showTasks, showCompleted || !board.isCompleted, let due = board.dueDate else { continue }
+                guard showTasks, lens.shows(board), showCompleted || !board.isCompleted, let due = board.dueDate else { continue }
                 if due >= interval.start, due < interval.end { result.append(.task(board, due: due, projected: false)) }
                 result += Occurrences.upcoming(of: board, in: interval, calendar: calendar).map { .task(board, due: $0, projected: true) }
             case .board:
@@ -710,13 +719,13 @@ struct CalendarView: View {
 
     private var overdueTasks: [Board] {
         guard showTasks else { return [] }
-        return schedule.filter { TaskQuery.isOverdue($0) && isShown($0) }
+        return schedule.filter { TaskQuery.isOverdue($0) && isShown($0) && lens.shows($0) }
             .sorted { ($0.dueDate ?? .distantPast) < ($1.dueDate ?? .distantPast) }
     }
 
     private var undatedTasks: [Board] {
         guard showTasks else { return [] }
-        return schedule.filter { $0.role == .task && !$0.isCompleted && $0.dueDate == nil && isShown($0) }
+        return schedule.filter { $0.role == .task && !$0.isCompleted && $0.dueDate == nil && isShown($0) && lens.shows($0) }
             .sorted { $0.createdAt > $1.createdAt }
     }
 
@@ -730,6 +739,7 @@ struct CalendarView: View {
             }
             let board = try store.createEvent(title: event.title, start: event.start, end: event.end,
                                               allDay: event.isAllDay, externalID: event.id)
+            store.setAffiliations(lens.scope.map { [$0] }, for: board)
             SaveStatus.shared.flush(store)
             actions.select(board.id)
         }

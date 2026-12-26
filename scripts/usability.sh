@@ -44,6 +44,8 @@ for spec in "iPhone 1[0-9] Pro$|iphone" "iPad Pro 13|ipad"; do
     -only-testing:"BoardAppUITests/PersonaUsabilityTests/testCalendarDraft" \
     -only-testing:"BoardAppUITests/PersonaUsabilityTests/testCalendarPlanning" \
     -only-testing:"BoardAppUITests/PersonaUsabilityTests/testInboxSorting" \
+    -only-testing:"BoardAppUITests/PersonaUsabilityTests/testAffiliations" \
+    -only-testing:"BoardAppUITests/PersonaUsabilityTests/testAffiliationCalendar" \
     -only-testing:"BoardAppUITests/PersonaUsabilityTests/testMovingAroundOverCards" \
     -only-testing:"BoardAppUITests/PersonaUsabilityTests/testPictures" \
     -only-testing:"BoardAppUITests/PersonaUsabilityTests/testPhotoUpload" \

@@ -6,7 +6,7 @@ public enum Persistence {
     /// Must match the iCloud container in the app's entitlements.
     public static let cloudKitContainerID = "iCloud.com.unsugaredatelier.boardapp"
 
-    public static var schema: Schema { Schema(versionedSchema: SchemaV2.self) }
+    public static var schema: Schema { Schema(versionedSchema: SchemaV3.self) }
 
     /// The app's store, synced through the user's own iCloud (CloudKit private database).
     public static func makeSyncedContainer() throws -> ModelContainer {
@@ -35,7 +35,7 @@ public enum Persistence {
     /// Run once before "Deploy Schema Changes to Production", and again after adding fields:
     /// launch a Debug build with the argument `-initCloudKitSchema YES`.
     public static func initializeCloudKitSchema() throws {
-        guard let model = NSManagedObjectModel.makeManagedObjectModel(for: [Board.self, CanvasItem.self]) else { return }
+        guard let model = NSManagedObjectModel.makeManagedObjectModel(for: [Board.self, CanvasItem.self, Affiliation.self]) else { return }
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("SchemaInit-\(UUID().uuidString).store")
         let description = NSPersistentStoreDescription(url: url)
         description.cloudKitContainerOptions = NSPersistentCloudKitContainerOptions(containerIdentifier: cloudKitContainerID)

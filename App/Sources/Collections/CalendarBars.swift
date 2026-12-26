@@ -114,6 +114,7 @@ private struct CalendarBar: View {
         .contentShape(Rectangle())
         .onTapGesture(count: 2) { handlers.open(entry) }
         .simultaneousGesture(TapGesture().onEnded { handlers.select(entry) })
+        .calendarFaded(entry)
         .calendarDraggable(entry, drag, menu: handlers.menu)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(entry.accessibilityText)

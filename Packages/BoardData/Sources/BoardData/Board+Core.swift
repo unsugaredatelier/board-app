@@ -1,7 +1,7 @@
 import Foundation
 import BoardCore
 
-extension Board: BoardTreeNode, ScheduleAttributes, ReminderAttributes {
+extension Board: AffiliatedNode, ScheduleAttributes, ReminderAttributes {
     public var treeParent: Board? { parent }
 
     /// Children in display order.
@@ -10,6 +10,12 @@ extension Board: BoardTreeNode, ScheduleAttributes, ReminderAttributes {
     }
 
     public var rootCategory: BoardCategory? { categoryRaw.flatMap(BoardCategory.init(rawValue:)) }
+
+    /// Set on this board itself; `nil` = the same as the board above.
+    public var ownAffiliations: Set<UUID>? {
+        get { AffiliationIDs.decode(affiliationsRaw) }
+        set { affiliationsRaw = AffiliationIDs.encode(newValue) }
+    }
 
     public var role: BoardRole {
         get { BoardRole(rawValue: roleRaw) ?? .board }

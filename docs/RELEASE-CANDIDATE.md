@@ -23,6 +23,6 @@
 
 1. 기존 저장소의 최신 main에서 새 브랜치를 만든다. 별도 패치를 적용할 때는 먼저 git apply --check Board-Changes.patch 로 충돌 여부를 확인한다. 전체 압축본으로 작업하면 패치를 다시 적용하지 않는다.
 2. Xcode 및 XcodeGen 환경에서 README의 패키지 테스트, XcodeGen 생성, 두 플랫폼 빌드를 실행한다. gpt/ 접두어로 시작하는 브랜치에서는 UI 변경 시 사용성 워크플로도 실행된다. iPhone과 iPad 양쪽에서 일정 취소와 추가, 키보드 유지가 통과해야 한다. 실제 기기에서 필기, 동시 편집, 큰 글자, 밝은 화면과 어두운 화면의 잘림, 재실행 후 저장 상태를 확인한다.
-3. CloudKit 콘솔에서 앱 팀의 운영 컨테이너에 기존 V2 remindersData가 배포됐는지 확인한다. 이번 변경은 스키마 변경이 없다. 확인을 위해 데이터를 초기화하지 않는다.
+3. 소속 기능(V3)은 필드 `Board.affiliationsRaw`와 모델 `Affiliation`을 추가한다. 이 빌드를 올리기 전에 CloudKit Schema 워크플로로 개발 환경 스키마를 만들고, CloudKit 콘솔에서 앱 팀의 운영 컨테이너로 배포한다. 확인을 위해 데이터를 초기화하지 않는다.
 4. iOS 서명은 기존 Apple Distribution 인증서와 해당 인증서로 발급한 앱 전용 App Store 프로파일을 사용한다. GitHub 저장소 Settings → Secrets and variables → Actions에서 DIST_CERT_P12(개인키 포함 p12 파일의 Base64), DIST_CERT_PASSWORD(암호), IOS_APPSTORE_PROFILE(mobileprovision 파일의 Base64)을 등록한다. 기존 API 키 4종도 유지한다. 인증서와 키는 채팅, 소스, 로그에 넣지 않는다. iOS는 새 설정 없이 자동 서명으로 돌아가지 않는다. macOS는 기존 방식이다.
 5. 한국어 PR로 변경 내용을 검토하고 CI 통과 후 소유자 승인으로 병합한다. 별도 승인 후 TestFlight를 한 번 실행한다. 서명과 업로드는 아직 미검증이다. 두 플랫폼 동시 실행 시 하나만 성공할 수 있으므로 실패한 플랫폼만 재시도한다.
