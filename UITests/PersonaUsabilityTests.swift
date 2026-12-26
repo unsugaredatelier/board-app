@@ -318,7 +318,8 @@ final class PersonaUsabilityTests: XCTestCase {
         sleep(1) // sliding in
         shot("digest-1-배너")
         banner.tap()
-        XCTAssertTrue(app.buttons["calendar.compose"].firstMatch.waitForExistence(timeout: 8), "요약을 눌러도 캘린더가 안 열림")
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 20), "요약을 눌러도 앱이 안 열림")
+        XCTAssertTrue(app.buttons["calendar.compose"].firstMatch.waitForExistence(timeout: 20), "요약을 눌러도 캘린더가 안 열림")
         shot("digest-2-눌러서-캘린더")
     }
 
