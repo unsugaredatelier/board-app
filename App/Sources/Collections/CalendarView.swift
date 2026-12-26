@@ -107,6 +107,7 @@ struct CalendarView: View {
         .toolbar { toolbar }
         .background { modeShortcuts }
         .overlay(alignment: .bottom) { undoBar }
+        .calendarCarried(drag)
         .sheet(isPresented: Binding(get: { !showsSide && selectedBoard != nil }, set: { if !$0 { selection = nil } })) {
             ScrollView { detail.padding(metrics.margin) }
                 .background(Palette.surface)
@@ -643,7 +644,7 @@ struct CalendarView: View {
     private var pageSwipe: some Gesture {
         DragGesture(minimumDistance: 32).onEnded { value in
             // Not while something is being dragged to another time.
-            guard drag.target == nil else { return }
+            guard !drag.isBusy else { return }
             let delta = value.translation
             guard abs(delta.width) > 60, abs(delta.width) > 2 * abs(delta.height) else { return }
             shift(delta.width < 0 ? 1 : -1)
