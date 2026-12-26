@@ -530,7 +530,13 @@ final class PersonaUsabilityTests: XCTestCase {
         // Two fingers still zoom, and leave the selected picture where it is on the board.
         let ratio = gap().dy / poster.frame.width
         before = poster.frame
-        poster.pinch(withScale: 1.4, velocity: 1)
+        poster.pinch(withScale: 0.8, velocity: -1)
+        sleep(1)
+        XCTAssertLessThan(poster.frame.width, before.width * 0.95, "선택한 이미지 위에서 축소가 안 됨")
+        XCTAssertEqual(gap().dy / poster.frame.width, ratio, accuracy: 0.04, "두 손가락으로 축소하는데 이미지가 움직임")
+        // On iPad the simulated fingers start a few points apart, so a small scale hardly moves them.
+        before = poster.frame
+        poster.pinch(withScale: isPad ? 4 : 1.4, velocity: isPad ? 4 : 1)
         sleep(1)
         XCTAssertGreaterThan(poster.frame.width, before.width * 1.05, "선택한 이미지 위에서 확대가 안 됨")
         XCTAssertEqual(gap().dy / poster.frame.width, ratio, accuracy: 0.04, "두 손가락으로 확대하는데 이미지가 움직임")
