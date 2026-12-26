@@ -382,13 +382,20 @@ final class PersonaUsabilityTests: XCTestCase {
         undo.tap()
         XCTAssertTrue(waitUntil { books.frame.midY < design.frame.midY }, "되돌렸는데 순서가 그대로임")
 
-        sleep(1)
-        books.press(forDuration: 1.2)
-        let down = app.buttons["아래로 옮기기"].firstMatch
-        XCTAssertTrue(down.waitForExistence(timeout: 12))
-        shot("o3-보드-메뉴")
-        down.tap()
-        XCTAssertTrue(waitUntil { design.frame.midY < books.frame.midY }, "아래로 옮겼는데 순서가 그대로임")
+        // The menu, three times in a row: down, up and down again. A slow simulator takes a short press for a tap.
+        for (step, name) in ["아래로 옮기기", "위로 옮기기", "아래로 옮기기"].enumerated() {
+            sleep(1)
+            books.press(forDuration: 3)
+            let item = app.buttons[name].firstMatch
+            guard item.waitForExistence(timeout: 12) else {
+                shot("o3-메뉴-안-열림")
+                return XCTFail("\(step + 1)번째: 길게 눌러도 메뉴가 안 열림")
+            }
+            if step == 0 { shot("o3-보드-메뉴") }
+            item.tap()
+            let down = step != 1
+            XCTAssertTrue(waitUntil { (design.frame.midY < books.frame.midY) == down }, "\(name): 순서가 그대로임")
+        }
         sleep(1)
 
         // By hand, with the rows' handles: up and down twice, since a drag that works once may not again.
