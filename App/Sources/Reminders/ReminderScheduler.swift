@@ -236,15 +236,14 @@ final class ReminderScheduler: NSObject {
     }
 
     #if DEBUG
-    /// Rings tomorrow's kind of summary for the given store in a few seconds (UI tests only).
+    /// Rings today's summary for the given store in a few seconds (UI tests only).
     func previewDigest(container: ModelContainer) async {
         center.delegate = self
-        _ = try? await center.requestAuthorization(options: [.alert, .sound])
         let boards = (try? BoardStore(context: container.mainContext).scheduleBoards()) ?? []
         // Planned from midnight, so the first summary is today's.
         guard let digest = digestPlan(boards, now: Calendar.current.startOfDay(for: .now)).first else { return }
         try? await center.add(UNNotificationRequest(identifier: digest.identifier, content: Self.content(for: digest),
-                                                    trigger: UNTimeIntervalNotificationTrigger(timeInterval: 6, repeats: false)))
+                                                    trigger: UNTimeIntervalNotificationTrigger(timeInterval: 3, repeats: false)))
     }
     #endif
 

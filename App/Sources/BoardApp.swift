@@ -53,12 +53,7 @@ struct BoardApp: App {
             #endif
             .task { repairTree() }
             #if DEBUG
-            .task {
-                // UI test: `-demoDigest YES` rings the morning summary of the sample data right away.
-                if DemoData.isEnabled, UserDefaults.standard.bool(forKey: "demoDigest") {
-                    await ReminderScheduler.shared.previewDigest(container: container)
-                }
-            }
+            .task { if DemoData.ringsDigest { await ReminderScheduler.shared.requestAuthorizationIfNeeded() } }
             #endif
             .onChange(of: sync.importCount) { repairTree() }
         }
@@ -73,6 +68,11 @@ struct BoardApp: App {
             // Leaving the app: write everything now; iOS may end the process without warning.
             if phase != .active { SaveStatus.shared.flush(BoardStore(context: container.mainContext)) }
             if phase == .active { ReminderScheduler.shared.appBecameActive() }
+            #if DEBUG
+            if phase == .background, DemoData.ringsDigest {
+                Task { await ReminderScheduler.shared.previewDigest(container: container) }
+            }
+            #endif
             #if os(iOS)
             if phase == .background { ReminderScheduler.shared.scheduleBackgroundRefresh() }
             #endif
