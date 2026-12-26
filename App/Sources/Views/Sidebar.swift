@@ -420,12 +420,31 @@ final class SidebarDrag {
     }
 
     @ObservationIgnored fileprivate var dragged: UUID?
+    @ObservationIgnored private var landed = false
     fileprivate(set) var target: Target?
 
     func begin(_ board: Board) -> NSItemProvider {
         dragged = board.id
         target = nil
+        landed = false
         return NSItemProvider(object: board.id.uuidString as NSString)
+    }
+
+    fileprivate func mark(_ next: Target?) {
+        guard !landed, target != next else { return }
+        target = next
+    }
+
+    /// The rows move as the drop lands, and the one now under the pointer reports the drag once more.
+    /// Without the pause its mark would stay behind.
+    fileprivate func land() {
+        dragged = nil
+        target = nil
+        landed = true
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(600))
+            landed = false
+        }
     }
 }
 
@@ -455,8 +474,7 @@ private struct SidebarDropDelegate: DropDelegate {
         // Land where the mark is: on iPad the location given at the drop itself can be off.
         let spot = drag.target?.board == board.id ? drag.target!.spot : spot(info)
         let dragged = drag.dragged
-        drag.dragged = nil
-        drag.target = nil
+        drag.land()
         guard let provider = info.itemProviders(for: [.text]).first else { return false }
         _ = provider.loadObject(ofClass: NSString.self) { text, _ in
             guard let id = text as? String else { return }
@@ -475,8 +493,7 @@ private struct SidebarDropDelegate: DropDelegate {
     }
 
     private func follow(_ info: DropInfo) {
-        let next = drag.dragged == board.id ? nil : SidebarDrag.Target(board: board.id, spot: spot(info))
-        if drag.target != next { drag.target = next }
+        drag.mark(drag.dragged == board.id ? nil : SidebarDrag.Target(board: board.id, spot: spot(info)))
     }
 
     private func spot(_ info: DropInfo) -> SidebarDrag.Spot {
