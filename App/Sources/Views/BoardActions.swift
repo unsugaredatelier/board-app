@@ -24,6 +24,10 @@ struct BoardActions {
     var delete: (Board) -> Void
     /// Dropped board ids (as strings) onto a destination. Returns whether anything moved.
     var drop: ([String], BoardStore.Destination) -> Bool
+    /// Dropped board ids right before or after a board, in its area or board.
+    var place: ([String], BoardStore.Side, Board) -> Bool = { _, _, _ in false }
+    /// Puts the boards of an area, or inside a board, in order once.
+    var sort: (BoardStore.Destination, BoardSort) -> Void = { _, _ in }
     var select: (UUID?) -> Void
     /// Checks or unchecks a task; asks about open subtasks first.
     var toggleTask: (Board) -> Void
@@ -87,6 +91,8 @@ extension Board {
 struct BoardMenuItems: View {
     let board: Board
     let actions: BoardActions
+    /// The boards shown next to it, where their order can be seen (the sidebar).
+    var siblings: [Board] = []
 
     var body: some View {
         Button("새 하위 보드", systemImage: "plus.square.on.square") { actions.newChild(board) }
@@ -95,8 +101,42 @@ struct BoardMenuItems: View {
         if board.category != .archives {
             Button("Archives로 보내기", systemImage: "archivebox") { actions.archive(board) }
         }
+        if board.subBoards.count > 1 {
+            Menu("하위 보드 정렬", systemImage: "arrow.up.arrow.down") {
+                BoardSortButtons { actions.sort(.board(board), $0) }
+            }
+        }
+        if let index = siblings.firstIndex(where: { $0.id == board.id }), siblings.count > 1 {
+            Divider()
+            if index > 0 {
+                Button("위로 옮기기", systemImage: "arrow.up") { _ = actions.place([board.id.uuidString], .before, siblings[index - 1]) }
+            }
+            if index < siblings.count - 1 {
+                Button("아래로 옮기기", systemImage: "arrow.down") { _ = actions.place([board.id.uuidString], .after, siblings[index + 1]) }
+            }
+        }
         Divider()
         Button("삭제", systemImage: "trash", role: .destructive) { actions.delete(board) }
+    }
+}
+
+struct BoardSortButtons: View {
+    let sort: (BoardSort) -> Void
+
+    var body: some View {
+        ForEach(BoardSort.allCases) { order in
+            Button(order.displayName) { sort(order) }
+        }
+    }
+}
+
+extension BoardSort {
+    var displayName: String {
+        switch self {
+        case .name: "이름순"
+        case .edited: "최근 수정순"
+        case .created: "만든 순"
+        }
     }
 }
 

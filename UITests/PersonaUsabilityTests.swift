@@ -332,6 +332,119 @@ final class PersonaUsabilityTests: XCTestCase {
         for name in ["Allow", "허용"] where alert.buttons[name].exists { alert.buttons[name].tap(); return }
     }
 
+    /// Every area has its own + on an empty store, and it makes the board in that area.
+    func testAreaAddButtons() {
+        journal = Journal(name: isPad ? "ipad-areas" : "iphone-areas")
+        if isPad { XCUIDevice.shared.orientation = .landscapeLeft }
+        app.launchArguments += ["-uitestFreshStore", "YES", "-panel.open", "NO"]
+        app.launch()
+        XCTAssertTrue(app.buttons["Projects에 새 보드"].firstMatch.waitForExistence(timeout: 10))
+        shot("a1-빈-영역")
+        for area in ["Projects", "Areas", "Resources", "Archives", "Worries", "잡무"] {
+            XCTAssertTrue(app.buttons["\(area)에 새 보드"].firstMatch.isHittable, "\(area)의 추가 버튼을 누를 수 없음")
+        }
+        app.buttons["Areas에 새 보드"].firstMatch.tap()
+        XCTAssertTrue(renameOpenBoard("건강"))
+        shot("a2-만든-보드")
+        showSidebar()
+        // The new row sits between the header it was added under and the next one.
+        let row = app.cells.containing(.staticText, identifier: "건강").firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 4), "만든 보드가 목록에 없음")
+        XCTAssertGreaterThan(row.frame.midY, app.buttons["Areas에 새 보드"].firstMatch.frame.midY)
+        XCTAssertLessThan(row.frame.midY, app.buttons["Resources에 새 보드"].firstMatch.frame.midY)
+        shot("a3-목록")
+    }
+
+    /// Boards inside an area: sort them, undo, step one down from its menu, and move them by hand.
+    func testSortingBoardsInAnArea() {
+        journal = Journal(name: isPad ? "ipad-order" : "iphone-order")
+        if isPad { XCUIDevice.shared.orientation = .landscapeLeft }
+        app.launchArguments += ["-demo", "YES"]
+        app.launch()
+        let books = row("읽을 책"), design = row("디자인 레퍼런스")
+        XCTAssertTrue(books.waitForExistence(timeout: 10))
+        XCTAssertLessThan(books.frame.midY, design.frame.midY)
+        XCTAssertFalse(app.buttons["Worries 정렬"].firstMatch.exists, "보드가 하나면 정렬 버튼이 없어야 함")
+
+        app.buttons["Resources 정렬"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["이름순"].firstMatch.waitForExistence(timeout: 12))
+        shot("o1-정렬-메뉴")
+        app.buttons["이름순"].firstMatch.tap()
+        XCTAssertTrue(waitUntil { design.frame.midY < books.frame.midY }, "이름순인데 순서가 그대로임")
+        shot("o2-이름순")
+        sortResources("만든 순")
+        XCTAssertTrue(waitUntil { books.frame.midY < design.frame.midY }, "만든 순인데 순서가 그대로임")
+        // Undo is offered for a few seconds only, so it is tapped before anything is measured.
+        sleep(8)
+        sortResources("이름순")
+        let undo = app.buttons["되돌리기"].firstMatch
+        XCTAssertTrue(undo.waitForExistence(timeout: 12), "정렬한 뒤 되돌리기가 없음")
+        undo.tap()
+        XCTAssertTrue(waitUntil { books.frame.midY < design.frame.midY }, "되돌렸는데 순서가 그대로임")
+
+        // By hand, with the rows' handles: down and up twice, since a drag that works once may not again.
+        app.buttons["Resources 정렬"].firstMatch.tap()
+        let byHand = app.buttons["직접 순서 바꾸기"].firstMatch
+        XCTAssertTrue(byHand.waitForExistence(timeout: 12))
+        byHand.tap()
+        let done = app.buttons["완료"].firstMatch
+        XCTAssertTrue(done.waitForExistence(timeout: 12))
+        // A drag between two points doesn't scroll to them first, so on iPhone the rows are brought up by hand.
+        for _ in 0..<4 where design.frame.maxY > app.frame.height * 0.7 { app.swipeUp(velocity: .slow); sleep(1) }
+        sleep(1)
+        shot("o4-순서-바꾸기")
+        for round in 1...2 {
+            dragHandle(of: books, to: design, below: true)
+            XCTAssertTrue(waitUntil { design.frame.midY < books.frame.midY }, "\(round)번째: 아래로 끌었는데 순서가 그대로임")
+            dragHandle(of: books, to: design, below: false)
+            XCTAssertTrue(waitUntil { books.frame.midY < design.frame.midY }, "\(round)번째: 위로 끌었는데 순서가 그대로임")
+        }
+        done.tap()
+        XCTAssertTrue(app.buttons["Resources 정렬"].firstMatch.waitForExistence(timeout: 12))
+        XCTAssertLessThan(books.frame.midY, design.frame.midY, "완료한 뒤 순서가 달라짐")
+        shot("o5-완료한-뒤")
+
+        // The menu, three times in a row: down, up and down again. A slow simulator takes a short press for a tap.
+        for (step, name) in ["아래로 옮기기", "위로 옮기기", "아래로 옮기기"].enumerated() {
+            sleep(1)
+            books.press(forDuration: 3)
+            let item = app.buttons[name].firstMatch
+            guard item.waitForExistence(timeout: 12) else {
+                shot("o3-메뉴-안-열림")
+                return XCTFail("\(step + 1)번째: 길게 눌러도 메뉴가 안 열림")
+            }
+            if step == 0 { shot("o3-보드-메뉴") }
+            item.tap()
+            let down = step != 1
+            XCTAssertTrue(waitUntil { (design.frame.midY < books.frame.midY) == down }, "\(name): 순서가 그대로임")
+        }
+    }
+
+    private func sortResources(_ order: String) {
+        app.buttons["Resources 정렬"].firstMatch.tap()
+        let item = app.buttons[order].firstMatch
+        XCTAssertTrue(item.waitForExistence(timeout: 12))
+        item.tap()
+    }
+
+    private func dragHandle(of row: XCUIElement, to other: XCUIElement, below: Bool) {
+        let grip = row.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5))
+        let end = other.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: below ? 0.9 : 0.1))
+        grip.press(forDuration: 0.6, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.4)
+        sleep(1)
+    }
+
+    /// A board's row in the sidebar.
+    private func row(_ title: String) -> XCUIElement {
+        app.cells.containing(.staticText, identifier: title).firstMatch
+    }
+
+    private func waitUntil(_ timeout: TimeInterval = 4, _ condition: () -> Bool) -> Bool {
+        let end = Date().addingTimeInterval(timeout)
+        while Date() < end { if condition() { return true }; usleep(200_000) }
+        return condition()
+    }
+
     /// The inbox holds unsorted things only; filing one under 잡무 takes it out, and undo puts it back.
     func testInboxSorting() {
         journal = Journal(name: isPad ? "ipad-inbox" : "iphone-inbox")
