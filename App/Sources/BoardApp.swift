@@ -12,7 +12,7 @@ struct BoardApp: App {
 
     init() {
         #if DEBUG
-        if UserDefaults.standard.bool(forKey: "initCloudKitSchema") {
+        if Self.preparesSchema {
             do { try Persistence.initializeCloudKitSchema(); print("CloudKit schema initialized") }
             catch { print("CloudKit schema init failed: \(error)") }
         }
@@ -31,9 +31,22 @@ struct BoardApp: App {
         }
     }
 
+    /// The build from cloudkit-schema.yml (SCHEMA_INIT), or a debug build started with `-initCloudKitSchema YES`.
+    /// It shares the real app's data folder, so it must never open the real store: a double-click once
+    /// migrated the store on a Mac to a version the installed app couldn't read.
+    private static var preparesSchema: Bool {
+        #if SCHEMA_INIT
+        return true
+        #elseif DEBUG
+        return UserDefaults.standard.bool(forKey: "initCloudKitSchema")
+        #else
+        return false
+        #endif
+    }
+
     private static var usesSyncedStore: Bool {
         let env = ProcessInfo.processInfo.environment
-        return env["XCTestConfigurationFilePath"] == nil && env["XCODE_RUNNING_FOR_PREVIEWS"] != "1"
+        return !preparesSchema && env["XCTestConfigurationFilePath"] == nil && env["XCODE_RUNNING_FOR_PREVIEWS"] != "1"
             && !UserDefaults.standard.bool(forKey: "uitestFreshStore") && !DemoData.isEnabled
     }
 
@@ -101,7 +114,7 @@ struct BoardApp: App {
     private static func makeContainer() throws -> ModelContainer {
         // Unit tests and SwiftUI previews never touch iCloud.
         let env = ProcessInfo.processInfo.environment
-        if env["XCTestConfigurationFilePath"] != nil || env["XCODE_RUNNING_FOR_PREVIEWS"] == "1" {
+        if preparesSchema || env["XCTestConfigurationFilePath"] != nil || env["XCODE_RUNNING_FOR_PREVIEWS"] == "1" {
             return try Persistence.makeInMemoryContainer()
         }
         // UI tests start every run on an empty store that never touches iCloud.
