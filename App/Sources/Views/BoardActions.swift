@@ -29,6 +29,8 @@ struct BoardActions {
     /// Puts the boards of an area, or inside a board, in order once.
     var sort: (BoardStore.Destination, BoardSort) -> Void = { _, _ in }
     var select: (UUID?) -> Void
+    /// "등록": type anything and have it sorted.
+    var capture: () -> Void = {}
     /// Checks or unchecks a task; asks about open subtasks first.
     var toggleTask: (Board) -> Void
     /// Asks which affiliation something new belongs to, or answers at once with the one being shown.
@@ -93,6 +95,38 @@ extension Board {
     var locationPath: String? {
         let parts = [category?.displayName].compactMap { $0 } + ancestors.reversed().map(\.displayTitle)
         return parts.isEmpty ? nil : parts.joined(separator: " › ")
+    }
+}
+
+/// "등록", the same button on every screen.
+struct CaptureButton: View {
+    let actions: BoardActions
+
+    var body: some View {
+        Button("등록", systemImage: "text.badge.plus") { actions.capture() }
+            .help("막 적으면 알아서 분류해요 (⌥⌘N)")
+            .accessibilityIdentifier("capture.open")
+    }
+}
+
+extension View {
+    /// iPhone: "등록" in the thumb zone of a list screen. iPad and Mac have it in the sidebar.
+    @ViewBuilder
+    func captureBar(_ actions: BoardActions) -> some View {
+        #if os(iOS)
+        if DeviceClass.current == .phone {
+            toolbar {
+                ToolbarItemGroup(placement: .bottomBar) {
+                    Spacer()
+                    CaptureButton(actions: actions)
+                }
+            }
+        } else {
+            self
+        }
+        #else
+        self
+        #endif
     }
 }
 
@@ -219,6 +253,9 @@ struct BoardCommands: Commands {
             .disabled(canvas == nil)
         }
         CommandGroup(replacing: .newItem) {
+            Button("등록…") { actions?.capture() }
+                .keyboardShortcut("n", modifiers: [.command, .option])
+                .disabled(actions == nil)
             Button("새 보드") { actions?.newBoard(nil) }
                 .keyboardShortcut("n")
                 .disabled(actions == nil)

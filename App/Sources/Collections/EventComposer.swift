@@ -195,7 +195,7 @@ struct EventComposer: View {
 }
 
 /// Every place an item can go: the inbox, an area, or a board.
-private struct BoardPlaceList: View {
+struct BoardPlaceList: View {
     let boards: [Board]
     @Binding var parent: Board?
     @Binding var category: BoardCategory

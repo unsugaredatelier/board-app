@@ -40,6 +40,7 @@ struct RootView: View {
     @State private var renaming: Board?
     @State private var renameText = ""
     @State private var moving: Board?
+    @State private var capturing = false
     @State private var deleting: Board?
     @State private var completing: Board?
     @State private var errorMessage: String?
@@ -79,6 +80,7 @@ struct RootView: View {
                             Button("사이드바 보기", systemImage: "sidebar.left") { toggleSidebar() }
                                 .help("사이드바 보기 (⌃⌘S)")
                         }
+                        ToolbarItem(placement: .topBarLeading) { CaptureButton(actions: actions) }
                     }
                 }
                 .overlay(alignment: .leading) { sidebarEdgeSwipe }
@@ -163,6 +165,7 @@ struct RootView: View {
                 move([board], to: destination, afterSheet: true) { reveal(board) }
             }
         }
+        .sheet(isPresented: $capturing) { CaptureSheet(boards: boards, commit: addCaptured) }
         .sheet(item: $asking) { AffiliationPicker(request: $0) }
         .sheet(isPresented: $editingAffiliations, onDismiss: {
             let next = afterNaming
@@ -198,17 +201,17 @@ struct RootView: View {
     @ViewBuilder
     private var detail: some View {
             if destination == .inbox {
-                InboxView(actions: actions)
+                InboxView(actions: actions).captureBar(actions)
             } else if destination == .tasks {
                 #if os(macOS)
                 MacTaskDesk(actions: actions)
                 #else
-                TaskListView(actions: actions)
+                TaskListView(actions: actions).captureBar(actions)
                 #endif
             } else if destination == .calendar {
-                CalendarView(actions: actions)
+                CalendarView(actions: actions).captureBar(actions)
             } else if destination == .graph {
-                GraphView(actions: actions)
+                GraphView(actions: actions).captureBar(actions)
             } else if let board = selectedBoard {
                 BoardCanvasScreen(board: board, actions: actions)
                     .id(board.id)
@@ -279,6 +282,15 @@ struct RootView: View {
             },
             sort: { sort($0, by: $1) },
             select: { selection = $0 },
+            capture: {
+                if lens.all.isEmpty {
+                    // Whatever is sorted into an area needs one.
+                    afterNaming = { capturing = true }
+                    editingAffiliations = true
+                } else {
+                    capturing = true
+                }
+            },
             toggleTask: { task in
                 if task.isCompleted {
                     perform { store.reopen(task) }
@@ -385,6 +397,17 @@ struct RootView: View {
         let message = !task.isCompleted ? "다음 회차 " + (task.dueDate.map { ScheduleFormat.relativeDay($0) } ?? "")
             : (includingSubtasks ? "하위 태스크까지 처리했어요" : (repeats ? "반복을 마쳤어요" : "완료했어요"))
         withAnimation(Motion.quick) { advanced = (token, message, { try store.undoCompletion(receipt) }) }
+    }
+
+    private func addCaptured(_ items: [CapturedItem]) -> Bool {
+        let receipt: BoardStore.CaptureReceipt
+        do { receipt = try store.add(items) } catch { return false }
+        // The items are in the app either way; a failed write has its own notice and retry.
+        if SaveStatus.shared.flush(store) { feedback += 1 }
+        withAnimation(Motion.quick) {
+            advanced = (UUID(), "\(items.count)개를 등록했어요", { try store.undo(receipt) })
+        }
+        return true
     }
 
     /// Sorting replaces an order made by hand, so it can be undone.

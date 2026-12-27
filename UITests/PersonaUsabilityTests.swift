@@ -468,6 +468,71 @@ final class PersonaUsabilityTests: XCTestCase {
         XCTAssertTrue(milk.waitForExistence(timeout: 4), "되돌렸는데 수집함에 없음")
     }
 
+    /// Free text is sorted, reviewed and only then saved. The answer is scripted; the rest is real.
+    func testQuickCapture() {
+        journal = Journal(name: isPad ? "ipad-capture" : "iphone-capture")
+        if isPad { XCUIDevice.shared.orientation = .landscapeLeft }
+        app.launchArguments += ["-uitestFreshStore", "YES", "-uitestCapture", "YES", "-capture.draft", ""]
+        app.launch()
+        let open = app.buttons["capture.open"].firstMatch
+        XCTAssertTrue(open.waitForExistence(timeout: 10))
+        shot("q1-등록-버튼")
+        open.tap()
+        let text = app.textViews["capture.text"].firstMatch
+        XCTAssertTrue(text.waitForExistence(timeout: 4))
+        XCTAssertFalse(app.buttons["capture.sort"].firstMatch.isEnabled, "빈 글인데 분류할 수 있음")
+        shot("q2-입력창")
+
+        app.buttons["capture.settings"].firstMatch.tap()
+        XCTAssertTrue(app.textViews["capture.hints"].firstMatch.waitForExistence(timeout: 4))
+        shot("q3-설정")
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(text.waitForExistence(timeout: 4))
+        text.tap()
+        text.typeText("holiday prep, order boxes, inspection tomorrow 3pm")
+        app.buttons["capture.sort"].firstMatch.tap()
+
+        let save = app.buttons["capture.save"].firstMatch
+        XCTAssertTrue(save.waitForExistence(timeout: 8), "확인 화면이 안 뜸")
+        shot("q4-확인-화면")
+        XCTAssertFalse(save.isEnabled, "소속이 없는 보드가 있는데 저장할 수 있음")
+
+        // The question, then the missing affiliation.
+        let monthly = app.buttons["매달 마지막 평일"].firstMatch
+        XCTAssertTrue(monthly.exists)
+        monthly.tap()
+        XCTAssertTrue(monthly.isSelected)
+        XCTAssertTrue(waitUntil { self.app.buttons["capture.schedule.월말정산"].firstMatch.label.contains("마지막 평일") }, "답이 날짜에 반영되지 않음")
+        let affiliation = app.descendants(matching: .any)["capture.affiliation.새 메뉴 가격을 올릴까"].firstMatch
+        if !affiliation.isHittable { app.swipeUp() }
+        affiliation.tap()
+        app.buttons["개인"].firstMatch.tap()
+        XCTAssertTrue(waitUntil { save.isEnabled }, "소속을 골랐는데 저장할 수 없음")
+        shot("q5-답한-뒤")
+        XCTAssertTrue(save.label.contains("5"))
+        save.tap()
+
+        let undo = app.buttons["되돌리기"].firstMatch
+        XCTAssertTrue(undo.waitForExistence(timeout: 6), "저장 뒤 되돌리기가 안 뜸")
+        shot("q6-저장한-뒤")
+        let project = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH '구정 준비'")).firstMatch
+        XCTAssertTrue(project.exists, "새 보드가 사이드바에 없음")
+        undo.tap()
+        XCTAssertTrue(project.waitForNonExistence(timeout: 4), "되돌렸는데 보드가 남음")
+
+        // Without sorting: every line waits in the inbox.
+        open.tap()
+        XCTAssertTrue(text.waitForExistence(timeout: 4))
+        text.tap()
+        text.typeText("milk\neggs")
+        app.buttons["capture.inbox"].firstMatch.tap()
+        XCTAssertTrue(undo.waitForExistence(timeout: 6))
+        XCTAssertTrue(tapSidebar("tray", "수집함"))
+        XCTAssertTrue(app.staticTexts["milk"].firstMatch.waitForExistence(timeout: 4))
+        XCTAssertTrue(app.staticTexts["eggs"].firstMatch.exists)
+        shot("q7-수집함")
+    }
+
     /// No board without an affiliation, and the switch shows one affiliation's boards at a time.
     func testAffiliations() {
         journal = Journal(name: isPad ? "ipad-affiliation" : "iphone-affiliation")

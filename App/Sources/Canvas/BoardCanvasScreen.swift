@@ -487,6 +487,7 @@ struct BoardCanvasScreen: View {
         #endif
 
         ToolbarItemGroup(placement: .primaryAction) {
+            if DeviceClass.current == .phone { CaptureButton(actions: actions) }
             if canWrite {
                 Button {
                     withAnimation(Motion.standard) { penPalette.toggle() }

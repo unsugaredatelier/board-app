@@ -59,6 +59,13 @@ struct Sidebar: View {
                     }
                 }
                 .selectionDisabled()
+                if DeviceClass.current != .phone {
+                    Button { actions.capture() } label: { DestinationRow(title: "등록", symbol: "text.badge.plus") }
+                        .buttonStyle(.plain)
+                        .help("막 적으면 알아서 분류해요 (⌥⌘N)")
+                        .accessibilityIdentifier("capture.open")
+                        .selectionDisabled()
+                }
                 DestinationRow(title: "태스크", symbol: "checklist", count: todayCount, urgent: overdueCount > 0)
                     .tag(Destination.tasks)
                     .sidebarSelection(selection == .tasks)
@@ -162,7 +169,14 @@ struct Sidebar: View {
         .safeAreaInset(edge: .bottom) {
             VStack(spacing: 0) {
                 Hairline()
-                SyncStatusBadge(sync: sync)
+                HStack(spacing: metrics.spacing.m) {
+                    SyncStatusBadge(sync: sync)
+                    if DeviceClass.current == .phone {
+                        CaptureButton(actions: actions)
+                            .buttonStyle(.text(Palette.accent))
+                            .fixedSize()
+                    }
+                }
                     .padding(.horizontal, metrics.spacing.l)
                     .padding(.vertical, metrics.spacing.m)
             }
