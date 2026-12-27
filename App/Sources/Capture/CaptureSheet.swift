@@ -388,18 +388,13 @@ private extension BoardRole {
 
 private extension Recurrence {
     var captureName: String {
-        let unit = switch frequency {
-        case .daily: "일"
-        case .weekly: "주"
-        case .monthly: "개월"
-        case .yearly: "년"
+        let (one, unit) = switch frequency {
+        case .daily: ("매일", "일")
+        case .weekly: ("매주", "주")
+        case .monthly: ("매월", "개월")
+        case .yearly: ("매년", "년")
         }
-        let every = interval > 1 ? "\(interval)\(unit)마다" : switch frequency {
-        case .daily: "매일"
-        case .weekly: "매주"
-        case .monthly: "매월"
-        case .yearly: "매년"
-        }
+        let every = interval > 1 ? "\(interval)\(unit)마다" : one
         switch workday {
         case .firstOfMonth: return every + " 첫 평일"
         case .lastOfMonth: return every + " 마지막 평일"

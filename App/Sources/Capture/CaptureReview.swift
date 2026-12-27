@@ -194,7 +194,7 @@ struct CaptureReview {
 extension CaptureContext {
     /// What the model gets to know: names of boards in use, most recently used first.
     @MainActor
-    init(boards: [Board], lens: AffiliationLens, settings: CaptureSettings) {
+    init(boards: [BoardData.Board], lens: AffiliationLens, settings: CaptureSettings) {
         let open = boards.filter { board in
             !board.title.trimmingCharacters(in: .whitespaces).isEmpty && board.category != .archives && board.category != nil
         }
