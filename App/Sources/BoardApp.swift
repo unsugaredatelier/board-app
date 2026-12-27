@@ -67,6 +67,8 @@ struct BoardApp: App {
         .onChange(of: scenePhase) { _, phase in
             // Leaving the app: write everything now; iOS may end the process without warning.
             if phase != .active { SaveStatus.shared.flush(BoardStore(context: container.mainContext)) }
+            if phase == .background { AffiliationScope.shared.appLeft() }
+            if phase == .active { AffiliationScope.shared.appReturned() }
             if phase == .active { ReminderScheduler.shared.appBecameActive() }
             #if DEBUG
             if phase == .background, DemoData.ringsDigest {
@@ -104,7 +106,9 @@ struct BoardApp: App {
         }
         // UI tests start every run on an empty store that never touches iCloud.
         if UserDefaults.standard.bool(forKey: "uitestFreshStore") {
-            return try Persistence.makeInMemoryContainer()
+            let container = try Persistence.makeInMemoryContainer()
+            DemoData.seedAffiliations(container.mainContext)
+            return container
         }
         if DemoData.isEnabled {
             let container = try Persistence.makeInMemoryContainer()

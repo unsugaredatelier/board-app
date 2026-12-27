@@ -25,6 +25,7 @@ struct Sidebar: View {
     /// iPhone and iPad: rows show handles to put them in order. A long press there opens the menu,
     /// so it can't also pick a row up.
     @State private var ordering = false
+    @AffiliationLens private var lens
     @State private var now = Date.now
 
     private var unsortedCount: Int { inbox.filter(\.isUnsorted).count }
@@ -32,16 +33,32 @@ struct Sidebar: View {
     /// Tasks due today or overdue, outside Archives.
     private var todayCount: Int {
         let query = TaskQuery(dateFilter: .today)
-        return openTasks.filter { query.matches($0, category: $0.category, now: now) || TaskQuery.isOverdue($0, now: now) && $0.category != .archives }.count
+        return openTasks.filter { lens.shows($0) }.filter { query.matches($0, category: $0.category, now: now) || TaskQuery.isOverdue($0, now: now) && $0.category != .archives }.count
     }
 
     private var overdueCount: Int {
-        openTasks.filter { TaskQuery.isOverdue($0, now: now) && $0.category != .archives }.count
+        openTasks.filter { lens.shows($0) && TaskQuery.isOverdue($0, now: now) && $0.category != .archives }.count
     }
 
     var body: some View {
+        let names = AffiliationNames(lens.all)
+        let undecided = lens.all.isEmpty ? [] : lens.undecided(in: boards)
         List(selection: $selection) {
             Section {
+                Group {
+                    if lens.all.isEmpty {
+                        Button("소속 만들기") { actions.editAffiliations() }
+                            .buttonStyle(.text(Palette.accent))
+                    } else {
+                        AffiliationSwitch(edit: actions.editAffiliations)
+                    }
+                    if !undecided.isEmpty {
+                        Button("소속을 정할 보드 \(undecided.count)") { actions.editAffiliations() }
+                            .buttonStyle(.text(Palette.accent))
+                            .accessibilityIdentifier("affiliation.undecided")
+                    }
+                }
+                .selectionDisabled()
                 DestinationRow(title: "태스크", symbol: "checklist", count: todayCount, urgent: overdueCount > 0)
                     .tag(Destination.tasks)
                     .sidebarSelection(selection == .tasks)
@@ -56,7 +73,7 @@ struct Sidebar: View {
                     .sidebarSelection(selection == .graph)
             }
             ForEach(BoardCategory.sections) { category in
-                let roots = boards.filter { $0.parent == nil && $0.rootCategory == category }
+                let roots = boards.filter { $0.parent == nil && $0.rootCategory == category && lens.showsBranch($0) }
                 Section {
                     if ordering {
                         // One plain row per board: sub-boards stay folded and go along.
@@ -77,7 +94,7 @@ struct Sidebar: View {
                         }
                     } else {
                         ForEach(roots) { board in
-                            SidebarNode(board: board, siblings: roots, selection: selection, expanded: $expanded, actions: actions, drag: drag)
+                            SidebarNode(board: board, siblings: roots, selection: selection, expanded: $expanded, actions: actions, drag: drag, lens: lens, names: names)
                         }
                     }
                 } header: {
@@ -330,13 +347,15 @@ struct SidebarNode: View {
     @Binding var expanded: Set<UUID>
     let actions: BoardActions
     let drag: SidebarDrag
+    let lens: AffiliationLens
+    let names: AffiliationNames
     var depth = 0
     #if os(macOS)
     @State private var rowHeight: CGFloat = 0
     #endif
 
     var body: some View {
-        let children = board.subBoards
+        let children = board.subBoards.filter { lens.showsBranch($0) }
         #if os(iOS)
         // On iPhone and iPad a DisclosureGroup row only expands when tapped, so a board with
         // sub-boards could not be opened from the sidebar. The row opens the board; the chevron expands.
@@ -347,7 +366,7 @@ struct SidebarNode: View {
             }
         if !children.isEmpty, expanded.contains(board.id) {
             ForEach(children) { child in
-                SidebarNode(board: child, siblings: children, selection: selection, expanded: $expanded, actions: actions, drag: drag, depth: depth + 1)
+                SidebarNode(board: child, siblings: children, selection: selection, expanded: $expanded, actions: actions, drag: drag, lens: lens, names: names, depth: depth + 1)
             }
         }
         #else
@@ -356,7 +375,7 @@ struct SidebarNode: View {
         } else {
             DisclosureGroup(isExpanded: isExpanded) {
                 ForEach(children) { child in
-                    SidebarNode(board: child, siblings: children, selection: selection, expanded: $expanded, actions: actions, drag: drag)
+                    SidebarNode(board: child, siblings: children, selection: selection, expanded: $expanded, actions: actions, drag: drag, lens: lens, names: names)
                 }
             } label: {
                 row
@@ -364,6 +383,8 @@ struct SidebarNode: View {
         }
         #endif
     }
+
+    private var hasChevron: Bool { board.subBoards.contains { lens.showsBranch($0) } }
 
     private var chevron: some View {
         let open = expanded.contains(board.id)
@@ -390,12 +411,23 @@ struct SidebarNode: View {
         )
     }
 
+    /// Marked where the affiliation is set. While one is shown, only boards shared with another are.
+    private var marked: Bool {
+        board.ownAffiliations != nil && (lens.scope == nil || board.affiliations.count > 1)
+    }
+
     private var row: some View {
-        Text(board.displayTitle)
-            .typed(.row)
-            .lineLimit(1)
-            .foregroundStyle(board.title.isEmpty ? Palette.ink3 : Palette.ink)
-            .frame(maxWidth: .infinity, alignment: .leading)
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(board.displayTitle)
+                .typed(.row)
+                .lineLimit(1)
+                .foregroundStyle(board.title.isEmpty ? Palette.ink3 : Palette.ink)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if marked { AffiliationTag(board: board, names: names) }
+        }
+            #if os(iOS)
+            .padding(.trailing, hasChevron ? 40 : 0)
+            #endif
             // The empty part next to a short title opens the menu and drags too.
             .contentShape(Rectangle())
             .tag(Destination.board(board.id))
@@ -410,7 +442,7 @@ struct SidebarNode: View {
         .overlay { dropMark }
         .onDrop(of: [.text], delegate: SidebarDropDelegate(
             drag: drag, board: board, height: rowHeight,
-            opensBelow: expanded.contains(board.id) && !board.subBoards.isEmpty, actions: actions
+            opensBelow: expanded.contains(board.id) && hasChevron, actions: actions
         ))
         .padding(.vertical, -Self.dropReach)
         #else

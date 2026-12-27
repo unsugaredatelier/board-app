@@ -27,6 +27,9 @@ struct EventComposer: View {
     @State private var category: BoardCategory = .inbox
     @State private var parent: Board?
     @State private var failed = false
+    @State private var asking: AffiliationRequest?
+    @State private var naming = false
+    @AffiliationLens private var lens
 
     init(draft start: CalendarDraft, boards: [Board], undated: [Board],
          commit: @escaping (Board, BoardStore.Destination) -> Bool, schedule: @escaping (Board, Date, Bool) -> Void) {
@@ -88,6 +91,8 @@ struct EventComposer: View {
         }
         .tint(Palette.accent)
         .onAppear { focused = true }
+        .sheet(item: $asking) { AffiliationPicker(request: $0) }
+        .sheet(isPresented: $naming) { AffiliationEditor() }
         .interactiveDismissDisabled(!name.isEmpty)
         #if os(macOS)
         .frame(width: 460, height: 560)
@@ -160,6 +165,20 @@ struct EventComposer: View {
 
     private func submit() {
         guard !name.isEmpty else { return }
+        // The top of an area needs an affiliation; a board brings its own and the inbox can wait.
+        if parent == nil, category != .inbox, category != .archives, lens.scope == nil, draft.ownAffiliations == nil {
+            if lens.all.isEmpty { naming = true; return }
+            asking = AffiliationRequest(title: "‘\(name)’의 소속") { ids in
+                draft.ownAffiliations = ids
+                save()
+            }
+            return
+        }
+        save()
+    }
+
+    private func save() {
+        if parent != nil { draft.ownAffiliations = nil }
         let board = draft
         board.title = name
         // Keep only what belongs to the chosen kind.

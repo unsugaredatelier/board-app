@@ -160,6 +160,7 @@ extension BoardStore {
     private func copy(of event: Board) throws -> Board {
         let twin = Board(title: event.title, role: .event)
         twin.isAllDay = event.isAllDay
+        twin.affiliationsRaw = event.affiliationsRaw
         twin.reminders = event.reminders.filter { !$0.isAbsolute }
         if let parent = event.parent { return add(twin, to: parent) }
         return try add(twin, in: event.category ?? .inbox)

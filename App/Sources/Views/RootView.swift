@@ -18,6 +18,11 @@ struct RootView: View {
     ]
 
     @Query(filter: plainBoards, sort: sidebarOrder) private var boards: [Board]
+    @AffiliationLens private var lens
+    @State private var asking: AffiliationRequest?
+    @State private var editingAffiliations = false
+    /// What was being made when the first names had to be written. Goes on once there are some.
+    @State private var afterNaming: (() -> Void)?
 
     /// iPad starts with the sidebar shown and only ever switches between `.all` and `.detailOnly`,
     /// so our own toggle always knows whether the sidebar is out.
@@ -155,9 +160,15 @@ struct RootView: View {
         }
         .sheet(item: $moving) { board in
             MoveSheet(board: board, boards: boards) { destination in
-                if perform({ try store.move(board, to: destination) }) { reveal(board) }
+                move([board], to: destination, afterSheet: true) { reveal(board) }
             }
         }
+        .sheet(item: $asking) { AffiliationPicker(request: $0) }
+        .sheet(isPresented: $editingAffiliations, onDismiss: {
+            let next = afterNaming
+            afterNaming = nil
+            if !lens.all.isEmpty { next?() }
+        }) { AffiliationEditor() }
         .alert("문제가 생겼어요", isPresented: isPresent($errorMessage)) {
             Button("확인", role: .cancel) {}
         } message: {
@@ -224,16 +235,21 @@ struct RootView: View {
                 // A board made here is deliberate, so it gets an area even next to an unsorted item.
                 let current = selectedBoard?.category
                 let category = category ?? (current == .inbox ? nil : current) ?? .projects
-                perform {
-                    let board = try store.createRoot(title: "", in: category)
-                    selection = board.id
+                askAffiliation("새 보드의 소속") { ids in
+                    perform {
+                        let board = try store.createRoot(title: "", in: category)
+                        store.setAffiliations(ids, for: board)
+                        selection = board.id
+                    }
                 }
             },
             newChild: { parent in
-                perform {
-                    let board = store.createChild(title: "", in: parent)
-                    expanded.formUnion(parent.path.map(\.id))
-                    selection = board.id
+                ensureAffiliation(parent) {
+                    perform {
+                        let board = store.createChild(title: "", in: parent)
+                        expanded.formUnion(parent.path.map(\.id))
+                        selection = board.id
+                    }
                 }
             },
             rename: { board in
@@ -250,17 +266,16 @@ struct RootView: View {
                     boards.first { $0.id == id } ?? (try? store.board(id: id))
                 }
                 guard !dropped.isEmpty else { return false }
-                let moved = perform { try store.move(dropped, to: destination) }
-                guard moved else { return false }
-                if case .board(let parent) = destination { expanded.formUnion(parent.path.map(\.id)) }
-                return moved
+                return move(dropped, to: destination) {
+                    if case .board(let parent) = destination { expanded.formUnion(parent.path.map(\.id)) }
+                }
             },
             place: { ids, side, target in
                 let dropped = ids.compactMap(UUID.init(uuidString:)).compactMap { id in
                     boards.first { $0.id == id } ?? (try? store.board(id: id))
                 }
                 guard !dropped.isEmpty else { return false }
-                return withAnimation(Motion.standard) { perform { try store.place(dropped, side, target) } }
+                return place(dropped, side, target)
             },
             sort: { sort($0, by: $1) },
             select: { selection = $0 },
@@ -273,9 +288,88 @@ struct RootView: View {
                     complete(task, includingSubtasks: false)
                 }
             },
+            askAffiliation: { title, afterSheet, done in askAffiliation(title, afterSheet: afterSheet, done) },
+            ensureAffiliation: { board, then in ensureAffiliation(board, then) },
+            changeAffiliation: { board in
+                guard !lens.all.isEmpty else { editingAffiliations = true; return }
+                asking = AffiliationRequest(title: "‘\(board.displayTitle)’의 소속", current: board.ownAffiliations ?? [],
+                                            canFollow: board.parent.map { !$0.affiliations.isEmpty } ?? false) { ids in
+                    perform { store.setAffiliations(ids, for: board) }
+                }
+            },
+            editAffiliations: { editingAffiliations = true },
             show: { destination = $0 },
             toggleSidebar: { toggleSidebar() }
         )
+    }
+
+    // MARK: Affiliations
+
+    /// Nothing is made or filed without an affiliation. The one being shown is taken without asking.
+    private func askAffiliation(_ title: String, message: String? = nil, afterSheet: Bool = false, _ done: @escaping (Set<UUID>) -> Void) {
+        if let scope = lens.scope { return done([scope]) }
+        let ask = {
+            asking = AffiliationRequest(title: title, message: message) { done($0 ?? []) }
+        }
+        if lens.all.isEmpty { afterNaming = ask }
+        let open = { if lens.all.isEmpty { editingAffiliations = true } else { ask() } }
+        guard afterSheet else { return open() }
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(500))
+            open()
+        }
+    }
+
+    /// Boards from before affiliations existed are asked about once, at their top.
+    private func ensureAffiliation(_ board: Board, _ then: @escaping () -> Void) {
+        guard !lens.isDecided(board) else { return then() }
+        let root = board.root
+        askAffiliation("‘\(root.displayTitle)’의 소속", message: "안에 만드는 보드도 이 소속을 따라요.") { ids in
+            guard perform({ store.setAffiliations(ids, for: root) }) else { return }
+            then()
+        }
+    }
+
+    /// Filing under an area asks for an affiliation when something being filed has none.
+    @discardableResult
+    private func move(_ moving: [Board], to destination: BoardStore.Destination, afterSheet: Bool = false, then: @escaping () -> Void) -> Bool {
+        let undecided = moving.filter { !lens.isDecided($0) }
+        guard case .category(let category) = destination, category != .inbox, category != .archives, !undecided.isEmpty else {
+            guard perform({ try store.move(moving, to: destination) }) else { return false }
+            then()
+            return true
+        }
+        askAffiliation(affiliationTitle(for: undecided), afterSheet: afterSheet) { ids in
+            let moved = perform {
+                try store.move(moving, to: destination)
+                undecided.forEach { store.setAffiliations(ids, for: $0) }
+            }
+            if moved { then() }
+        }
+        return true
+    }
+
+    /// Reordering never asks. Coming to the top of another area is filing, so it asks like `move`.
+    private func place(_ moving: [Board], _ side: BoardStore.Side, _ target: Board) -> Bool {
+        let place = { withAnimation(Motion.standard) { perform { try store.place(moving, side, target) } } }
+        let filed = moving.filter { $0 !== target && ($0.parent != nil || $0.rootCategory != target.rootCategory) }
+        let undecided = filed.filter { !lens.isDecided($0) }
+        guard target.parent == nil, let category = target.rootCategory, category != .inbox, category != .archives, !undecided.isEmpty else {
+            return place()
+        }
+        askAffiliation(affiliationTitle(for: undecided)) { ids in
+            withAnimation(Motion.standard) {
+                _ = perform {
+                    try store.place(moving, side, target)
+                    undecided.forEach { store.setAffiliations(ids, for: $0) }
+                }
+            }
+        }
+        return true
+    }
+
+    private func affiliationTitle(for undecided: [Board]) -> String {
+        undecided.count == 1 ? "‘\(undecided[0].displayTitle)’의 소속" : "\(undecided.count)개의 소속"
     }
 
     /// Completes a task. A repeating task moves to its next date instead, which a stray tap
