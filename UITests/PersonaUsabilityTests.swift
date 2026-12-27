@@ -341,8 +341,12 @@ final class PersonaUsabilityTests: XCTestCase {
         XCTAssertTrue(app.buttons["Projects에 새 보드"].firstMatch.waitForExistence(timeout: 10))
         shot("a1-빈-영역")
         for area in ["Projects", "Areas", "Resources", "Archives", "Worries", "잡무"] {
-            XCTAssertTrue(app.buttons["\(area)에 새 보드"].firstMatch.isHittable, "\(area)의 추가 버튼을 누를 수 없음")
+            let add = app.buttons["\(area)에 새 보드"].firstMatch
+            // The affiliation switch takes a row, so on iPhone the last area is just below the first screen.
+            scrollSidebar { add.exists && add.isHittable }
+            XCTAssertTrue(add.isHittable, "\(area)의 추가 버튼을 누를 수 없음")
         }
+        scrollSidebar(up: false) { app.buttons["Projects에 새 보드"].firstMatch.isHittable }
         app.buttons["Areas에 새 보드"].firstMatch.tap()
         XCTAssertTrue(pickAffiliation("가게"), "영역에서 추가할 때 소속을 묻지 않음")
         XCTAssertTrue(renameOpenBoard("건강"))
@@ -363,6 +367,9 @@ final class PersonaUsabilityTests: XCTestCase {
         app.launchArguments += ["-demo", "YES"]
         app.launch()
         let books = row("읽을 책"), design = row("디자인 레퍼런스")
+        XCTAssertTrue(app.buttons["Projects에 새 보드"].firstMatch.waitForExistence(timeout: 10))
+        // On iPhone the area starts below the first screen, and rows that were never on screen don't exist yet.
+        scrollSidebar { books.exists && design.exists && max(books.frame.maxY, design.frame.maxY) < app.frame.height * 0.75 }
         XCTAssertTrue(books.waitForExistence(timeout: 10))
         XCTAssertLessThan(books.frame.midY, design.frame.midY)
         XCTAssertFalse(app.buttons["Worries 정렬"].firstMatch.exists, "보드가 하나면 정렬 버튼이 없어야 함")
@@ -438,6 +445,17 @@ final class PersonaUsabilityTests: XCTestCase {
     /// A board's row in the sidebar.
     private func row(_ title: String) -> XCUIElement {
         app.cells.containing(.staticText, identifier: title).firstMatch
+    }
+
+    /// Scrolls the sidebar a little at a time until `done`; does nothing when it already is.
+    private func scrollSidebar(up: Bool = true, until done: () -> Bool) {
+        for _ in 0..<6 {
+            if done() { return }
+            let low = app.coordinate(withNormalizedOffset: CGVector(dx: isPad ? 0.1 : 0.5, dy: 0.65))
+            let high = app.coordinate(withNormalizedOffset: CGVector(dx: isPad ? 0.1 : 0.5, dy: 0.45))
+            (up ? low : high).press(forDuration: 0.05, thenDragTo: up ? high : low, withVelocity: .slow, thenHoldForDuration: 0.2)
+            sleep(1)
+        }
     }
 
     private func waitUntil(_ timeout: TimeInterval = 4, _ condition: () -> Bool) -> Bool {
@@ -778,11 +796,15 @@ final class PersonaUsabilityTests: XCTestCase {
         sleep(5)
         // The picker belongs to another process: its elements often report themselves as not
         // hittable, and its ✓ shares the label of the board's "추가" behind it. So tap by place.
-        photo.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-        sleep(2)
-        shot("q1-사진-고르기")
         let confirm = isPad ? CGVector(dx: 0.735, dy: 0.22) : CGVector(dx: 0.925, dy: 0.125)
-        app.coordinate(withNormalizedOffset: confirm).tap()
+        // A picker still loading can miss the first tap, which leaves ✓ off and the picker open.
+        for _ in 0..<2 where !pictures.firstMatch.exists {
+            photo.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            sleep(2)
+            shot("q1-사진-고르기")
+            app.coordinate(withNormalizedOffset: confirm).tap()
+            _ = pictures.firstMatch.waitForExistence(timeout: 15)
+        }
         XCTAssertTrue(pictures.firstMatch.waitForExistence(timeout: 20), "고른 사진이 이미지로 안 올라감")
         sleep(2)
         shot("q2-올린-사진")
