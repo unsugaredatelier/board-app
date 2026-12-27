@@ -243,7 +243,8 @@ private struct CaptureRowView: View {
             .accessibilityLabel(row.title)
             .accessibilityValue(row.keep ? "저장함" : "저장 안 함")
             .accessibilityIdentifier("capture.keep.\(row.original.title)")
-            VStack(alignment: .leading, spacing: metrics.spacing.s) {
+            // The menus and the date line bring their own touch height, so no extra space here.
+            VStack(alignment: .leading, spacing: DeviceClass.current == .mac ? metrics.spacing.xs : 0) {
                 TextField("제목", text: $row.title, axis: .vertical)
                     .textFieldStyle(.plain)
                     .typed(.rowStrong)
@@ -256,7 +257,7 @@ private struct CaptureRowView: View {
 
     @ViewBuilder
     private var details: some View {
-        if let question = row.original.question { ask(question) }
+        if let question = row.original.question { ask(question).padding(.top, metrics.spacing.xs) }
         ViewThatFits(in: .horizontal) {
             HStack(spacing: metrics.spacing.l) { choices }
             VStack(alignment: .leading, spacing: 0) { choices }

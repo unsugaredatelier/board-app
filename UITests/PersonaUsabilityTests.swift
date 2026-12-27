@@ -397,8 +397,9 @@ final class PersonaUsabilityTests: XCTestCase {
         byHand.tap()
         let done = app.buttons["완료"].firstMatch
         XCTAssertTrue(done.waitForExistence(timeout: 12))
-        // A drag between two points doesn't scroll to them first, so on iPhone the rows are brought up by hand.
-        for _ in 0..<4 where design.frame.maxY > app.frame.height * 0.7 { app.swipeUp(velocity: .slow); sleep(1) }
+        // A drag between two points doesn't scroll to them first, and one near the bottom edge scrolls the
+        // list under the finger, so the rows are brought up by hand.
+        scrollSidebar { design.frame.maxY < app.frame.height * 0.7 }
         sleep(1)
         shot("o4-순서-바꾸기")
         for round in 1...2 {
@@ -546,8 +547,8 @@ final class PersonaUsabilityTests: XCTestCase {
         app.buttons["capture.inbox"].firstMatch.tap()
         XCTAssertTrue(undo.waitForExistence(timeout: 6))
         XCTAssertTrue(tapSidebar("tray", "수집함"))
-        XCTAssertTrue(app.staticTexts["milk"].firstMatch.waitForExistence(timeout: 4))
-        XCTAssertTrue(app.staticTexts["eggs"].firstMatch.exists)
+        XCTAssertTrue(app.buttons["milk 분류"].firstMatch.waitForExistence(timeout: 4))
+        XCTAssertTrue(app.buttons["eggs 분류"].firstMatch.exists)
         shot("q7-수집함")
     }
 
