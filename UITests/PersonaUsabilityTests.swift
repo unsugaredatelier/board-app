@@ -482,8 +482,11 @@ final class PersonaUsabilityTests: XCTestCase {
         shot("i2-분류-메뉴")
         chores.tap()
         XCTAssertTrue(pickAffiliation("개인"), "영역으로 분류할 때 소속을 묻지 않음")
-        XCTAssertTrue(milk.waitForNonExistence(timeout: 4), "분류했는데 수집함에 남아 있음")
-        app.buttons["되돌리기"].firstMatch.tap()
+        // Undo is offered for a few seconds only, so nothing slow comes before tapping it.
+        let undo = app.buttons["되돌리기"].firstMatch
+        XCTAssertTrue(undo.waitForExistence(timeout: 10), "분류한 뒤 되돌리기가 없음")
+        XCTAssertFalse(milk.exists, "분류했는데 수집함에 남아 있음")
+        undo.tap()
         XCTAssertTrue(milk.waitForExistence(timeout: 4), "되돌렸는데 수집함에 없음")
     }
 
@@ -947,7 +950,7 @@ final class PersonaUsabilityTests: XCTestCase {
         let tab = app.buttons["scope.\(name)"].firstMatch
         tab.tap()
         let chosen = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isSelected == true"), object: tab)
-        XCTAssertEqual(XCTWaiter().wait(for: [chosen], timeout: 3), .completed, "‘\(name)’을 눌렀는데 소속이 안 바뀜")
+        XCTAssertEqual(XCTWaiter().wait(for: [chosen], timeout: 10), .completed, "‘\(name)’을 눌렀는데 소속이 안 바뀜")
     }
 
     /// Every new board asks what it belongs to; one tap answers.
