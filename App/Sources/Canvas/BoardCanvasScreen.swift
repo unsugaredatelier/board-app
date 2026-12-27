@@ -487,6 +487,7 @@ struct BoardCanvasScreen: View {
         #endif
 
         ToolbarItemGroup(placement: .primaryAction) {
+            if DeviceClass.current == .phone { CaptureButton(actions: actions) }
             if canWrite {
                 Button {
                     withAnimation(Motion.standard) { penPalette.toggle() }
@@ -773,6 +774,11 @@ struct BoardCanvasScreen: View {
     }
 
     private func addChild(_ role: BoardRole) {
+        // A board needs an affiliation; tasks and events follow the board they are on.
+        if role == .board { actions.ensureAffiliation(board) { insertChild(role) } } else { insertChild(role) }
+    }
+
+    private func insertChild(_ role: BoardRole) {
         let size = metrics.defaultCardSize
         let origin = freeOrigin(for: CGSize(width: size.width, height: role == .board ? size.height : 72))
         let child = store.createChild(title: "", in: board, role: role, at: (x: Double(origin.x), y: Double(origin.y)))

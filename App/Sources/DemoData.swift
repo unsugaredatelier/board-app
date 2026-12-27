@@ -25,8 +25,24 @@ enum DemoData {
     /// `-demoDigest YES` rings the morning summary of the sample data after leaving the app (UI test).
     static var ringsDigest: Bool { isEnabled && UserDefaults.standard.bool(forKey: "demoDigest") }
 
+    /// Two made-up businesses and private life. Returns their ids in that order.
+    @discardableResult
+    static func seedAffiliations(_ context: ModelContext) -> [UUID] {
+        let store = BoardStore(context: context)
+        do {
+            let ids = try [store.addAffiliation(name: "가게").id, store.addAffiliation(name: "Studio").id,
+                           store.addAffiliation(name: "개인", id: AffiliationIDs.personal).id]
+            try store.save()
+            return ids
+        } catch {
+            assertionFailure("demo affiliations failed: \(error)")
+            return []
+        }
+    }
+
     static func seed(_ context: ModelContext) {
         let store = BoardStore(context: context)
+        let affiliations = seedAffiliations(context)
         let cal = Calendar.current
         let today = cal.startOfDay(for: .now)
         func day(_ offset: Int, hour: Int? = nil) -> Date {
@@ -101,6 +117,16 @@ enum DemoData {
             let home = try store.createRoot(title: "집안일", in: .chores)
             store.createChild(title: "전구 갈기", in: home, role: .task)
             try seedCalendar(store, day: day)
+            // The rebrand is shared by both businesses; one board is left to decide.
+            for root in try store.allBoards() where root.parent == nil && root.role == .board {
+                switch root.title {
+                case "브랜드 리뉴얼": store.setAffiliations(Set(affiliations.prefix(2)), for: root)
+                case "디자인 레퍼런스": store.setAffiliations([affiliations[1]], for: root)
+                case "돈 관리": store.setAffiliations([affiliations[0]], for: root)
+                case "읽을 책": break
+                default: store.setAffiliations([AffiliationIDs.personal], for: root)
+                }
+            }
             try store.save()
         } catch {
             assertionFailure("demo seed failed: \(error)")

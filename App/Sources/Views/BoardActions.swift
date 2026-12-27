@@ -24,9 +24,24 @@ struct BoardActions {
     var delete: (Board) -> Void
     /// Dropped board ids (as strings) onto a destination. Returns whether anything moved.
     var drop: ([String], BoardStore.Destination) -> Bool
+    /// Dropped board ids right before or after a board, in its area or board.
+    var place: ([String], BoardStore.Side, Board) -> Bool = { _, _, _ in false }
+    /// Puts the boards of an area, or inside a board, in order once.
+    var sort: (BoardStore.Destination, BoardSort) -> Void = { _, _ in }
     var select: (UUID?) -> Void
+    /// "등록": type anything and have it sorted.
+    var capture: () -> Void = {}
     /// Checks or unchecks a task; asks about open subtasks first.
     var toggleTask: (Board) -> Void
+    /// Asks which affiliation something new belongs to, or answers at once with the one being shown.
+    /// `afterSheet`: a sheet is closing, so wait for it.
+    var askAffiliation: (_ title: String, _ afterSheet: Bool, _ done: @escaping (Set<UUID>) -> Void) -> Void = { _, _, done in done([]) }
+    /// Runs `then` once the board belongs somewhere, asking first if it doesn't yet.
+    var ensureAffiliation: (Board, _ then: @escaping () -> Void) -> Void = { _, then in then() }
+    /// Lets the user change a board's affiliation.
+    var changeAffiliation: (Board) -> Void = { _ in }
+    /// Shows the page with the affiliations' names and every board's own.
+    var editAffiliations: () -> Void = {}
     /// Shows the task list, the calendar, the graph or a board.
     var show: (Destination) -> Void = { _ in }
     /// iPad: shows or hides the sidebar (the system toggle is replaced by ours so it never goes missing).
@@ -83,20 +98,89 @@ extension Board {
     }
 }
 
+/// "등록", the same button on every screen.
+struct CaptureButton: View {
+    let actions: BoardActions
+
+    var body: some View {
+        Button("등록", systemImage: "text.badge.plus") { actions.capture() }
+            .help("막 적으면 알아서 분류해요 (⌥⌘N)")
+            .accessibilityIdentifier("capture.open")
+    }
+}
+
+extension View {
+    /// iPhone: "등록" in the thumb zone of a list screen. iPad and Mac have it in the sidebar.
+    @ViewBuilder
+    func captureBar(_ actions: BoardActions) -> some View {
+        #if os(iOS)
+        if DeviceClass.current == .phone {
+            toolbar {
+                ToolbarItemGroup(placement: .bottomBar) {
+                    Spacer()
+                    CaptureButton(actions: actions)
+                }
+            }
+        } else {
+            self
+        }
+        #else
+        self
+        #endif
+    }
+}
+
 /// The same menu everywhere a board is shown.
 struct BoardMenuItems: View {
     let board: Board
     let actions: BoardActions
+    /// The boards shown next to it, where their order can be seen (the sidebar).
+    var siblings: [Board] = []
 
     var body: some View {
         Button("새 하위 보드", systemImage: "plus.square.on.square") { actions.newChild(board) }
         Button("이름 변경", systemImage: "pencil") { actions.rename(board) }
         Button("이동…", systemImage: "folder") { actions.move(board) }
+        Button("소속…", systemImage: "building.2") { actions.changeAffiliation(board) }
         if board.category != .archives {
             Button("Archives로 보내기", systemImage: "archivebox") { actions.archive(board) }
         }
+        if board.subBoards.count > 1 {
+            Menu("하위 보드 정렬", systemImage: "arrow.up.arrow.down") {
+                BoardSortButtons { actions.sort(.board(board), $0) }
+            }
+        }
+        if let index = siblings.firstIndex(where: { $0.id == board.id }), siblings.count > 1 {
+            Divider()
+            if index > 0 {
+                Button("위로 옮기기", systemImage: "arrow.up") { _ = actions.place([board.id.uuidString], .before, siblings[index - 1]) }
+            }
+            if index < siblings.count - 1 {
+                Button("아래로 옮기기", systemImage: "arrow.down") { _ = actions.place([board.id.uuidString], .after, siblings[index + 1]) }
+            }
+        }
         Divider()
         Button("삭제", systemImage: "trash", role: .destructive) { actions.delete(board) }
+    }
+}
+
+struct BoardSortButtons: View {
+    let sort: (BoardSort) -> Void
+
+    var body: some View {
+        ForEach(BoardSort.allCases) { order in
+            Button(order.displayName) { sort(order) }
+        }
+    }
+}
+
+extension BoardSort {
+    var displayName: String {
+        switch self {
+        case .name: "이름순"
+        case .edited: "최근 수정순"
+        case .created: "만든 순"
+        }
     }
 }
 
@@ -169,6 +253,9 @@ struct BoardCommands: Commands {
             .disabled(canvas == nil)
         }
         CommandGroup(replacing: .newItem) {
+            Button("등록…") { actions?.capture() }
+                .keyboardShortcut("n", modifiers: [.command, .option])
+                .disabled(actions == nil)
             Button("새 보드") { actions?.newBoard(nil) }
                 .keyboardShortcut("n")
                 .disabled(actions == nil)
@@ -183,6 +270,10 @@ struct BoardCommands: Commands {
             Button("이동…") { if let board = actions?.selected { actions?.move(board) } }
                 .keyboardShortcut("m", modifiers: [.command, .shift])
                 .disabled(actions?.selected == nil)
+            Button("소속…") { if let board = actions?.selected { actions?.changeAffiliation(board) } }
+                .disabled(actions?.selected == nil)
+            Button("소속 편집…") { actions?.editAffiliations() }
+                .disabled(actions == nil)
             Button("Archives로 보내기") { if let board = actions?.selected { actions?.archive(board) } }
                 .keyboardShortcut("a", modifiers: [.command, .control])
                 .disabled(actions?.selected == nil)

@@ -63,6 +63,78 @@ final class BoardStoreTests: XCTestCase {
         XCTAssertEqual(child.category, .areas)
     }
 
+    // MARK: Order in the sidebar
+
+    private func titles(_ place: BoardStore.Destination) throws -> [String] {
+        try store.boards(in: place).map(\.title)
+    }
+
+    func testPlacingBoardsInAnArea() throws {
+        let a = try store.createRoot(title: "A", in: .projects)
+        let b = try store.createRoot(title: "B", in: .projects)
+        let c = try store.createRoot(title: "C", in: .projects)
+        try store.place([c], .before, a)
+        XCTAssertEqual(try titles(.category(.projects)), ["C", "A", "B"])
+        try store.place([c], .after, b)
+        XCTAssertEqual(try titles(.category(.projects)), ["A", "B", "C"])
+        try store.place([a], .after, a)
+        XCTAssertEqual(try titles(.category(.projects)), ["A", "B", "C"])
+        // Boards that got the same index on two devices still go where they were put.
+        a.sortIndex = 1; b.sortIndex = 1; c.sortIndex = 1
+        try store.place([c], .before, b)
+        XCTAssertEqual(try titles(.category(.projects)), ["A", "C", "B"])
+        try store.createRoot(title: "D", in: .projects)
+        XCTAssertEqual(try titles(.category(.projects)), ["A", "C", "B", "D"])
+    }
+
+    func testPlacingFromElsewhereMovesTheBoard() throws {
+        let a = try store.createRoot(title: "A", in: .projects)
+        let b = try store.createRoot(title: "B", in: .projects)
+        let other = try store.createRoot(title: "X", in: .areas)
+        try store.place([other], .before, b)
+        XCTAssertEqual(try titles(.category(.projects)), ["A", "X", "B"])
+        XCTAssertEqual(other.category, .projects)
+
+        let one = store.createChild(title: "1", in: a, at: (5, 6))
+        store.createChild(title: "task", in: a, role: .task)
+        let two = store.createChild(title: "2", in: a)
+        try store.place([two], .before, one)
+        XCTAssertEqual(try titles(.board(a)), ["2", "1"])
+        XCTAssertTrue(one.isPlaced, "순서만 바꾸면 캔버스의 카드는 그대로")
+        try store.place([one], .after, b)
+        XCTAssertNil(one.parent)
+        XCTAssertEqual(try titles(.category(.projects)), ["A", "X", "B", "1"])
+        XCTAssertThrowsError(try store.place([a], .before, two), "자기 하위 보드 옆으로는 못 감")
+        XCTAssertEqual(try titles(.category(.projects)), ["A", "X", "B", "1"])
+    }
+
+    func testSortingAndUndo() throws {
+        let start = Date(timeIntervalSince1970: 1_000_000)
+        for (offset, title) in ["푸딩 출시", "", "계획 10", "계획 2"].enumerated() {
+            let board = try store.createRoot(title: title, in: .projects)
+            board.createdAt = start.addingTimeInterval(Double(offset))
+            board.updatedAt = start
+        }
+        let boards = try store.boards(in: .category(.projects))
+        try store.sort(.category(.projects), by: .name)
+        XCTAssertEqual(try titles(.category(.projects)), ["계획 2", "계획 10", "푸딩 출시", ""])
+
+        // A change on a card inside counts as a change to the board.
+        let note = store.addItem(.sticky, to: boards[2], at: (0, 0))
+        boards[2].updatedAt = start
+        note.updatedAt = start.addingTimeInterval(60)
+        let receipt = try store.sort(.category(.projects), by: .edited)
+        XCTAssertEqual(try titles(.category(.projects)).first, "계획 10")
+        XCTAssertEqual(boards[2].updatedAt, start)
+        XCTAssertTrue(try store.undo(receipt))
+        XCTAssertEqual(try titles(.category(.projects)), ["계획 2", "계획 10", "푸딩 출시", ""])
+
+        let second = try store.sort(.category(.projects), by: .created)
+        XCTAssertEqual(try titles(.category(.projects)), ["푸딩 출시", "", "계획 10", "계획 2"])
+        try store.place([boards[3]], .before, boards[0])
+        XCTAssertFalse(try store.undo(second), "그사이 순서를 바꿨으면 되돌리지 않음")
+    }
+
     func testMovingCardCleansOnlyItsConnectors() throws {
         let a = try store.createRoot(title: "A", in: .projects)
         let b = try store.createRoot(title: "B", in: .areas)

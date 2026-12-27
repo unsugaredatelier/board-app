@@ -332,6 +332,139 @@ final class PersonaUsabilityTests: XCTestCase {
         for name in ["Allow", "허용"] where alert.buttons[name].exists { alert.buttons[name].tap(); return }
     }
 
+    /// Every area has its own + on an empty store, and it makes the board in that area.
+    func testAreaAddButtons() {
+        journal = Journal(name: isPad ? "ipad-areas" : "iphone-areas")
+        if isPad { XCUIDevice.shared.orientation = .landscapeLeft }
+        app.launchArguments += ["-uitestFreshStore", "YES", "-panel.open", "NO"]
+        app.launch()
+        XCTAssertTrue(app.buttons["Projects에 새 보드"].firstMatch.waitForExistence(timeout: 10))
+        shot("a1-빈-영역")
+        for area in ["Projects", "Areas", "Resources", "Archives", "Worries", "잡무"] {
+            let add = app.buttons["\(area)에 새 보드"].firstMatch
+            // The affiliation switch takes a row, so on iPhone the last area is just below the first screen.
+            scrollSidebar { add.exists && add.isHittable }
+            XCTAssertTrue(add.isHittable, "\(area)의 추가 버튼을 누를 수 없음")
+        }
+        scrollSidebar(up: false) { app.buttons["Projects에 새 보드"].firstMatch.isHittable }
+        app.buttons["Areas에 새 보드"].firstMatch.tap()
+        XCTAssertTrue(pickAffiliation("가게"), "영역에서 추가할 때 소속을 묻지 않음")
+        XCTAssertTrue(renameOpenBoard("건강"))
+        shot("a2-만든-보드")
+        showSidebar()
+        // The new row sits between the header it was added under and the next one.
+        let row = app.cells.containing(.staticText, identifier: "건강").firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 4), "만든 보드가 목록에 없음")
+        XCTAssertGreaterThan(row.frame.midY, app.buttons["Areas에 새 보드"].firstMatch.frame.midY)
+        XCTAssertLessThan(row.frame.midY, app.buttons["Resources에 새 보드"].firstMatch.frame.midY)
+        shot("a3-목록")
+    }
+
+    /// Boards inside an area: sort them, undo, step one down from its menu, and move them by hand.
+    func testSortingBoardsInAnArea() {
+        journal = Journal(name: isPad ? "ipad-order" : "iphone-order")
+        if isPad { XCUIDevice.shared.orientation = .landscapeLeft }
+        app.launchArguments += ["-demo", "YES"]
+        app.launch()
+        let books = row("읽을 책"), design = row("디자인 레퍼런스")
+        XCTAssertTrue(app.buttons["Projects에 새 보드"].firstMatch.waitForExistence(timeout: 10))
+        // On iPhone the area starts below the first screen, and rows that were never on screen don't exist yet.
+        scrollSidebar { books.exists && design.exists && max(books.frame.maxY, design.frame.maxY) < app.frame.height * 0.75 }
+        XCTAssertTrue(books.waitForExistence(timeout: 10))
+        XCTAssertLessThan(books.frame.midY, design.frame.midY)
+        XCTAssertFalse(app.buttons["Worries 정렬"].firstMatch.exists, "보드가 하나면 정렬 버튼이 없어야 함")
+
+        app.buttons["Resources 정렬"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["이름순"].firstMatch.waitForExistence(timeout: 12))
+        shot("o1-정렬-메뉴")
+        app.buttons["이름순"].firstMatch.tap()
+        XCTAssertTrue(waitUntil { design.frame.midY < books.frame.midY }, "이름순인데 순서가 그대로임")
+        shot("o2-이름순")
+        sortResources("만든 순")
+        XCTAssertTrue(waitUntil { books.frame.midY < design.frame.midY }, "만든 순인데 순서가 그대로임")
+        // Undo is offered for a few seconds only, so it is tapped before anything is measured.
+        sleep(8)
+        sortResources("이름순")
+        let undo = app.buttons["되돌리기"].firstMatch
+        XCTAssertTrue(undo.waitForExistence(timeout: 12), "정렬한 뒤 되돌리기가 없음")
+        undo.tap()
+        XCTAssertTrue(waitUntil { books.frame.midY < design.frame.midY }, "되돌렸는데 순서가 그대로임")
+
+        // By hand, with the rows' handles: down and up twice, since a drag that works once may not again.
+        app.buttons["Resources 정렬"].firstMatch.tap()
+        let byHand = app.buttons["직접 순서 바꾸기"].firstMatch
+        XCTAssertTrue(byHand.waitForExistence(timeout: 12))
+        byHand.tap()
+        let done = app.buttons["완료"].firstMatch
+        XCTAssertTrue(done.waitForExistence(timeout: 12))
+        // A drag between two points doesn't scroll to them first, and one near the bottom edge scrolls the
+        // list under the finger, so the rows are brought up by hand.
+        scrollSidebar { design.frame.maxY < app.frame.height * 0.7 }
+        sleep(1)
+        shot("o4-순서-바꾸기")
+        for round in 1...2 {
+            dragHandle(of: books, to: design, below: true)
+            XCTAssertTrue(waitUntil { design.frame.midY < books.frame.midY }, "\(round)번째: 아래로 끌었는데 순서가 그대로임")
+            dragHandle(of: books, to: design, below: false)
+            XCTAssertTrue(waitUntil { books.frame.midY < design.frame.midY }, "\(round)번째: 위로 끌었는데 순서가 그대로임")
+        }
+        done.tap()
+        XCTAssertTrue(app.buttons["Resources 정렬"].firstMatch.waitForExistence(timeout: 12))
+        XCTAssertLessThan(books.frame.midY, design.frame.midY, "완료한 뒤 순서가 달라짐")
+        shot("o5-완료한-뒤")
+
+        // The menu, three times in a row: down, up and down again. A slow simulator takes a short press for a tap.
+        for (step, name) in ["아래로 옮기기", "위로 옮기기", "아래로 옮기기"].enumerated() {
+            sleep(1)
+            books.press(forDuration: 3)
+            let item = app.buttons[name].firstMatch
+            guard item.waitForExistence(timeout: 12) else {
+                shot("o3-메뉴-안-열림")
+                return XCTFail("\(step + 1)번째: 길게 눌러도 메뉴가 안 열림")
+            }
+            if step == 0 { shot("o3-보드-메뉴") }
+            item.tap()
+            let down = step != 1
+            XCTAssertTrue(waitUntil { (design.frame.midY < books.frame.midY) == down }, "\(name): 순서가 그대로임")
+        }
+    }
+
+    private func sortResources(_ order: String) {
+        app.buttons["Resources 정렬"].firstMatch.tap()
+        let item = app.buttons[order].firstMatch
+        XCTAssertTrue(item.waitForExistence(timeout: 12))
+        item.tap()
+    }
+
+    private func dragHandle(of row: XCUIElement, to other: XCUIElement, below: Bool) {
+        let grip = row.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5))
+        let end = other.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: below ? 0.9 : 0.1))
+        grip.press(forDuration: 0.6, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.4)
+        sleep(1)
+    }
+
+    /// A board's row in the sidebar.
+    private func row(_ title: String) -> XCUIElement {
+        app.cells.containing(.staticText, identifier: title).firstMatch
+    }
+
+    /// Scrolls the sidebar a little at a time until `done`; does nothing when it already is.
+    private func scrollSidebar(up: Bool = true, until done: () -> Bool) {
+        for _ in 0..<6 {
+            if done() { return }
+            let low = app.coordinate(withNormalizedOffset: CGVector(dx: isPad ? 0.1 : 0.5, dy: 0.65))
+            let high = app.coordinate(withNormalizedOffset: CGVector(dx: isPad ? 0.1 : 0.5, dy: 0.45))
+            (up ? low : high).press(forDuration: 0.05, thenDragTo: up ? high : low, withVelocity: .slow, thenHoldForDuration: 0.2)
+            sleep(1)
+        }
+    }
+
+    private func waitUntil(_ timeout: TimeInterval = 4, _ condition: () -> Bool) -> Bool {
+        let end = Date().addingTimeInterval(timeout)
+        while Date() < end { if condition() { return true }; usleep(200_000) }
+        return condition()
+    }
+
     /// The inbox holds unsorted things only; filing one under 잡무 takes it out, and undo puts it back.
     func testInboxSorting() {
         journal = Journal(name: isPad ? "ipad-inbox" : "iphone-inbox")
@@ -348,9 +481,151 @@ final class PersonaUsabilityTests: XCTestCase {
         XCTAssertTrue(chores.waitForExistence(timeout: 4))
         shot("i2-분류-메뉴")
         chores.tap()
-        XCTAssertTrue(milk.waitForNonExistence(timeout: 4), "분류했는데 수집함에 남아 있음")
-        app.buttons["되돌리기"].firstMatch.tap()
+        XCTAssertTrue(pickAffiliation("개인"), "영역으로 분류할 때 소속을 묻지 않음")
+        // Undo is offered for a few seconds only, so nothing slow comes before tapping it.
+        let undo = app.buttons["되돌리기"].firstMatch
+        XCTAssertTrue(undo.waitForExistence(timeout: 10), "분류한 뒤 되돌리기가 없음")
+        XCTAssertFalse(milk.exists, "분류했는데 수집함에 남아 있음")
+        undo.tap()
         XCTAssertTrue(milk.waitForExistence(timeout: 4), "되돌렸는데 수집함에 없음")
+    }
+
+    /// Free text is sorted, reviewed and only then saved. The answer is scripted; the rest is real.
+    func testQuickCapture() {
+        journal = Journal(name: isPad ? "ipad-capture" : "iphone-capture")
+        if isPad { XCUIDevice.shared.orientation = .landscapeLeft }
+        app.launchArguments += ["-uitestFreshStore", "YES", "-uitestCapture", "YES", "-capture.draft", ""]
+        app.launch()
+        let open = app.buttons["capture.open"].firstMatch
+        XCTAssertTrue(open.waitForExistence(timeout: 10))
+        shot("q1-등록-버튼")
+        open.tap()
+        let text = app.textViews["capture.text"].firstMatch
+        XCTAssertTrue(text.waitForExistence(timeout: 4))
+        XCTAssertFalse(app.buttons["capture.sort"].firstMatch.isEnabled, "빈 글인데 분류할 수 있음")
+        shot("q2-입력창")
+
+        app.buttons["capture.settings"].firstMatch.tap()
+        XCTAssertTrue(app.textViews["capture.hints"].firstMatch.waitForExistence(timeout: 4))
+        shot("q3-설정")
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(text.waitForExistence(timeout: 4))
+        text.tap()
+        text.typeText("holiday prep, order boxes, inspection tomorrow 3pm")
+        app.buttons["capture.sort"].firstMatch.tap()
+
+        let save = app.buttons["capture.save"].firstMatch
+        XCTAssertTrue(save.waitForExistence(timeout: 8), "확인 화면이 안 뜸")
+        shot("q4-확인-화면")
+        XCTAssertFalse(save.isEnabled, "소속이 없는 보드가 있는데 저장할 수 있음")
+
+        // The question, then the missing affiliation.
+        let monthly = app.buttons["매달 마지막 평일"].firstMatch
+        XCTAssertTrue(monthly.exists)
+        monthly.tap()
+        XCTAssertTrue(monthly.isSelected)
+        XCTAssertTrue(waitUntil { self.app.buttons["capture.schedule.월말정산"].firstMatch.label.contains("마지막 평일") }, "답이 날짜에 반영되지 않음")
+        let affiliation = app.descendants(matching: .any)["capture.affiliation.새 메뉴 가격을 올릴까"].firstMatch
+        if !affiliation.isHittable { app.swipeUp() }
+        affiliation.tap()
+        app.buttons["개인"].firstMatch.tap()
+        XCTAssertTrue(waitUntil { save.isEnabled }, "소속을 골랐는데 저장할 수 없음")
+        shot("q5-답한-뒤")
+        XCTAssertTrue(save.label.contains("5"))
+        save.tap()
+
+        let undo = app.buttons["되돌리기"].firstMatch
+        XCTAssertTrue(undo.waitForExistence(timeout: 6), "저장 뒤 되돌리기가 안 뜸")
+        shot("q6-저장한-뒤")
+        let project = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH '구정 준비'")).firstMatch
+        XCTAssertTrue(project.exists, "새 보드가 사이드바에 없음")
+        undo.tap()
+        XCTAssertTrue(project.waitForNonExistence(timeout: 4), "되돌렸는데 보드가 남음")
+
+        // Without sorting: every line waits in the inbox.
+        open.tap()
+        XCTAssertTrue(text.waitForExistence(timeout: 4))
+        text.tap()
+        text.typeText("milk\neggs")
+        app.buttons["capture.inbox"].firstMatch.tap()
+        XCTAssertTrue(undo.waitForExistence(timeout: 6))
+        XCTAssertTrue(tapSidebar("tray", "수집함"))
+        XCTAssertTrue(app.buttons["milk 분류"].firstMatch.waitForExistence(timeout: 4))
+        XCTAssertTrue(app.buttons["eggs 분류"].firstMatch.exists)
+        shot("q7-수집함")
+    }
+
+    /// No board without an affiliation, and the switch shows one affiliation's boards at a time.
+    func testAffiliations() {
+        journal = Journal(name: isPad ? "ipad-affiliation" : "iphone-affiliation")
+        if isPad { XCUIDevice.shared.orientation = .landscapeLeft }
+        app.launchArguments += ["-uitestFreshStore", "YES", "-panel.open", "NO"]
+        app.launch()
+        let new = app.buttons["새 보드"].firstMatch
+        XCTAssertTrue(new.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["scope.전체"].firstMatch.isSelected, "앱이 전체로 열려야 함")
+
+        // Cancelling makes nothing.
+        new.tap()
+        XCTAssertTrue(app.buttons["affiliation.pick.가게"].firstMatch.waitForExistence(timeout: 4))
+        shot("s1-소속-고르기")
+        app.buttons["취소"].firstMatch.tap()
+        sleep(1)
+        XCTAssertFalse(app.staticTexts["제목 없음"].firstMatch.exists, "취소했는데 보드가 생김")
+
+        XCTAssertTrue(newBoard())
+        XCTAssertTrue(renameOpenBoard("ShopBoard"))
+        showSidebar()
+        let shop = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'ShopBoard' AND NOT identifier BEGINSWITH 'affiliation'"))
+        shot("s2-사이드바-전체")
+
+        // Another affiliation hides it, and is taken for a new board without asking.
+        // Every tap must count, however often it switches.
+        for name in ["개인", "가게", "Studio", "전체", "가게", "개인", "전체", "Studio"] { switchScope(name) }
+        shot("s3-사이드바-Studio")
+        if !isPad { XCTAssertFalse(shop.firstMatch.exists, "다른 소속 보드가 사이드바에 남음") }
+        app.buttons["새 보드"].firstMatch.tap()
+        XCTAssertFalse(app.buttons["affiliation.pick.가게"].firstMatch.waitForExistence(timeout: 2), "보고 있는 소속이 있는데 또 물음")
+        XCTAssertTrue(renameOpenBoard("StudioBoard"))
+        showSidebar()
+        switchScope("전체")
+        XCTAssertTrue(shop.firstMatch.waitForExistence(timeout: 4), "전체에서 보드가 안 보임")
+
+        app.buttons["소속 편집"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["StudioBoard, Studio"].firstMatch.waitForExistence(timeout: 4))
+        XCTAssertTrue(app.buttons["StudioBoard, Studio"].firstMatch.isSelected)
+        XCTAssertTrue(app.buttons["ShopBoard, 가게"].firstMatch.isSelected)
+        shot("s4-소속-편집")
+        app.buttons["affiliation.done"].firstMatch.tap()
+    }
+
+    /// Older boards are listed until they are decided; the calendar keeps other affiliations, faintly.
+    func testAffiliationCalendar() {
+        journal = Journal(name: isPad ? "ipad-affiliation-calendar" : "iphone-affiliation-calendar")
+        if isPad { XCUIDevice.shared.orientation = .landscapeLeft }
+        app.launchArguments += ["-demo", "YES", "-demoDestination", "calendar", "-calendar.mode", "week"]
+        app.launch()
+        XCTAssertTrue(mode("week").waitForExistence(timeout: 10))
+        let faint = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS '다른 소속'"))
+        XCTAssertEqual(faint.count, 0)
+        shot("s5-캘린더-전체")
+        showSidebar()
+        let undecided = app.buttons["affiliation.undecided"].firstMatch
+        XCTAssertTrue(undecided.waitForExistence(timeout: 4))
+        switchScope("Studio")
+        shot("s6-사이드바")
+        XCTAssertTrue(tapSidebar("sidebar.calendar", "캘린더"))
+        XCTAssertTrue(faint.firstMatch.waitForExistence(timeout: 4), "다른 소속 일정이 흐리게 남아 있지 않음")
+        shot("s7-캘린더-Studio")
+        showSidebar()
+        undecided.tap()
+        let chip = app.buttons["읽을 책, 개인"].firstMatch
+        XCTAssertTrue(chip.waitForExistence(timeout: 4))
+        chip.tap()
+        XCTAssertTrue(chip.isSelected)
+        shot("s8-소속-정하기")
+        app.buttons["affiliation.done"].firstMatch.tap()
+        XCTAssertTrue(undecided.waitForNonExistence(timeout: 4))
     }
 
     /// The four views, adding from an empty hour, dragging, and a repeating event's question.
@@ -369,21 +644,38 @@ final class PersonaUsabilityTests: XCTestCase {
         let meeting = entry("팀 회의")
         reveal(meeting)
         XCTAssertTrue(meeting.isHittable, "팀 회의가 시간표에 없음")
-        let from = meeting.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
         let before = meeting.label
-        from.press(forDuration: 1.0, thenDragTo: from.withOffset(CGVector(dx: 0, dy: 130)), withVelocity: .slow, thenHoldForDuration: 0.6)
-        let onlyThis = app.buttons["이 일정만"].firstMatch
-        XCTAssertTrue(onlyThis.waitForExistence(timeout: 5), "반복 일정을 옮겨도 범위를 묻지 않음")
-        shot("c5-반복-범위-질문")
-        onlyThis.tap()
-        let undo = app.buttons["되돌리기"].firstMatch
-        XCTAssertTrue(undo.waitForExistence(timeout: 4), "옮긴 뒤 되돌리기가 없음")
-        sleep(1)
-        XCTAssertNotEqual(entry("팀 회의").label, before, "옮겼는데 시간이 그대로임")
-        shot("c6-옮긴-뒤")
-        undo.tap()
-        sleep(1)
-        XCTAssertEqual(entry("팀 회의").label, before, "되돌렸는데 원래 시간이 아님")
+        // Three times: the system's own drag and drop lost some drops.
+        for round in 1...3 {
+            let from = entry("팀 회의").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
+            from.press(forDuration: 1.0, thenDragTo: from.withOffset(CGVector(dx: 0, dy: 130)), withVelocity: .slow, thenHoldForDuration: 0.6)
+            let onlyThis = app.buttons["이 일정만"].firstMatch
+            XCTAssertTrue(onlyThis.waitForExistence(timeout: 5), "반복 일정을 옮겨도 범위를 묻지 않음 (\(round)번째)")
+            if round == 1 { shot("c5-반복-범위-질문") }
+            onlyThis.tap()
+            let undo = app.buttons["되돌리기"].firstMatch
+            XCTAssertTrue(undo.waitForExistence(timeout: 4), "옮긴 뒤 되돌리기가 없음 (\(round)번째)")
+            sleep(1)
+            XCTAssertNotEqual(entry("팀 회의").label, before, "옮겼는데 시간이 그대로임 (\(round)번째)")
+            if round == 1 { shot("c6-옮긴-뒤") }
+            undo.tap()
+            sleep(1)
+            XCTAssertEqual(entry("팀 회의").label, before, "되돌렸는데 원래 시간이 아님 (\(round)번째)")
+        }
+
+        // The iPad shows the tasks still to plan beside the hours: put one on the afternoon.
+        if isPad {
+            let task = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "태스크, 전구 갈기")).firstMatch
+            XCTAssertTrue(task.waitForExistence(timeout: 4), "계획할 태스크가 옆에 없음")
+            task.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.5))
+                .press(forDuration: 1.0, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7)),
+                       withVelocity: .slow, thenHoldForDuration: 0.6)
+            let undo = app.buttons["되돌리기"].firstMatch
+            XCTAssertTrue(undo.waitForExistence(timeout: 5), "태스크를 시간표에 놓아도 계획되지 않음")
+            shot("c6b-태스크-계획")
+            undo.tap()
+            sleep(1)
+        }
 
         // Tomorrow's empty morning: tap it, choose a board, save.
         app.buttons["다음"].firstMatch.tap()
@@ -530,7 +822,13 @@ final class PersonaUsabilityTests: XCTestCase {
         // Two fingers still zoom, and leave the selected picture where it is on the board.
         let ratio = gap().dy / poster.frame.width
         before = poster.frame
-        poster.pinch(withScale: 1.4, velocity: 1)
+        poster.pinch(withScale: 0.8, velocity: -1)
+        sleep(1)
+        XCTAssertLessThan(poster.frame.width, before.width * 0.95, "선택한 이미지 위에서 축소가 안 됨")
+        XCTAssertEqual(gap().dy / poster.frame.width, ratio, accuracy: 0.04, "두 손가락으로 축소하는데 이미지가 움직임")
+        // On iPad the simulated fingers start a few points apart, so a small scale hardly moves them.
+        before = poster.frame
+        poster.pinch(withScale: isPad ? 4 : 1.4, velocity: isPad ? 4 : 1)
         sleep(1)
         XCTAssertGreaterThan(poster.frame.width, before.width * 1.05, "선택한 이미지 위에서 확대가 안 됨")
         XCTAssertEqual(gap().dy / poster.frame.width, ratio, accuracy: 0.04, "두 손가락으로 확대하는데 이미지가 움직임")
@@ -567,11 +865,15 @@ final class PersonaUsabilityTests: XCTestCase {
         sleep(5)
         // The picker belongs to another process: its elements often report themselves as not
         // hittable, and its ✓ shares the label of the board's "추가" behind it. So tap by place.
-        photo.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-        sleep(2)
-        shot("q1-사진-고르기")
         let confirm = isPad ? CGVector(dx: 0.735, dy: 0.22) : CGVector(dx: 0.925, dy: 0.125)
-        app.coordinate(withNormalizedOffset: confirm).tap()
+        // A picker still loading can miss the first tap, which leaves ✓ off and the picker open.
+        for _ in 0..<2 where !pictures.firstMatch.exists {
+            photo.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            sleep(2)
+            shot("q1-사진-고르기")
+            app.coordinate(withNormalizedOffset: confirm).tap()
+            _ = pictures.firstMatch.waitForExistence(timeout: 15)
+        }
         XCTAssertTrue(pictures.firstMatch.waitForExistence(timeout: 20), "고른 사진이 이미지로 안 올라감")
         sleep(2)
         shot("q2-올린-사진")
@@ -638,9 +940,25 @@ final class PersonaUsabilityTests: XCTestCase {
         if !button.waitForExistence(timeout: 3) || !button.isHittable { showSidebar() }
         guard button.waitForExistence(timeout: 3) else { journal.problem("‘새 보드’ 버튼을 찾을 수 없음"); return false }
         button.tap()
+        guard pickAffiliation("가게") else { return false }
         sleep(2)
         return app.buttons["제목 없음"].firstMatch.waitForExistence(timeout: 3)
             || app.textFields["제목 없음"].firstMatch.exists
+    }
+
+    private func switchScope(_ name: String) {
+        let tab = app.buttons["scope.\(name)"].firstMatch
+        tab.tap()
+        let chosen = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isSelected == true"), object: tab)
+        XCTAssertEqual(XCTWaiter().wait(for: [chosen], timeout: 10), .completed, "‘\(name)’을 눌렀는데 소속이 안 바뀜")
+    }
+
+    /// Every new board asks what it belongs to; one tap answers.
+    private func pickAffiliation(_ name: String) -> Bool {
+        let row = app.buttons["affiliation.pick.\(name)"].firstMatch
+        guard row.waitForExistence(timeout: 4) else { journal.problem("소속을 고르는 화면이 안 뜸"); return false }
+        row.tap()
+        return row.waitForNonExistence(timeout: 4)
     }
 
     private func renameOpenBoard(_ title: String) -> Bool {

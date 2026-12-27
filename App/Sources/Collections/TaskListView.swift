@@ -45,6 +45,7 @@ struct TaskListView: View {
     @AppStorage("tasks.filter") private var filter: TaskDateFilter = .all
     @AppStorage("tasks.hideCompleted") private var hideCompleted = true
     @AppStorage("tasks.includeArchives") private var includeArchives = false
+    @AffiliationLens private var lens
     @State private var byBoard = false
     @State private var selection: UUID?
     @State private var quickText = ""
@@ -71,6 +72,10 @@ struct TaskListView: View {
                     .listRowSeparator(.hidden)
                     .listRowBackground(Color.clear)
             }
+            HiddenOverdueNote(boards: boards)
+                .listRowInsets(rowInsets)
+                .listRowSeparator(.hidden)
+                .listRowBackground(Color.clear)
             if byBoard {
                 boardSections(rows)
             } else {
@@ -168,8 +173,11 @@ struct TaskListView: View {
                     summary
                 }
             }
-            TaskGroupingPicker(byBoard: $byBoard)
-                .frame(maxWidth: 240, alignment: .leading)
+            HStack(spacing: metrics.spacing.m) {
+                TaskGroupingPicker(byBoard: $byBoard)
+                    .frame(maxWidth: 240, alignment: .leading)
+                AffiliationMenu()
+            }
             TaskPeriodPicker(filter: $filter)
             .frame(maxWidth: 480, alignment: .leading)
         }
@@ -184,7 +192,7 @@ struct TaskListView: View {
     private var summary: some View {
         let now = Date()
         let open = boards.filter { board in
-            board.role == .task && !board.isCompleted
+            board.role == .task && !board.isCompleted && lens.shows(board)
                 && (includeArchives || board.category?.isHiddenByDefault != true)
         }
         let overdue = open.filter { TaskQuery.isOverdue($0, now: now) }.count
@@ -246,7 +254,7 @@ struct TaskListView: View {
     private func dateSections(now: Date) -> [DayGroup] {
         let calendar = Calendar.current
         let matches = boards.filter {
-            $0.role == .task && query.matches($0, category: $0.category, now: now)
+            $0.role == .task && query.matches($0, category: $0.category, now: now) && lens.shows($0)
         }
         let groups = Dictionary(grouping: matches) { task in
             task.dueDate.map { calendar.startOfDay(for: $0) }
@@ -277,7 +285,7 @@ struct TaskListView: View {
         var rows: [Row] = []
         for category in BoardCategory.allCases {
             let roots = boards.filter { $0.parent == nil && $0.rootCategory == category }
-            let entries = TreeFilter.prune(roots) { $0.role == .task && query.matches($0, category: category, now: now) }
+            let entries = TreeFilter.prune(roots) { $0.role == .task && query.matches($0, category: category, now: now) && lens.shows($0) }
             func walk(_ entry: TreeEntry<Board>, _ depth: Int) {
                 rows.append(Row(board: entry.node, depth: depth, category: category))
                 entry.children.forEach { walk($0, depth + 1) }
@@ -366,6 +374,7 @@ struct TaskListView: View {
     private func menu(_ task: Board) -> some View {
         Button("보드 열기", systemImage: "arrow.up.forward.square") { actions.select(task.id) }
         Button("이동…", systemImage: "folder") { actions.move(task) }
+        Button("소속…", systemImage: "building.2") { actions.changeAffiliation(task) }
         Divider()
         Button("삭제", systemImage: "trash", role: .destructive) { actions.delete(task) }
     }
@@ -412,6 +421,7 @@ struct TaskListView: View {
         let task: Board
         do { task = try store.createFromCollection(title: title, role: .task) }
         catch { creationError = error.localizedDescription; return }
+        store.setAffiliations(lens.scope.map { [$0] }, for: task)
         let cal = Calendar.current
         switch filter {
         case .today, .overdue: task.dueDate = cal.startOfDay(for: .now)

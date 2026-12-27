@@ -36,32 +36,34 @@ public enum DailyDigestPlanner {
     /// Lines listed before the rest becomes "외 N개".
     static let maxLines = 8
 
-    /// - Parameter time: formats a time of day for the text ("오전 10:00").
-    public static func plan(
-        _ items: [some ReminderAttributes], external: [DigestEvent] = [],
+    /// - Parameters:
+    ///   - mark: a short note after an item's title, such as the business it belongs to.
+    ///   - time: formats a time of day for the text ("오전 10:00").
+    public static func plan<Item: ReminderAttributes>(
+        _ items: [Item], external: [DigestEvent] = [],
         now: Date = Date(), calendar: Calendar = .current, days: Int = daysAhead,
-        time: (Date) -> String
+        mark: (Item) -> String? = { _ in nil }, time: (Date) -> String
     ) -> [DailyDigest] {
         let tasks = items.filter { $0.role == .task && !$0.isCompleted && $0.dueDate != nil }
         let today = calendar.startOfDay(for: now)
         let window = DateInterval(start: today, end: calendar.date(byAdding: .day, value: days + 1, to: today) ?? today)
         let events = external + items.flatMap { item in
             Occurrences.of(item, overlapping: window, calendar: calendar).map {
-                DigestEvent(title: item.title, start: $0.start, end: $0.end, isAllDay: item.isAllDay)
+                DigestEvent(title: marked(item, mark), start: $0.start, end: $0.end, isAllDay: item.isAllDay)
             }
         }
         return (0...days).compactMap { offset -> DailyDigest? in
             guard let day = calendar.date(byAdding: .day, value: offset, to: today),
                   let fire = calendar.date(bySettingHour: hour, minute: 0, second: 0, of: day), fire > now
             else { return nil }
-            return digest(day: day, fire: fire, tasks: tasks, events: events, calendar: calendar, time: time)
+            return digest(day: day, fire: fire, tasks: tasks, events: events, calendar: calendar, mark: mark, time: time)
         }
         .prefix(days).map { $0 }
     }
 
-    private static func digest(
-        day: Date, fire: Date, tasks: [some ReminderAttributes], events: [DigestEvent],
-        calendar: Calendar, time: (Date) -> String
+    private static func digest<Item: ReminderAttributes>(
+        day: Date, fire: Date, tasks: [Item], events: [DigestEvent],
+        calendar: Calendar, mark: (Item) -> String?, time: (Date) -> String
     ) -> DailyDigest? {
         guard let dayEnd = calendar.date(byAdding: .day, value: 1, to: day) else { return nil }
 
@@ -79,7 +81,7 @@ public enum DailyDigestPlanner {
         }
         lines += dueToday.map { task in
             let when = task.hasDueTime ? task.dueDate.map { time($0) + " " } ?? "" : ""
-            return "○ \(when)\(named(task.title))"
+            return "○ \(when)\(marked(task, mark))"
         }
         if lines.count > maxLines {
             lines = Array(lines.prefix(maxLines - 1)) + ["외 \(lines.count - maxLines + 1)개"]
@@ -97,6 +99,10 @@ public enum DailyDigestPlanner {
             title: counts.isEmpty ? "오늘은 예정된 일정과 태스크가 없어요" : "오늘 " + counts.joined(separator: ", "),
             body: lines.joined(separator: "\n")
         )
+    }
+
+    private static func marked<Item: ReminderAttributes>(_ item: Item, _ mark: (Item) -> String?) -> String {
+        named(item.title) + (mark(item).map { " · \($0)" } ?? "")
     }
 
     private static func named(_ title: String) -> String { title.isEmpty ? "제목 없음" : title }

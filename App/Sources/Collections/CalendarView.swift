@@ -24,6 +24,7 @@ struct CalendarView: View {
     /// Raw values of the areas switched off, comma separated.
     @AppStorage("calendar.hiddenCategories") private var hiddenCategories = ""
 
+    @AffiliationLens private var lens
     @State private var external = ExternalCalendar()
     @State private var selectedDay = Calendar.current.startOfDay(for: .now)
     @State private var selection: Selection?
@@ -56,6 +57,8 @@ struct CalendarView: View {
         let id = UUID()
         let entry: CalendarEntry
         let change: Change
+        /// Where it was dropped, in the window.
+        var place: CGPoint? = nil
         var deletes: Bool { if case .delete = change { true } else { false } }
     }
 
@@ -107,6 +110,7 @@ struct CalendarView: View {
         .toolbar { toolbar }
         .background { modeShortcuts }
         .overlay(alignment: .bottom) { undoBar }
+        .calendarCarried(drag)
         .sheet(isPresented: Binding(get: { !showsSide && selectedBoard != nil }, set: { if !$0 { selection = nil } })) {
             ScrollView { detail.padding(metrics.margin) }
                 .background(Palette.surface)
@@ -117,18 +121,7 @@ struct CalendarView: View {
                 finish("‘\(task.displayTitle)’ 계획했어요", store.reschedule(task, due: due, timed: timed))
             }
         }
-        .confirmationDialog(asking?.deletes == true ? "반복 일정 삭제" : "반복 일정 변경",
-                            isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }),
-                            titleVisibility: .visible, presenting: asking) { question in
-            Button("이 일정만", role: question.deletes ? .destructive : nil) { answer(question, .this) }
-            if question.entry.slot > (question.entry.board?.startDate ?? .distantFuture) {
-                Button("이 일정과 이후 모두", role: question.deletes ? .destructive : nil) { answer(question, .following) }
-            }
-            Button("전체 반복 일정", role: question.deletes ? .destructive : nil) { answer(question, .all) }
-            Button("취소", role: .cancel) {}
-        } message: { question in
-            Text("‘\(question.entry.displayTitle)’ · \(question.entry.start.formatted(.dateTime.month().day().weekday(.abbreviated)))")
-        }
+        .overlay { question }
         .onChange(of: scenePhase) { _, phase in if phase == .active { external.refresh() } }
         .task(id: showExternal) {
             if showExternal && external.access == .unknown { await external.requestAccess() }
@@ -138,6 +131,30 @@ struct CalendarView: View {
         .alert("완료하지 못했어요", isPresented: Binding(get: { importError != nil }, set: { if !$0 { importError = nil } })) {
             Button("확인", role: .cancel) {}
         } message: { Text(importError ?? "") }
+    }
+
+    /// Asks which occurrences a change is for. The question points at where the item
+    /// was dropped, so it hangs on a spot there.
+    private var question: some View {
+        GeometryReader { proxy in
+            let frame = proxy.frame(in: .global)
+            let place = asking?.place.map { CGPoint(x: $0.x - frame.minX, y: $0.y - frame.minY) }
+            Color.clear
+                .frame(width: 1, height: 1)
+                .confirmationDialog(asking?.deletes == true ? "반복 일정 삭제" : "반복 일정 변경",
+                                    isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }),
+                                    titleVisibility: .visible, presenting: asking) { question in
+                    Button("이 일정만", role: question.deletes ? .destructive : nil) { answer(question, .this) }
+                    if question.entry.slot > (question.entry.board?.startDate ?? .distantFuture) {
+                        Button("이 일정과 이후 모두", role: question.deletes ? .destructive : nil) { answer(question, .following) }
+                    }
+                    Button("전체 반복 일정", role: question.deletes ? .destructive : nil) { answer(question, .all) }
+                    Button("취소", role: .cancel) {}
+                } message: { question in
+                    Text("‘\(question.entry.displayTitle)’ · \(question.entry.start.formatted(.dateTime.month().day().weekday(.abbreviated)))")
+                }
+                .position(place ?? CGPoint(x: frame.width / 2, y: frame.height / 2))
+        }
     }
 
     @ViewBuilder
@@ -285,6 +302,7 @@ struct CalendarView: View {
                 .keyboardShortcut(.rightArrow, modifiers: .command)
                 .help("다음 (⌘→)")
             Menu {
+                if !lens.all.isEmpty { AffiliationOptions(lens: lens) }
                 Section("영역") {
                     ForEach(BoardCategory.allCases.filter { !$0.isHiddenByDefault }) { category in
                         Toggle(category.displayName, isOn: Binding(get: { !hidden.contains(category.rawValue) }, set: { show in
@@ -306,6 +324,7 @@ struct CalendarView: View {
                 }
                 Button("기본 보기로 복원") {
                     hiddenCategories = ""
+                    AffiliationScope.shared.current = nil
                     showTasks = true; showCompleted = true; showHolidays = true
                     includeArchives = false; showExternal = false
                 }
@@ -331,7 +350,7 @@ struct CalendarView: View {
 
     private var hidden: Set<String> { Set(hiddenCategories.split(separator: ",").map(String.init)) }
     private var isFiltered: Bool {
-        !hidden.isEmpty || !showTasks || !showCompleted || !showHolidays || includeArchives || showExternal
+        lens.scope != nil || !hidden.isEmpty || !showTasks || !showCompleted || !showHolidays || includeArchives || showExternal
     }
 
     // MARK: The selected day
@@ -477,7 +496,9 @@ struct CalendarView: View {
     private func add(_ board: Board, to destination: BoardStore.Destination) -> Bool {
         do {
             switch destination {
-            case .category(let category): try store.add(board, in: category)
+            case .category(let category):
+                if board.ownAffiliations == nil { board.ownAffiliations = lens.scope.map { [$0] } }
+                try store.add(board, in: category)
             case .board(let parent): store.add(board, to: parent)
             }
             guard SaveStatus.shared.flush(store) else { return false }
@@ -525,7 +546,7 @@ struct CalendarView: View {
     private func change(_ entry: CalendarEntry, to span: DateInterval, allDay: Bool) {
         guard let board = entry.board, span.start != entry.start || span.end != entry.end || allDay != entry.allDay else { return }
         if entry.repeats {
-            asking = Question(entry: entry, change: .move(span, allDay: allDay))
+            asking = Question(entry: entry, change: .move(span, allDay: allDay), place: drag.takeLanding())
         } else {
             move(board, entry, span, allDay, .all)
         }
@@ -643,7 +664,7 @@ struct CalendarView: View {
     private var pageSwipe: some Gesture {
         DragGesture(minimumDistance: 32).onEnded { value in
             // Not while something is being dragged to another time.
-            guard drag.target == nil else { return }
+            guard !drag.isBusy else { return }
             let delta = value.translation
             guard abs(delta.width) > 60, abs(delta.width) > 2 * abs(delta.height) else { return }
             shift(delta.width < 0 ? 1 : -1)
@@ -692,9 +713,13 @@ struct CalendarView: View {
         for board in schedule where isShown(board) {
             switch board.role {
             case .event:
-                result += Occurrences.of(board, overlapping: interval, calendar: calendar).map { .event(board, $0) }
+                result += Occurrences.of(board, overlapping: interval, calendar: calendar).map {
+                    var entry = CalendarEntry.event(board, $0)
+                    entry.faded = !lens.shows(board)
+                    return entry
+                }
             case .task:
-                guard showTasks, showCompleted || !board.isCompleted, let due = board.dueDate else { continue }
+                guard showTasks, lens.shows(board), showCompleted || !board.isCompleted, let due = board.dueDate else { continue }
                 if due >= interval.start, due < interval.end { result.append(.task(board, due: due, projected: false)) }
                 result += Occurrences.upcoming(of: board, in: interval, calendar: calendar).map { .task(board, due: $0, projected: true) }
             case .board:
@@ -710,13 +735,13 @@ struct CalendarView: View {
 
     private var overdueTasks: [Board] {
         guard showTasks else { return [] }
-        return schedule.filter { TaskQuery.isOverdue($0) && isShown($0) }
+        return schedule.filter { TaskQuery.isOverdue($0) && isShown($0) && lens.shows($0) }
             .sorted { ($0.dueDate ?? .distantPast) < ($1.dueDate ?? .distantPast) }
     }
 
     private var undatedTasks: [Board] {
         guard showTasks else { return [] }
-        return schedule.filter { $0.role == .task && !$0.isCompleted && $0.dueDate == nil && isShown($0) }
+        return schedule.filter { $0.role == .task && !$0.isCompleted && $0.dueDate == nil && isShown($0) && lens.shows($0) }
             .sorted { $0.createdAt > $1.createdAt }
     }
 
@@ -730,6 +755,7 @@ struct CalendarView: View {
             }
             let board = try store.createEvent(title: event.title, start: event.start, end: event.end,
                                               allDay: event.isAllDay, externalID: event.id)
+            store.setAffiliations(lens.scope.map { [$0] }, for: board)
             SaveStatus.shared.flush(store)
             actions.select(board.id)
         }
