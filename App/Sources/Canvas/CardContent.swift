@@ -110,18 +110,13 @@ private struct StickyContent: View {
     @Bindable var item: CanvasItem
     let isEditing: Bool
     @Environment(\.canvasScale) private var s
-    @FocusState private var focused: Bool
 
     var body: some View {
         let ink = StickyColor.displayText(forHex: item.colorHex)
         CardSurface(fill: StickyColor.displayFill(forHex: item.colorHex), border: .borderless, radius: 2) {
             Group {
                 if isEditing {
-                    TextField("", text: $item.text, axis: .vertical)
-                        .textFieldStyle(.plain)
-                        .tint(Palette.accent)
-                        .focused($focused)
-                        .onAppear { focused = true }
+                    CardTextEditor(text: $item.text)
                 } else if item.text.isEmpty {
                     Text("두 번 눌러 쓰기").foregroundStyle(ink.opacity(0.35))
                 } else {
@@ -147,16 +142,11 @@ private struct TextContent: View {
     @Bindable var item: CanvasItem
     let isEditing: Bool
     @Environment(\.canvasScale) private var s
-    @FocusState private var focused: Bool
 
     var body: some View {
         Group {
             if isEditing {
-                TextField("텍스트", text: $item.text, axis: .vertical)
-                    .textFieldStyle(.plain)
-                    .tint(Palette.accent)
-                    .focused($focused)
-                    .onAppear { focused = true }
+                CardTextEditor(text: $item.text, placeholder: "텍스트")
                     .foregroundStyle(Palette.ink)
             } else {
                 Text(item.text.isEmpty ? "텍스트" : item.text)
