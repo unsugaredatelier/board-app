@@ -6,7 +6,7 @@
 
 | 경로 | 내용 |
 |---|---|
-| `Packages/BoardCore` | 순수 Swift 규칙: 카테고리, 보드 트리, 반복 규칙, `[[링크]]`, 필터, 패널, 그래프 연결선. 리눅스에서도 테스트됨 |
+| `Packages/BoardCore` | 순수 Swift 규칙: 카테고리, 보드 트리, 반복 규칙, `[[링크]]`, 필터, 패널, 그래프 연결선과 배치. 리눅스에서도 테스트됨 |
 | `Packages/BoardData` | SwiftData 모델(`Board`, `CanvasItem`), `BoardStore`(모든 쓰기), CloudKit 설정, 동기화 상태 |
 | `App/` | SwiftUI 앱 (iPhone · iPad · Mac 한 타깃) |
 | `project.yml` | XcodeGen 설정. `.xcodeproj`는 커밋하지 않음 |
