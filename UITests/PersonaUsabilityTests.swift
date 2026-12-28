@@ -996,7 +996,7 @@ final class PersonaUsabilityTests: XCTestCase {
         journal = Journal(name: isPad ? "ipad-longdoc" : "iphone-longdoc")
         if isPad { XCUIDevice.shared.orientation = .landscapeLeft }
         app.launchArguments += ["-demo", "YES", "-demoBoard", "긴 문서", "-demoLongDoc", "380",
-                                "-panel.open", isPad ? "YES" : "NO", "-pen.palette.shown", "NO", "-document.mode", "split"]
+                                "-panel.open", isPad ? "YES" : "NO", "-pen.palette.shown", "NO"]
         app.launch()
         let doc = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH '문서, 답을 정하는'")).firstMatch
         XCTAssertTrue(doc.waitForExistence(timeout: 30), "문서 카드가 보드에 안 보임")
@@ -1023,7 +1023,7 @@ final class PersonaUsabilityTests: XCTestCase {
         sleep(1)
         shot("longdoc-3-열기")
         app.buttons["읽기"].firstMatch.tap()
-        sleep(1)
+        XCTAssertTrue(app.textViews.firstMatch.waitForNonExistence(timeout: 10), "읽기로 바꿔도 편집 칸이 남아 있음")
         app.swipeUp()
         sleep(1)
         shot("longdoc-4-읽기")
