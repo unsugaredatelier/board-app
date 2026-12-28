@@ -82,7 +82,7 @@ shoot() { # name appearance [launch args...]
   local name=$1 look=$2; shift 2
   osascript -e "tell application \"System Events\" to tell appearance preferences to set dark mode to $([ "$look" = dark ] && echo true || echo false)" || true
   "$APP/Contents/MacOS/BoardApp" -demo YES -demoBoard "이사 준비" -ApplePersistenceIgnoreState YES \
-    -panel.open YES -AppleLanguages "(ko)" -AppleLocale ko_KR "$@" >/dev/null 2>&1 &
+    -panel.open YES -AppleLanguages "(ko)" -AppleLocale ko_KR "$@" >"build/$name.log" 2>&1 &
   local pid=$!
   sleep 8
   osascript -e 'tell application "System Events" to set frontmost of (first process whose unix id is '"$pid"') to true' || true
@@ -92,6 +92,22 @@ shoot() { # name appearance [launch args...]
   fi
   # The runner's display is smaller than the window: capture the window itself, not the screen.
   screencapture -x -o -l "$(./build/window-id "$pid")" "$OUT/$name.png" || screencapture -x "$OUT/$name.png"
+  if ! kill -0 "$pid" 2>/dev/null; then
+    # The app died: say why, here in the log.
+    echo "::warning::BoardApp quit during $name"
+    grep -v "Graph state revived\|Simulation st\|^deinit" "build/$name.log" | tail -30
+    sleep 5
+    local report
+    report=$(ls -t ~/Library/Logs/DiagnosticReports/BoardApp* 2>/dev/null | head -1)
+    [ -n "$report" ] && python3 - "$report" <<'PY'
+import json, sys
+crash = json.loads(open(sys.argv[1]).read().split("\n", 1)[1])
+print(crash.get("exception"), crash.get("termination"), crash.get("asi"))
+images = crash["usedImages"]
+for frame in crash["threads"][crash["faultingThread"]]["frames"][:45]:
+    print(images[frame["imageIndex"]].get("name"), frame.get("symbol"), frame.get("sourceFile", ""), frame.get("sourceLine", ""))
+PY
+  fi
   kill "$pid" 2>/dev/null || true
   wait "$pid" 2>/dev/null || true
   echo "saved $name"
