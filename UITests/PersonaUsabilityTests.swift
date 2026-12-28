@@ -348,8 +348,8 @@ final class PersonaUsabilityTests: XCTestCase {
         // The only board sits in the middle of the graph, somewhere below the legend.
         let window = app.windows.firstMatch
         let open = app.buttons["열기"].firstMatch
-        let title = app.staticTexts.matching(identifier: "그래프").allElementsBoundByIndex.map { $0.frame.minX }.max() ?? 0
-        let middle = isPad ? (title + window.frame.maxX) / 2 : window.frame.midX
+        // On iPad the sidebar takes the left quarter.
+        let middle = window.frame.width * (isPad ? 0.62 : 0.5)
         func at(_ x: CGFloat, _ y: CGFloat) -> XCUICoordinate {
             window.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: y))
         }
