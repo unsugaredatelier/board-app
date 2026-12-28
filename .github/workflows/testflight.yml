@@ -160,6 +160,41 @@ jobs:
             "${EXPORT_FLAGS[@]}" \
             -authenticationKeyPath "$RUNNER_TEMP/keys/AuthKey.p8" \
             -authenticationKeyID "$KEY_ID" -authenticationKeyIssuerID "$ISSUER"
+      # Without the production push entitlement iCloud can't tell an open app about changes from
+      # other devices, and sync looks slow instead of broken. Only in build checks (upload = off).
+      - name: Check the signed app's iCloud and push entitlements
+        if: steps.gate.outputs.run == 'yes' && !inputs.upload
+        env:
+          TEAM: ${{ secrets.APPLE_TEAM_ID }}
+          KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ISSUER: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          buddy=/usr/libexec/PlistBuddy
+          "$buddy" -c "Add :teamID string $TEAM" ci/ExportOptions.plist
+          "$buddy" -c "Set :destination export" ci/ExportOptions.plist
+          EXPORT_FLAGS=()
+          if [ "${{ matrix.platform }}" = macos ]; then EXPORT_FLAGS=(-allowProvisioningUpdates); fi
+          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/BoardApp.xcarchive" \
+            -exportOptionsPlist ci/ExportOptions.plist -exportPath "$RUNNER_TEMP/export" \
+            "${EXPORT_FLAGS[@]}" \
+            -authenticationKeyPath "$RUNNER_TEMP/keys/AuthKey.p8" \
+            -authenticationKeyID "$KEY_ID" -authenticationKeyIssuerID "$ISSUER"
+          cd "$RUNNER_TEMP/export"
+          if [ "${{ matrix.platform }}" = ios ]; then
+            unzip -q ./*.ipa -d app
+            KEY=aps-environment
+          else
+            pkgutil --expand-full ./*.pkg app
+            KEY=com.apple.developer.aps-environment
+          fi
+          APP=$(find app -name '*.app' -type d | head -1)
+          codesign -d --entitlements - --xml "$APP" > entitlements.plist
+          for key in "$KEY" com.apple.developer.icloud-container-environment; do
+            value=$("$buddy" -c "Print :$key" entitlements.plist 2>/dev/null || echo missing)
+            echo "$key = $value"
+            if [[ "$value" != [Pp]roduction ]]; then echo "::error::$key is $value"; bad=1; fi
+          done
+          exit "${bad:-0}"
       - name: Remove API key
         if: always()
         run: |

@@ -1,5 +1,6 @@
 import Foundation
 import CoreData
+import SwiftData
 import Observation
 import os
 
@@ -22,6 +23,13 @@ public final class SyncMonitor {
     /// Goes up each time changes from other devices finished arriving. The app repairs the tree then.
     public private(set) var importCount = 0
 
+    /// Edits saved here that iCloud hasn't confirmed yet.
+    public var hasUnsentChanges: Bool { lastSave > sentThrough }
+    @ObservationIgnored private var lastSave = Date.distantPast
+    /// Start of the latest successful upload: everything saved before it has been sent.
+    @ObservationIgnored private var sentThrough = Date.distantPast
+    @ObservationIgnored private var saveObserver: NSObjectProtocol?
+
     /// The latest problem of each kind of event. A successful import must not hide a failing
     /// export, so each kind keeps its own until that same kind succeeds.
     @ObservationIgnored private var issues: [NSPersistentCloudKitContainer.EventType: SyncIssue] = [:]
@@ -38,14 +46,20 @@ public final class SyncMonitor {
                     as? NSPersistentCloudKitContainer.Event else { return }
             let type = event.type
             let issue = event.error.map { SyncIssue($0) }
+            let started = event.startDate
             let ended = event.endDate
             MainActor.assumeIsolated {
-                self?.handle(type: type, issue: issue, ended: ended)
+                self?.handle(type: type, issue: issue, started: started, ended: ended)
             }
+        }
+        saveObserver = NotificationCenter.default.addObserver(
+            forName: ModelContext.didSave, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.noteSave() }
         }
     }
 
-    func handle(type: NSPersistentCloudKitContainer.EventType, issue: SyncIssue?, ended: Date?) {
+    func handle(type: NSPersistentCloudKitContainer.EventType, issue: SyncIssue?, started: Date = Date(), ended: Date?) {
         let name = Self.name(of: type)
         if let issue {
             log.error("\(name, privacy: .public) failed: \(issue.detail, privacy: .public)")
@@ -53,6 +67,7 @@ public final class SyncMonitor {
         } else if let ended {
             issues[type] = nil
             if type == .import { importCount += 1 }
+            if type == .export { sentThrough = max(sentThrough, started) }
             state = .succeeded(name, ended)
         } else {
             state = .syncing(name)
@@ -67,6 +82,8 @@ public final class SyncMonitor {
             state = .idle
         }
     }
+
+    func noteSave(at date: Date = Date()) { lastSave = date }
 
     /// The current problem, if any, for the details sheet.
     public var issue: SyncIssue? {

@@ -52,6 +52,7 @@ struct BoardApp: App {
             .frame(minWidth: 900, minHeight: 600)
             #endif
             .task { repairTree() }
+            .task { PromptSync.shared.start(container) }
             #if DEBUG
             .task { if DemoData.ringsDigest { await ReminderScheduler.shared.requestAuthorizationIfNeeded() } }
             #endif
@@ -67,6 +68,8 @@ struct BoardApp: App {
         .onChange(of: scenePhase) { _, phase in
             // Leaving the app: write everything now; iOS may end the process without warning.
             if phase != .active { SaveStatus.shared.flush(BoardStore(context: container.mainContext)) }
+            if phase == .active { PromptSync.shared.start(container) }
+            if phase == .background { PromptSync.shared.finishInBackground(sync) }
             if phase == .background { AffiliationScope.shared.appLeft() }
             if phase == .active { AffiliationScope.shared.appReturned() }
             if phase == .active { ReminderScheduler.shared.appBecameActive() }
