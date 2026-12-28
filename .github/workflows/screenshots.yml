@@ -68,6 +68,7 @@ jobs:
       - run: ci/generate-project.sh
       - run: scripts/screenshots-mac.sh
       - name: Publish to the ui-shots-mac branch
+        if: ${{ !cancelled() }}
         run: |
           SHA=$(git rev-parse --short HEAD)
           cd screenshots-mac

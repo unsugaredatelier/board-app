@@ -42,7 +42,7 @@ func find(_ title: String) -> CGRect? {
     var hits: [CGRect] = []
     func walk(_ e: AXUIElement, _ depth: Int) {
         if depth > 40 { return }
-        if [kAXValueAttribute, kAXTitleAttribute, kAXDescriptionAttribute].contains(where: { value(e, $0) as? String == title }) { hits.append(frame(e)) }
+        if [kAXValueAttribute, kAXTitleAttribute, kAXDescriptionAttribute].contains(where: { value(e, $0) as? String == title || (value(e, $0) as? String)?.hasPrefix(title + ",") == true }) { hits.append(frame(e)) }
         for child in value(e, kAXChildrenAttribute) as? [AXUIElement] ?? [] { walk(child, depth + 1) }
     }
     walk(app, 0)
@@ -78,6 +78,66 @@ exit(ok ? 0 : 1)
 SWIFT
 swiftc -o build/drag-board build/drag-board.swift
 
+# Clicks sidebar boards with the real mouse, then presses the down arrow, and checks which board opened.
+cat > build/click-boards.swift <<'SWIFT'
+import AppKit
+import ApplicationServices
+let app = AXUIElementCreateApplication(pid_t(CommandLine.arguments[1])!)
+func value(_ e: AXUIElement, _ name: String) -> CFTypeRef? {
+    var v: CFTypeRef?
+    return AXUIElementCopyAttributeValue(e, name as CFString, &v) == .success ? v : nil
+}
+func frame(_ e: AXUIElement) -> CGRect {
+    var p = CGPoint.zero, s = CGSize.zero
+    if let v = value(e, kAXPositionAttribute) { AXValueGetValue(v as! AXValue, .cgPoint, &p) }
+    if let v = value(e, kAXSizeAttribute) { AXValueGetValue(v as! AXValue, .cgSize, &s) }
+    return CGRect(origin: p, size: s)
+}
+/// The leftmost text with this title: the sidebar's.
+func find(_ title: String) -> CGRect? {
+    var hits: [CGRect] = []
+    func walk(_ e: AXUIElement, _ depth: Int) {
+        if depth > 40 { return }
+        if [kAXValueAttribute, kAXTitleAttribute, kAXDescriptionAttribute].contains(where: { value(e, $0) as? String == title || (value(e, $0) as? String)?.hasPrefix(title + ",") == true }) { hits.append(frame(e)) }
+        for child in value(e, kAXChildrenAttribute) as? [AXUIElement] ?? [] { walk(child, depth + 1) }
+    }
+    walk(app, 0)
+    return hits.filter { $0.width > 0 }.min { $0.minX < $1.minX }
+}
+func mouse(_ type: CGEventType, _ p: CGPoint) {
+    CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: p, mouseButton: .left)?.post(tap: .cghidEventTap)
+    usleep(30_000)
+}
+func windowTitle() -> String {
+    (value(app, kAXWindowsAttribute) as? [AXUIElement] ?? []).compactMap { value($0, kAXTitleAttribute) as? String }.joined(separator: "|")
+}
+/// Waits up to 3 s for the window to show this title.
+func shows(_ title: String) -> Bool {
+    for _ in 0..<30 { if windowTitle().hasPrefix(title) { return true }; usleep(100_000) }
+    return false
+}
+var failed = false
+func check(_ what: String, _ title: String) {
+    let ok = shows(title)
+    if !ok { failed = true }
+    print(ok ? "ok    " : "FAILED", what, "->", windowTitle())
+}
+// (board, how far right of the title's left edge)
+for (title, x) in [("돈 관리", 14.0), ("건강", 14), ("이사 준비", 120), ("돈 관리", 120), ("브랜드 리뉴얼", 14)] {
+    guard let row = find(title) else { print("FAILED \(title) not found"); failed = true; continue }
+    let p = CGPoint(x: row.minX + x, y: row.midY)
+    mouse(.mouseMoved, CGPoint(x: p.x + 3, y: p.y)); mouse(.mouseMoved, p); usleep(200_000)
+    mouse(.leftMouseDown, p); usleep(90_000); mouse(.leftMouseUp, p)
+    check("click \(title) +\(Int(x))", title)
+    usleep(600_000) // or two clicks count as a double click
+}
+for down in [true, false] { CGEvent(keyboardEventSource: nil, virtualKey: 125, keyDown: down)?.post(tap: .cghidEventTap) }
+check("down arrow from 브랜드 리뉴얼", "건강")
+print(failed ? "click FAILED" : "click OK")
+exit(failed ? 1 : 0)
+SWIFT
+swiftc -o build/click-boards build/click-boards.swift
+
 shoot() { # name appearance [launch args...]
   local name=$1 look=$2; shift 2
   osascript -e "tell application \"System Events\" to tell appearance preferences to set dark mode to $([ "$look" = dark ] && echo true || echo false)" || true
@@ -89,6 +149,9 @@ shoot() { # name appearance [launch args...]
   sleep 1
   if [ -n "${DRAG:-}" ]; then
     ./build/drag-board "$pid" "${DRAG%%>*}" "${DRAG##*>}" "$OUT/$name-while-dragging.png" 2>&1 | tee "$OUT/$name.txt" || true
+  fi
+  if [ -n "${CLICK:-}" ]; then
+    ./build/click-boards "$pid" 2>&1 | tee "$OUT/$name.txt" || CLICKS_FAILED=1
   fi
   # The runner's display is smaller than the window: capture the window itself, not the screen.
   screencapture -x -o -l "$(./build/window-id "$pid")" "$OUT/$name.png" || screencapture -x "$OUT/$name.png"
@@ -110,5 +173,9 @@ shoot mac-10-calendar-day-dark dark -demoDestination calendar -calendar.mode day
 shoot mac-11-calendar-list light -demoDestination calendar -calendar.mode list
 shoot mac-12-add-task-light light -panel.tab tasks -demoAdd YES
 shoot mac-13-add-event-dark dark -panel.tab events -demoAdd YES
-DRAG="디자인 레퍼런스>읽을 책" shoot mac-14-sidebar-order dark -demoDestination inbox
+# Both boards must be on screen: the newest runners have a small display.
+DRAG="돈 관리>건강" shoot mac-14-sidebar-order dark -demoDestination inbox
+# Intel runners have no Metal device, and opening a board crashes there.
+[ "$(uname -m)" != arm64 ] || CLICK=1 shoot mac-15-sidebar-click light -demoDestination inbox
 ls -la "$OUT"
+[ -z "${CLICKS_FAILED:-}" ] || { echo "::error::A sidebar click did not open its board"; exit 1; }

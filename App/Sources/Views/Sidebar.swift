@@ -27,6 +27,9 @@ struct Sidebar: View {
     @State private var ordering = false
     @AffiliationLens private var lens
     @State private var now = Date.now
+    #if os(macOS)
+    @FocusState private var focused: Bool
+    #endif
 
     private var unsortedCount: Int { inbox.filter(\.isUnsorted).count }
 
@@ -38,6 +41,13 @@ struct Sidebar: View {
 
     private var overdueCount: Int {
         openTasks.filter { lens.shows($0) && TaskQuery.isOverdue($0, now: now) && $0.category != .archives }.count
+    }
+
+    private func open(_ board: Board) {
+        selection = .board(board.id)
+        #if os(macOS)
+        focused = true // the arrow keys go on from here
+        #endif
     }
 
     var body: some View {
@@ -101,7 +111,7 @@ struct Sidebar: View {
                         }
                     } else {
                         ForEach(roots) { board in
-                            SidebarNode(board: board, siblings: roots, selection: selection, expanded: $expanded, actions: actions, drag: drag, lens: lens, names: names)
+                            SidebarNode(board: board, siblings: roots, selection: selection, open: open, expanded: $expanded, actions: actions, drag: drag, lens: lens, names: names)
                         }
                     }
                 } header: {
@@ -124,6 +134,7 @@ struct Sidebar: View {
         .onChange(of: selection) { ordering = false }
         #endif
         #if os(macOS)
+        .focused($focused)
         .background(PlainTableSelection(selection: selection))
         #endif
         .environment(\.defaultMinListRowHeight, metrics.sidebarRowHeight)
@@ -183,6 +194,9 @@ struct Sidebar: View {
             #if os(iOS)
             // Without it the headers scrolling past show through the status text.
             .background(DeviceClass.current == .phone ? Color(uiColor: .systemGroupedBackground) : .clear)
+            #else
+            // The same for boards: they showed through and looked clickable there.
+            .background(.bar)
             #endif
         }
     }
@@ -358,6 +372,8 @@ struct SidebarNode: View {
     /// The boards on its level, itself included, as shown.
     let siblings: [Board]
     let selection: Destination?
+    /// The Mac's way to select a board with a click; see `row`.
+    let open: (Board) -> Void
     @Binding var expanded: Set<UUID>
     let actions: BoardActions
     let drag: SidebarDrag
@@ -380,7 +396,7 @@ struct SidebarNode: View {
             }
         if !children.isEmpty, expanded.contains(board.id) {
             ForEach(children) { child in
-                SidebarNode(board: child, siblings: children, selection: selection, expanded: $expanded, actions: actions, drag: drag, lens: lens, names: names, depth: depth + 1)
+                SidebarNode(board: child, siblings: children, selection: selection, open: open, expanded: $expanded, actions: actions, drag: drag, lens: lens, names: names, depth: depth + 1)
             }
         }
         #else
@@ -389,7 +405,7 @@ struct SidebarNode: View {
         } else {
             DisclosureGroup(isExpanded: isExpanded) {
                 ForEach(children) { child in
-                    SidebarNode(board: child, siblings: children, selection: selection, expanded: $expanded, actions: actions, drag: drag, lens: lens, names: names)
+                    SidebarNode(board: child, siblings: children, selection: selection, open: open, expanded: $expanded, actions: actions, drag: drag, lens: lens, names: names)
                 }
             } label: {
                 row
@@ -431,6 +447,43 @@ struct SidebarNode: View {
     }
 
     private var row: some View {
+        #if os(macOS)
+        // On the Mac `.onDrag` and `.onDrop` each keep a click from reaching the list, so the row
+        // selects its board itself. The tag and background sit outside them, or the list loses both.
+        content
+            .contentShape(Rectangle())
+            .onDrag { drag.begin(board) } preview: { dragPreview }
+            // Rows leave a gap between their texts. Reaching into it lets a board be dropped between two others.
+            .padding(.vertical, Self.dropReach)
+            .contentShape(Rectangle())
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { rowHeight = $0 }
+            .overlay { dropMark }
+            .onDrop(of: [.text], delegate: SidebarDropDelegate(
+                drag: drag, board: board, height: rowHeight,
+                opensBelow: expanded.contains(board.id) && hasChevron, actions: actions
+            ))
+            .simultaneousGesture(TapGesture().onEnded { open(board) })
+            .padding(.vertical, -Self.dropReach)
+            .tag(Destination.board(board.id))
+            .sidebarSelection(selection == .board(board.id))
+            .contextMenu { BoardMenuItems(board: board, actions: actions, siblings: siblings) }
+            .swipeActions(edge: .trailing) { swipeButtons }
+        #else
+        content
+            .padding(.trailing, hasChevron ? 40 : 0)
+            // The empty part next to a short title opens the menu and drags too.
+            .contentShape(Rectangle())
+            .tag(Destination.board(board.id))
+            .contextMenu { BoardMenuItems(board: board, actions: actions, siblings: siblings) }
+            .onDrag { drag.begin(board) } preview: { dragPreview }
+            .dropDestination(for: String.self) { items, _ in
+                actions.drop(items, .board(board))
+            }
+            .swipeActions(edge: .trailing) { swipeButtons }
+        #endif
+    }
+
+    private var content: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text(board.displayTitle)
                 .typed(.row)
@@ -439,36 +492,13 @@ struct SidebarNode: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             if marked { AffiliationTag(board: board, names: names) }
         }
-            #if os(iOS)
-            .padding(.trailing, hasChevron ? 40 : 0)
-            #endif
-            // The empty part next to a short title opens the menu and drags too.
-            .contentShape(Rectangle())
-            .tag(Destination.board(board.id))
-            .sidebarSelection(selection == .board(board.id))
-        .contextMenu { BoardMenuItems(board: board, actions: actions, siblings: siblings) }
-        .onDrag { drag.begin(board) } preview: { dragPreview }
-        #if os(macOS)
-        // Rows leave a gap between their texts. Reaching into it lets a board be dropped between two others.
-        .padding(.vertical, Self.dropReach)
-        .contentShape(Rectangle())
-        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { rowHeight = $0 }
-        .overlay { dropMark }
-        .onDrop(of: [.text], delegate: SidebarDropDelegate(
-            drag: drag, board: board, height: rowHeight,
-            opensBelow: expanded.contains(board.id) && hasChevron, actions: actions
-        ))
-        .padding(.vertical, -Self.dropReach)
-        #else
-        .dropDestination(for: String.self) { items, _ in
-            actions.drop(items, .board(board))
-        }
-        #endif
-        .swipeActions(edge: .trailing) {
-            Button(role: .destructive) { actions.delete(board) } label: { Label("삭제", systemImage: "trash") }
-            Button { actions.move(board) } label: { Label("이동", systemImage: "folder") }
-                .tint(Palette.ink2)
-        }
+    }
+
+    @ViewBuilder
+    private var swipeButtons: some View {
+        Button(role: .destructive) { actions.delete(board) } label: { Label("삭제", systemImage: "trash") }
+        Button { actions.move(board) } label: { Label("이동", systemImage: "folder") }
+            .tint(Palette.ink2)
     }
 }
 
