@@ -137,7 +137,11 @@ struct BoardCanvasScreen: View {
         .focusedSceneValue(\.canvasCommands, canvasCommands)
         .onAppear {
             viewport.chrome = chrome
-            if let title = DemoData.selectedTitle { selection = board.descendants.first { $0.title == title }?.id }
+            if let title = DemoData.selectedTitle {
+                selection = board.descendants.first { $0.title == title }?.id
+                    ?? board.items?.first { $0.kind == .document && $0.markdown.firstLine?.hasPrefix(title) == true }?.id
+            }
+            if DemoData.opensDocument { documentItem = board.items?.first { $0.kind == .document } }
             // Wait one layout pass so the sidebar and panel frames are known before fitting.
             viewport.userMoved = false
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {

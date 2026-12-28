@@ -138,8 +138,46 @@ exit(failed ? 1 : 0)
 SWIFT
 swiftc -o build/click-boards build/click-boards.swift
 
+# Checks that nothing inside the window is taller than the window: a long document once stretched
+# the layout, which pushed the sidebar and the title under the toolbar.
+cat > build/check-layout.swift <<'SWIFT'
+import AppKit
+import ApplicationServices
+let app = AXUIElementCreateApplication(pid_t(CommandLine.arguments[1])!)
+func value(_ e: AXUIElement, _ name: String) -> CFTypeRef? {
+    var v: CFTypeRef?
+    return AXUIElementCopyAttributeValue(e, name as CFString, &v) == .success ? v : nil
+}
+func frame(_ e: AXUIElement) -> CGRect {
+    var p = CGPoint.zero, s = CGSize.zero
+    if let v = value(e, kAXPositionAttribute) { AXValueGetValue(v as! AXValue, .cgPoint, &p) }
+    if let v = value(e, kAXSizeAttribute) { AXValueGetValue(v as! AXValue, .cgSize, &s) }
+    return CGRect(origin: p, size: s)
+}
+guard let window = (value(app, kAXWindowsAttribute) as? [AXUIElement])?.first else { print("no window"); exit(1) }
+let bounds = frame(window)
+print("window", bounds, "screen", NSScreen.main?.frame ?? .zero)
+var failed = false
+func walk(_ e: AXUIElement, _ depth: Int) {
+    if depth > 14 { return }
+    let role = value(e, kAXRoleAttribute) as? String ?? ""
+    if role == kAXSplitGroupRole {
+        let f = frame(e)
+        let ok = f.minY >= bounds.minY - 1 && f.maxY <= bounds.maxY + 1
+        if !ok { failed = true }
+        print(ok ? "ok    " : "FAILED", role, f)
+    }
+    for child in value(e, kAXChildrenAttribute) as? [AXUIElement] ?? [] { walk(child, depth + 1) }
+}
+walk(window, 0)
+print(failed ? "layout FAILED" : "layout OK")
+exit(failed ? 1 : 0)
+SWIFT
+swiftc -o build/check-layout build/check-layout.swift
+
 shoot() { # name appearance [launch args...]
   local name=$1 look=$2; shift 2
+  [[ -z "${ONLY_SHOTS:-}" || "$name" =~ $ONLY_SHOTS ]] || return 0
   osascript -e "tell application \"System Events\" to tell appearance preferences to set dark mode to $([ "$look" = dark ] && echo true || echo false)" || true
   "$APP/Contents/MacOS/BoardApp" -demo YES -demoBoard "이사 준비" -ApplePersistenceIgnoreState YES \
     -panel.open YES -AppleLanguages "(ko)" -AppleLocale ko_KR "$@" >"build/$name.log" 2>&1 &
@@ -152,6 +190,9 @@ shoot() { # name appearance [launch args...]
   fi
   if [ -n "${CLICK:-}" ]; then
     ./build/click-boards "$pid" 2>&1 | tee "$OUT/$name.txt" || CLICKS_FAILED=1
+  fi
+  if [ -n "${LAYOUT:-}" ]; then
+    ./build/check-layout "$pid" 2>&1 | tee "$OUT/$name.txt" || LAYOUT_FAILED=1
   fi
   # The runner's display is smaller than the window: capture the window itself, not the screen.
   screencapture -x -o -l "$(./build/window-id "$pid")" "$OUT/$name.png" || screencapture -x "$OUT/$name.png"
@@ -194,5 +235,13 @@ DRAG="돈 관리>건강" shoot mac-14-sidebar-order dark -demoDestination inbox
 # Intel runners have no Metal device, and opening a board crashes there.
 [ "$(uname -m)" != arm64 ] || CLICK=1 shoot mac-15-sidebar-click light -demoDestination inbox
 shoot mac-16-graph-dark dark -demoDestination graph
+# Intel runners have no Metal device, and opening a board crashes there.
+if [ "$(uname -m)" = arm64 ]; then
+  LAYOUT=1 shoot mac-17-longdoc-card dark -demoBoard "긴 문서" -demoLongDoc 380
+  LAYOUT=1 shoot mac-18-longdoc-selected dark -demoBoard "긴 문서" -demoLongDoc 380 -demoSelect "답을 정하는"
+  LAYOUT=1 shoot mac-19-longdoc-tall-card light -demoBoard "긴 문서" -demoLongDoc 1500
+  shoot mac-20-longdoc-open dark -demoBoard "긴 문서" -demoLongDoc 380 -demoOpenDoc YES
+fi
 ls -la "$OUT"
 [ -z "${CLICKS_FAILED:-}" ] || { echo "::error::A sidebar click did not open its board"; exit 1; }
+[ -z "${LAYOUT_FAILED:-}" ] || { echo "::error::A long document stretched the window"; exit 1; }

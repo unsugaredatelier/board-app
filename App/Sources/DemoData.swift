@@ -22,6 +22,11 @@ enum DemoData {
     static var opensAddForm: Bool { isEnabled && UserDefaults.standard.bool(forKey: "demoAdd") }
     static var selectedTitle: String? { isEnabled ? UserDefaults.standard.string(forKey: "demoSelect") : nil }
 
+    /// `-demoLongDoc 380` adds the board "긴 문서" with a long document on a card this tall.
+    static var longDocumentHeight: Double { UserDefaults.standard.double(forKey: "demoLongDoc") }
+    /// `-demoOpenDoc YES` opens the board's first document at launch.
+    static var opensDocument: Bool { isEnabled && UserDefaults.standard.bool(forKey: "demoOpenDoc") }
+
     /// `-demoDigest YES` rings the morning summary of the sample data after leaving the app (UI test).
     static var ringsDigest: Bool { isEnabled && UserDefaults.standard.bool(forKey: "demoDigest") }
 
@@ -117,6 +122,7 @@ enum DemoData {
             let home = try store.createRoot(title: "집안일", in: .chores)
             store.createChild(title: "전구 갈기", in: home, role: .task)
             try seedCalendar(store, day: day)
+            if longDocumentHeight > 0 { try seedLongDocument(store) }
             // The rebrand is shared by both businesses; one board is left to decide.
             for root in try store.allBoards() where root.parent == nil && root.role == .board {
                 switch root.title {
@@ -131,6 +137,37 @@ enum DemoData {
         } catch {
             assertionFailure("demo seed failed: \(error)")
         }
+    }
+
+    /// What pasting a long answer or report leaves on a board: long paragraphs, lists and a table.
+    private static func seedLongDocument(_ store: BoardStore) throws {
+        let board = try store.createRoot(title: "긴 문서", in: .projects)
+        let doc = store.addItem(.document, to: board, at: (x: -160, y: -longDocumentHeight / 2))
+        doc.width = 320; doc.height = longDocumentHeight
+        let section = """
+        ## 계약 전에 확인할 것
+        **보증금은 잔금과 함께 정산합니다.** 관리비와 장기수선충당금은 이사 당일 기준으로 나누고, 영수증은 양쪽이 한 부씩 보관합니다. 날짜가 바뀌면 최소 일주일 전에 알려야 합니다.
+
+        - **등기부등본을 직접 떼어 봅니다.** [인터넷등기소](https://www.iros.go.kr)에서 당일 발급한 문서로 소유자와 근저당을 확인하고, 계약서의 이름과 같은지 비교합니다.
+          - 공동 소유라면 모든 소유자의 동의가 필요합니다.
+        - 특약은 말로만 정하지 말고 계약서에 적습니다.
+
+        1. 계약금을 보내기 전에 집주인 명의의 계좌인지 확인하고, 이체 메모에 주소와 호수를 남깁니다.
+        2. 중도금 날짜를 정합니다.
+        10. 입주 청소와 수리 범위를 사진으로 남겨 두고, 고치기로 한 곳은 완료 날짜까지 적습니다.
+
+        | 상황 | 예상 비용 | 메모 |
+        |---|:---:|---:|
+        | 포장 이사, 엘리베이터 있음 | 120만 원 | 주말은 더 비쌈 |
+        | 반포장 이사 | 80만 원 | 책이 많으면 추가 비용이 생길 수 있음 |
+
+        > 잔금일에는 열쇠를 받은 뒤 전입 신고와 확정일자를 같은 날 끝냅니다.
+
+        ---
+
+        """
+        doc.markdown = "답을 정하는 조건을 먼저 확인한 뒤 정리했습니다. 아래 내용은 이사 계약을 준비하면서 모은 메모입니다.\n\n"
+            + Array(repeating: section, count: 12).joined(separator: "\n")
     }
 
     private static func picture(_ store: BoardStore, _ board: Board, _ name: String, _ pixels: CGSize, _ frame: CGRect, rotation: Double) {
