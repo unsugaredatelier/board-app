@@ -33,27 +33,28 @@ struct DocumentEditor: View {
 
     var body: some View {
         NavigationStack {
-            HStack(spacing: 0) {
-                if mode != .read { editor }
-                if mode == .split { Hairline(vertical: true) }
-                if mode != .write { reader }
+            VStack(spacing: 0) {
+                #if os(macOS)
+                macHeader
+                Hairline()
+                #endif
+                HStack(spacing: 0) {
+                    if mode != .read { editor }
+                    if mode == .split { Hairline(vertical: true) }
+                    if mode != .write { reader }
+                }
             }
             .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
             .background(Palette.surface)
-            .navigationTitle(item.markdown.firstLine ?? "문서")
             #if os(iOS)
+            .navigationTitle(item.markdown.firstLine ?? "문서")
             .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
-                ToolbarItem(placement: .principal) {
-                    Picker("보기", selection: Binding(get: { mode }, set: pick)) {
-                        ForEach(isWide ? Mode.allCases : [.write, .read], id: \.self) { Text($0.rawValue) }
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .fixedSize()
-                }
+                #if os(iOS)
+                ToolbarItem(placement: .principal) { modePicker }
+                #endif
                 ToolbarItem(placement: .confirmationAction) {
                     Button("완료") { dismiss() }
                         .keyboardShortcut(.return, modifiers: .command)
@@ -73,6 +74,31 @@ struct DocumentEditor: View {
         .presentationSizing(.page)
         #endif
     }
+
+    private var modePicker: some View {
+        Picker("보기", selection: Binding(get: { mode }, set: pick)) {
+            ForEach(isWide ? Mode.allCases : [.write, .read], id: \.self) { Text($0.rawValue) }
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .fixedSize()
+    }
+
+    #if os(macOS)
+    /// A sheet's own title bar drops the picker when the title is long, so the Mac draws both itself.
+    private var macHeader: some View {
+        HStack(spacing: 16) {
+            Text(item.markdown.firstLine ?? "문서")
+                .typed(.rowStrong)
+                .foregroundStyle(Palette.ink)
+                .lineLimit(1)
+            Spacer(minLength: 0)
+            modePicker
+        }
+        .padding(.horizontal, 24)
+        .padding(.vertical, 12)
+    }
+    #endif
 
     private func pick(_ new: Mode) {
         startsWriting = false

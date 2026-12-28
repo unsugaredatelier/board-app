@@ -184,6 +184,8 @@ struct DocumentPreview: View {
     let item: CanvasItem
     var open: () -> Void = {}
     @Environment(\.canvasScale) private var s
+    @Environment(\.metrics) private var metrics
+    @Environment(\.displayScale) private var displayScale
     /// Heights in canvas points, so zooming doesn't change the answer.
     @State private var needed: CGFloat = 0
     @State private var available: CGFloat = 0
@@ -221,6 +223,8 @@ struct DocumentPreview: View {
             // Full height, so lines wrap instead of being squeezed to one each; the card cuts the rest.
             .fixedSize(horizontal: false, vertical: true)
             .onGeometryChange(for: CGFloat.self) { [s] in $0.size.height / s } action: { needed = $0 }
+            // On the board a tap selects the card. Links open from the document and the panel.
+            .allowsHitTesting(false)
         }
         .onGeometryChange(for: CGFloat.self) { [s] in $0.size.height / s - 32 } action: { available = $0 }
         .overlay(alignment: .bottom) { if isCutOff { readMore } }
@@ -236,10 +240,12 @@ struct DocumentPreview: View {
                 .frame(maxWidth: .infinity)
                 .background {
                     LinearGradient(stops: [.init(color: Palette.surface.opacity(0), location: 0),
-                                           .init(color: Palette.surface, location: 0.55)],
+                                           .init(color: Palette.surface, location: 0.5)],
                                    startPoint: .top, endPoint: .bottom)
-                        .padding(.horizontal, 1)
-                        .padding(.bottom, 4 * s)
+                        .clipShape(UnevenRoundedRectangle(bottomLeadingRadius: metrics.cardCornerRadius * s,
+                                                          bottomTrailingRadius: metrics.cardCornerRadius * s, style: .continuous))
+                        // Leaves the card's hairline border showing.
+                        .padding([.horizontal, .bottom], 1 / displayScale)
                 }
                 .contentShape(Rectangle())
         }

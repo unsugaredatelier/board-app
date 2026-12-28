@@ -240,7 +240,7 @@ if [ "$(uname -m)" = arm64 ]; then
   LAYOUT=1 shoot mac-17-longdoc-card dark -demoBoard "긴 문서" -demoLongDoc 380
   LAYOUT=1 shoot mac-18-longdoc-selected dark -demoBoard "긴 문서" -demoLongDoc 380 -demoSelect "답을 정하는"
   LAYOUT=1 shoot mac-19-longdoc-tall-card light -demoBoard "긴 문서" -demoLongDoc 1500
-  shoot mac-20-longdoc-open dark -demoBoard "긴 문서" -demoLongDoc 380 -demoOpenDoc YES
+  shoot mac-20-longdoc-open dark -demoBoard "긴 문서" -demoLongDoc 380 -demoOpenDoc YES -document.mode split
 fi
 ls -la "$OUT"
 [ -z "${CLICKS_FAILED:-}" ] || { echo "::error::A sidebar click did not open its board"; exit 1; }

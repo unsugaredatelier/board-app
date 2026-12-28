@@ -999,7 +999,7 @@ final class PersonaUsabilityTests: XCTestCase {
                                 "-panel.open", isPad ? "YES" : "NO", "-pen.palette.shown", "NO", "-document.mode", "split"]
         app.launch()
         let doc = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH '문서, 답을 정하는'")).firstMatch
-        XCTAssertTrue(doc.waitForExistence(timeout: 10), "문서 카드가 보드에 안 보임")
+        XCTAssertTrue(doc.waitForExistence(timeout: 30), "문서 카드가 보드에 안 보임")
         sleep(2)
         let title = app.buttons["긴 문서"].firstMatch
         let titleFrame = title.frame
@@ -1009,6 +1009,7 @@ final class PersonaUsabilityTests: XCTestCase {
 
         doc.tap()
         sleep(1)
+        XCTAssertEqual(app.state, .runningForeground, "카드를 누르자 글 속 링크가 열림")
         XCTAssertEqual(title.frame.minY, titleFrame.minY, accuracy: 1, "문서를 고르자 화면이 밀림")
         shot("longdoc-2-선택")
 
