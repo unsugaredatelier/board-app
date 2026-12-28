@@ -1,5 +1,6 @@
 import SwiftUI
 import Grape
+import BoardCore
 #if canImport(UIKit)
 import UIKit
 #elseif canImport(AppKit)
@@ -145,12 +146,14 @@ enum GraphLabelMetrics {
     }
 }
 
-/// Drag on a node (form or label) moves it; drag elsewhere pans. Mirrors Grape's own drag gesture,
-/// but uses `GraphHitTester` and keeps the grab offset so a node picked up by its label doesn't jump.
+/// Drag on a node (form or label) moves it, and it stays where it is dropped; drag elsewhere pans.
+/// Mirrors Grape's own drag gesture, but uses `GraphHitTester` and keeps the grab offset so a node picked up by its label doesn't jump.
 struct GraphNodeDrag: ViewModifier {
     let proxy: GraphProxy
     let tester: GraphHitTester
-    var onStart: () -> Void = {}
+    var onStart: () -> Void
+    /// The dropped node and its new place in the layout's coordinates.
+    var onDrop: (UUID, GraphLayout.Point) -> Void
 
     private enum DragState {
         case node(UUID, offset: CGSize)
@@ -189,8 +192,11 @@ struct GraphNodeDrag: ViewModifier {
 
     private func ended(_ value: DragGesture.Value) {
         switch state {
-        case .node(let id, _):
-            proxy.setNodeFixation(nodeID: id, fixation: nil)
+        case .node(let id, let offset):
+            fix(id, at: value.location, offset: offset)
+            let center = SIMD2(Double(value.location.x - offset.width), Double(value.location.y - offset.height))
+            let point = proxy.finalTransform.invert(center)
+            onDrop(id, GraphLayout.Point(x: point.x, y: point.y))
         case .background(let last):
             pan(from: last, to: value.location)
         case nil:
