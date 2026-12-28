@@ -10,6 +10,7 @@ struct BoardPanel: View {
     let board: Board
     let actions: BoardActions
     @Binding var selection: UUID?
+    var openDocument: (CanvasItem) -> Void = { _ in }
 
     enum Tab: String { case tasks, events }
 
@@ -74,15 +75,16 @@ struct BoardPanel: View {
                 if DeviceClass.current != .phone, !quickFocused, !addingFields, let preview = selectedPreview {
                     VStack(spacing: 0) {
                         Hairline()
-                        CardPreview(card: preview, actions: actions)
+                        CardPreview(card: preview, actions: actions, openDocument: openDocument)
                             .padding(metrics.spacing.l)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        // The panel is as tall as the window, whatever it holds.
+        .frame(minHeight: 0, idealHeight: 480, maxHeight: .infinity, alignment: .top)
+        .frame(maxWidth: .infinity)
         .background(Palette.surface)
         .tint(Palette.ink)
         .onChange(of: selection) {
@@ -580,6 +582,7 @@ private struct AgendaDate: View {
 private struct CardPreview: View {
     let card: CanvasCard
     let actions: BoardActions
+    let openDocument: (CanvasItem) -> Void
     @Environment(\.metrics) private var metrics
 
     var body: some View {
@@ -606,18 +609,42 @@ private struct CardPreview: View {
                     .buttonStyle(PanelChipStyle())
                     .padding(.top, metrics.spacing.s)
             case .item(let item):
-                Text(item.markdown.firstLine ?? "문서")
-                    .typed(.title)
-                    .foregroundStyle(Palette.ink)
-                    .lineLimit(2)
+                let parts = DocumentPreview.split(item.markdown)
+                if let title = parts.title {
+                    Text(title)
+                        .typed(.title)
+                        .foregroundStyle(Palette.ink)
+                        .lineLimit(2)
+                }
                 if item.markdown.isEmpty {
                     Text("아직 비어 있어요").typed(.meta).foregroundStyle(Palette.ink3)
-                } else {
-                    MarkdownText(markdown: String(item.markdown.prefix(600)), baseSize: 14)
-                        .lineLimit(8)
+                } else if !parts.body.isEmpty {
+                    documentBody(parts.body)
                 }
-                Text("두 번 눌러 문서 열기").typed(.caption).foregroundStyle(Palette.ink3)
+                Button("문서 열기") { openDocument(item) }
+                    .buttonStyle(PanelChipStyle())
+                    .padding(.top, metrics.spacing.s)
             }
+        }
+    }
+
+    /// As tall as a short text; a longer one scrolls in the half of the panel the lists leave it.
+    @ViewBuilder
+    private func documentBody(_ markdown: String) -> some View {
+        let scrolling = ScrollView {
+            MarkdownText(markdown: markdown, baseSize: 14, lazy: true)
+                .padding(.bottom, metrics.spacing.s)
+        }
+        if markdown.utf8.count > 3000 {
+            scrolling
+                .id(card.id)
+                .frame(maxHeight: 420)
+        } else {
+            ViewThatFits(in: .vertical) {
+                MarkdownText(markdown: markdown, baseSize: 14)
+                scrolling
+            }
+            .id(card.id)
         }
     }
 }

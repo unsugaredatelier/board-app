@@ -100,7 +100,7 @@ struct BoardCanvasScreen: View {
         .overlay(alignment: .top) { header }
         .overlay(alignment: .top) { imageBar }
         .inspector(isPresented: $panelOpen) {
-            BoardPanel(board: board, actions: actions, selection: $selection)
+            BoardPanel(board: board, actions: actions, selection: $selection, openDocument: { documentItem = $0 })
                 .presentationDetents([.medium, .large])
                 .inspectorColumnWidth(min: 280, ideal: max(metrics.panelWidth, 300), max: 460)
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in

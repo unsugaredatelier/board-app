@@ -43,7 +43,8 @@ struct CardLayer: View {
             .equatable()
             .offset(x: -offset.x, y: -offset.y)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        // Zero minimums: a card bigger than the screen must not stretch the board, and the window with it.
+        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
     }
 
     /// The visible world area grown by a margin and snapped outward to whole tiles.
@@ -90,7 +91,8 @@ private struct PlacedCards: View, Equatable {
                 .environment(\.canvasScale, zoom)
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        // Zero minimums: a card bigger than the screen must not stretch the board, and the window with it.
+        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
     }
 }
 
@@ -178,7 +180,8 @@ private struct PlacedCard: View, Equatable {
         let height = frame.height * zoom
         let radius = metrics.cardCornerRadius * zoom
 
-        CardContent(card: card, isEditing: isEditing, toggle: interaction.toggle)
+        CardContent(card: card, isEditing: isEditing, toggle: interaction.toggle,
+                    open: { interaction.doubleTap(card) })
             .frame(width: width, height: height)
             // Hover (pointer): the border strengthens; no highlight, no scaling.
             .overlay {
