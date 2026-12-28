@@ -41,11 +41,13 @@ for spec in "iPhone 1[0-9] Pro$|iphone" "iPad Pro 13|ipad"; do
   fi
   TEST_RUNNER_SHOT_DIR="$OUT" xcodebuild test-without-building -project BoardApp.xcodeproj -scheme BoardApp \
     -destination "id=$udid" -derivedDataPath build -only-testing:"BoardAppUITests/PersonaUsabilityTests/testTextFieldsKeepKeyboard" \
+    -only-testing:"BoardAppUITests/PersonaUsabilityTests/testReturnAddsLineInCards" \
     -only-testing:"BoardAppUITests/PersonaUsabilityTests/testCalendarDraft" \
     -only-testing:"BoardAppUITests/PersonaUsabilityTests/testCalendarPlanning" \
     -only-testing:"BoardAppUITests/PersonaUsabilityTests/testInboxSorting" \
     -only-testing:"BoardAppUITests/PersonaUsabilityTests/testQuickCapture" \
     -only-testing:"BoardAppUITests/PersonaUsabilityTests/testAreaAddButtons" \
+    -only-testing:"BoardAppUITests/PersonaUsabilityTests/testGraphNodeTapAndDrag" \
     -only-testing:"BoardAppUITests/PersonaUsabilityTests/testSortingBoardsInAnArea" \
     -only-testing:"BoardAppUITests/PersonaUsabilityTests/testAffiliations" \
     -only-testing:"BoardAppUITests/PersonaUsabilityTests/testAffiliationCalendar" \

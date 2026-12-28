@@ -110,18 +110,13 @@ private struct StickyContent: View {
     @Bindable var item: CanvasItem
     let isEditing: Bool
     @Environment(\.canvasScale) private var s
-    @FocusState private var focused: Bool
 
     var body: some View {
         let ink = StickyColor.displayText(forHex: item.colorHex)
         CardSurface(fill: StickyColor.displayFill(forHex: item.colorHex), border: .borderless, radius: 2) {
             Group {
                 if isEditing {
-                    TextField("", text: $item.text, axis: .vertical)
-                        .textFieldStyle(.plain)
-                        .tint(Palette.accent)
-                        .focused($focused)
-                        .onAppear { focused = true }
+                    CardTextEditor(text: $item.text)
                 } else if item.text.isEmpty {
                     Text("두 번 눌러 쓰기").foregroundStyle(ink.opacity(0.35))
                 } else {
@@ -147,16 +142,11 @@ private struct TextContent: View {
     @Bindable var item: CanvasItem
     let isEditing: Bool
     @Environment(\.canvasScale) private var s
-    @FocusState private var focused: Bool
 
     var body: some View {
         Group {
             if isEditing {
-                TextField("텍스트", text: $item.text, axis: .vertical)
-                    .textFieldStyle(.plain)
-                    .tint(Palette.accent)
-                    .focused($focused)
-                    .onAppear { focused = true }
+                CardTextEditor(text: $item.text, placeholder: "텍스트")
                     .foregroundStyle(Palette.ink)
             } else {
                 Text(item.text.isEmpty ? "텍스트" : item.text)
@@ -167,7 +157,22 @@ private struct TextContent: View {
         .tracking(-0.5 * s)
         .padding(4 * s)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(alignment: .topLeading) { if isEditing { fittingHeight } }
         .onChange(of: item.text) { item.updatedAt = .now }
+    }
+
+    /// Free text has no box to scroll in, so its card grows as lines are added.
+    private var fittingHeight: some View {
+        Text(item.text.hasSuffix("\n") ? item.text + " " : item.text)
+            .font(CanvasType.freeText(s))
+            .tracking(-0.5 * s)
+            .padding(4 * s)
+            .fixedSize(horizontal: false, vertical: true)
+            .onGeometryChange(for: CGFloat.self) { [s] in ($0.size.height / s).rounded(.up) } action: { height in
+                if height > item.height { item.height = height }
+            }
+            .hidden()
+            .accessibilityHidden(true)
     }
 }
 

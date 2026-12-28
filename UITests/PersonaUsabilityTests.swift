@@ -333,6 +333,46 @@ final class PersonaUsabilityTests: XCTestCase {
     }
 
     /// Every area has its own + on an empty store, and it makes the board in that area.
+    /// A tap selects a graph node, and a dragged node can be tapped where it was dropped.
+    func testGraphNodeTapAndDrag() {
+        journal = Journal(name: isPad ? "ipad-graph" : "iphone-graph")
+        if isPad { XCUIDevice.shared.orientation = .landscapeLeft }
+        app.launchArguments += ["-uitestFreshStore", "YES", "-panel.open", "NO"]
+        app.launch()
+        XCTAssertTrue(newBoard())
+        XCTAssertTrue(renameOpenBoard("그래프에서 누를 보드"))
+        showSidebar()
+        XCTAssertTrue(tapSidebar("sidebar.point.3.connected.trianglepath.dotted", "그래프"))
+        sleep(4)
+        shot("g1-그래프")
+        // The only board sits in the middle of the graph, somewhere below the legend.
+        let window = app.windows.firstMatch
+        let open = app.buttons["열기"].firstMatch
+        // On iPad the sidebar takes the left quarter.
+        let middle = window.frame.width * (isPad ? 0.62 : 0.5)
+        func at(_ x: CGFloat, _ y: CGFloat) -> XCUICoordinate {
+            window.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: y))
+        }
+        var row = window.frame.height * 0.45
+        while !open.exists, row < window.frame.height * 0.75 {
+            row += 20
+            at(middle, row).tap()
+            _ = open.waitForExistence(timeout: 1)
+        }
+        XCTAssertTrue(open.exists, "그래프에서 보드를 눌러도 선택되지 않음")
+        shot("g2-선택")
+        app.buttons["닫기"].firstMatch.tap()
+        XCTAssertTrue(open.waitForNonExistence(timeout: 3))
+
+        at(middle, row).press(forDuration: 0.1, thenDragTo: at(middle, row - 120), withVelocity: .slow, thenHoldForDuration: 0.3)
+        sleep(3)
+        shot("g3-옮긴-뒤")
+        at(middle, row).tap()
+        XCTAssertFalse(open.waitForExistence(timeout: 1), "옮긴 보드가 원래 자리에서 눌림")
+        at(middle, row - 120).tap()
+        XCTAssertTrue(open.waitForExistence(timeout: 3), "옮긴 보드가 놓은 자리에서 안 눌림")
+    }
+
     func testAreaAddButtons() {
         journal = Journal(name: isPad ? "ipad-areas" : "iphone-areas")
         if isPad { XCUIDevice.shared.orientation = .landscapeLeft }
@@ -924,6 +964,31 @@ final class PersonaUsabilityTests: XCTestCase {
             return app.staticTexts["키보드 유지"].firstMatch.waitForExistence(timeout: 3)
         }
         shot("keyboard-after-add")
+    }
+
+    /// Return starts a new line in a sticky and a text card, and the text card grows to show it.
+    /// (`typeKey(.return)` never reaches a text view in the simulator, so this types a newline;
+    /// Return from a hardware keyboard has to be checked on a device.)
+    func testReturnAddsLineInCards() {
+        journal = Journal(name: isPad ? "ipad-return" : "iphone-return")
+        if isPad { XCUIDevice.shared.orientation = .landscapeLeft }
+        app.launchArguments += ["-uitestFreshStore", "YES", "-panel.open", "NO", "-pen.palette.shown", "NO"]
+        app.launch()
+        sleep(2)
+        XCTAssertTrue(newBoard(), "새 보드를 만들지 못함")
+        for kind in ["포스트잇", "텍스트"] {
+            XCTAssertTrue(openAddMenu() && tapMenuItem(kind), "\(kind)을(를) 추가하지 못함")
+            sleep(1)
+            XCTAssertTrue(type("one\n", what: kind), "\(kind): 커서가 자동으로 가지 않음")
+            sleep(1)
+            let focused = app.descendants(matching: .any).matching(NSPredicate(format: "hasKeyboardFocus == true")).firstMatch
+            guard focused.exists else { XCTFail("\(kind): 엔터를 누르자 입력이 끝남"); continue }
+            focused.typeText("two\nthree")
+            XCTAssertEqual(focused.value as? String, "one\ntwo\nthree", "\(kind): 엔터가 줄을 바꾸지 않음")
+            shot("return-\(kind)")
+            dismissKeyboard()
+            shot("return-\(kind)-done")
+        }
     }
 
     /// The field still has focus two seconds after it was tapped.

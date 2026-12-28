@@ -9,6 +9,9 @@ import BoardData
 ///
 /// Graphite: monochrome nodes told apart by form (fill, ring, tone), one accent for the
 /// focused or selected node and its links, labels to the right on a paper ground.
+///
+/// Where nodes go is decided by `GraphLayout`, so unrelated lines don't cross or run under names.
+/// Grape draws, and glides nodes to those places.
 struct GraphView: View {
     let actions: BoardActions
     var focus: UUID? = nil
@@ -27,6 +30,11 @@ struct GraphView: View {
     @AppStorage("graph.hideArchives") private var hideArchives = true
     @AppStorage("graph.hiddenCategories") private var hiddenCategoriesRaw = ""
     @State private var graphState = ForceDirectedGraphState(initialIsRunning: true)
+    @State private var placement: Placement?
+    /// Where nodes were dropped since the last layout.
+    @State private var moved: [UUID: GraphLayout.Point] = [:]
+    @State private var planning: Task<Void, Never>?
+    @State private var settling: Task<Void, Never>?
     @State private var selected: UUID?
     /// Pointer hover (Mac, iPad with a pointer): the node and its form+label box.
     @State private var hovered: GraphHitTarget?
@@ -42,95 +50,115 @@ struct GraphView: View {
     private static let floatShadow = Color.dynamic(0x000000, 0x000000, alpha: 0.10, darkAlpha: 0.50)
 
     var body: some View {
-        let model = buildModel()
+        let all = buildModel()
+        let model = all.placed(by: placement)
         VStack(alignment: .leading, spacing: 0) {
             header
 
-            ZStack(alignment: .bottomLeading) {
-                GraphDots()
-                    .ignoresSafeArea(edges: .bottom)
+            GeometryReader { geometry in
+                ZStack(alignment: .bottomLeading) {
+                    GraphDots()
+                        .ignoresSafeArea(edges: .bottom)
 
-                if model.nodes.isEmpty {
-                    EmptyNote(title: "보여줄 보드가 없어요", message: "필터를 바꾸거나 보드를 만들어 보세요.")
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                } else {
-                    ForceDirectedGraph(states: graphState) {
-                        Series(model.links) { link in
-                            LinkMark(from: link.from, to: link.to)
-                                .stroke(edgeColor(link, model: model),
-                                        StrokeStyle(lineWidth: edgeWidth(link, model: model), lineCap: .round))
-                        }
-                        Series(model.nodes) { node in
-                            // Order matters: the outer `symbolSize` sizes the drawn shape, the inner one
-                            // sets the (larger) hit area, so small nodes stay easy to tap and drag.
-                            NodeMark(id: node.id)
-                                .symbolSize(radius: node.hitRadius)
-                                .symbol(node.shape)
-                                .symbolSize(node.drawnSize)
-                                .foregroundStyle(node.fill)
-                                .stroke(node.stroke, StrokeStyle(lineWidth: node.strokeWidth))
-                                .annotation("\(node.id)", alignment: .leading,
-                                            offset: CGVector(dx: node.radius + Self.labelGap, dy: 0)) {
-                                    // Rasterised once per node by Grape, so it only depends on static data.
-                                    Text(node.title)
-                                        .typed(.caption)
-                                        .foregroundStyle(node.isFocus ? Palette.ink : (node.completed ? Palette.ink3 : Palette.ink2))
-                                        .lineLimit(1)
-                                        .fixedSize()
-                                        .padding(.horizontal, 2)
-                                        .background(Palette.paper)
-                                }
-                        }
-                    } force: {
-                        .manyBody(strength: -220)
-                        .link(originalLength: .constant(110))
-                        .collide(strength: 0.8, radius: .constant(44))
-                        .center()
-                        .position(direction: .x, targetOnDirection: .constant(0), strength: .constant(0.04))
-                        .position(direction: .y, targetOnDirection: .constant(0), strength: .constant(0.04))
-                    }
-                    .graphOverlay { proxy in
-                        // A node's form and its label are one target (≥ min hit target), for taps,
-                        // double-taps, drags and pointer hover alike.
-                        let tester = hitTester(proxy, model: model)
-                        ZStack(alignment: .topLeading) {
-                            if let hovered {
-                                RoundedRectangle(cornerRadius: metrics.rowRadius, style: .continuous)
-                                    .fill(Palette.fill)
-                                    .frame(width: hovered.rect.width, height: hovered.rect.height)
-                                    .offset(x: hovered.rect.minX, y: hovered.rect.minY)
-                                    .allowsHitTesting(false)
-                                    .transition(.opacity)
+                    if all.nodes.isEmpty {
+                        EmptyNote(title: "보여줄 보드가 없어요", message: "필터를 바꾸거나 보드를 만들어 보세요.")
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    } else if let placement, !model.nodes.isEmpty {
+                        ForceDirectedGraph(states: graphState) {
+                            Series(model.links) { link in
+                                LinkMark(from: link.from, to: link.to)
+                                    .stroke(edgeColor(link, model: model),
+                                            StrokeStyle(lineWidth: edgeWidth(link, model: model), lineCap: .round))
                             }
-                            Rectangle()
-                                .fill(.clear)
-                                .contentShape(Rectangle())
-                                .modifier(GraphNodeDrag(proxy: proxy, tester: tester) { setHover(nil) })
-                                .onTapGesture(count: 2) { location in
-                                    if let target = tester.target(at: location) { open(target.id) }
-                                }
-                                .onTapGesture { location in
-                                    guard let target = tester.target(at: location) else { return }
-                                    withAnimation(Motion.respecting(reduceMotion, Motion.standard)) { selected = target.id }
-                                }
-                                .onContinuousHover { phase in
-                                    switch phase {
-                                    case .active(let location): setHover(tester.target(at: location))
-                                    case .ended: setHover(nil)
+                            Series(model.nodes) { node in
+                                // Order matters: the outer `symbolSize` sizes the drawn shape, the inner one
+                                // decides where Grape ends the lines (`GraphHitTester` does the hit-testing).
+                                NodeMark(id: node.id)
+                                    .symbolSize(radius: node.lineRadius)
+                                    .symbol(node.shape)
+                                    .symbolSize(node.drawnSize)
+                                    .foregroundStyle(node.fill)
+                                    .stroke(node.stroke, StrokeStyle(lineWidth: node.strokeWidth))
+                                    .annotation("\(node.id)", alignment: .leading,
+                                                offset: CGVector(dx: node.radius + Self.labelGap, dy: 0)) {
+                                        // Rasterised once per node by Grape, so it only depends on static data.
+                                        Text(node.title)
+                                            .typed(.caption)
+                                            .foregroundStyle(node.isFocus ? Palette.ink : (node.completed ? Palette.ink3 : Palette.ink2))
+                                            .lineLimit(1)
+                                            .fixedSize()
+                                            .padding(.horizontal, 2)
+                                            .background(Palette.paper)
                                     }
-                                }
-                                #if os(macOS)
-                                .pointerStyle(hovered == nil ? nil : .link)
-                                #endif
+                            }
+                        } force: {
+                            // Straight to the planned place, without overshooting.
+                            .position(direction: .x, targetOnDirection: .varied { placement.target(of: $0).x },
+                                      strength: .constant(0.15))
+                            .position(direction: .y, targetOnDirection: .varied { placement.target(of: $0).y },
+                                      strength: .constant(0.15))
+                        } emittingNewNodesWithStates: { id in
+                            let start = placement.start(of: id)
+                            return KineticState(position: SIMD2(start.x, start.y))
                         }
+                        .graphOverlay { proxy in
+                            // A node's form and its label are one target (≥ min hit target), for taps,
+                            // double-taps, drags and pointer hover alike.
+                            let tester = hitTester(proxy, model: model, placement: placement)
+                            ZStack(alignment: .topLeading) {
+                                if let hovered {
+                                    RoundedRectangle(cornerRadius: metrics.rowRadius, style: .continuous)
+                                        .fill(Palette.fill)
+                                        .frame(width: hovered.rect.width, height: hovered.rect.height)
+                                        .offset(x: hovered.rect.minX, y: hovered.rect.minY)
+                                        .allowsHitTesting(false)
+                                        .transition(.opacity)
+                                }
+                                Rectangle()
+                                    .fill(.clear)
+                                    .contentShape(Rectangle())
+                                    .modifier(GraphNodeDrag(proxy: proxy, tester: tester) {
+                                        setHover(nil)
+                                        run()
+                                    } onDrop: { id, point in
+                                        moved[id] = point
+                                        settleLater()
+                                    })
+                                    .onTapGesture(count: 2) { location in
+                                        if let target = tester.target(at: location) { open(target.id) }
+                                    }
+                                    .onTapGesture { location in
+                                        guard let target = tester.target(at: location) else { return }
+                                        withAnimation(Motion.respecting(reduceMotion, Motion.standard)) { selected = target.id }
+                                    }
+                                    .onContinuousHover { phase in
+                                        switch phase {
+                                        case .active(let location): setHover(tester.target(at: location))
+                                        case .ended: setHover(nil)
+                                        }
+                                    }
+                                    #if os(macOS)
+                                    .pointerStyle(hovered == nil ? nil : .link)
+                                    #endif
+                            }
+                        }
+                        // Grape draws labels as if every screen were 2x: on an iPhone (3x) they came out
+                        // half as big again as the layout planned for. Rendered at 2 × 1.5 they stay sharp.
+                        .environment(\.displayScale, 2)
+                        // A new layout starts afresh from where the nodes are now, and glides over.
+                        .id(placement.version)
+                        .ignoresSafeArea(edges: .bottom)
                     }
-                    .ignoresSafeArea(edges: .bottom)
-                }
 
-                if let id = selected, let board = boards.first(where: { $0.id == id }) {
-                    detailCard(board)
-                        .padding(metrics.margin)
-                        .transition(reduceMotion ? AnyTransition.opacity : AnyTransition.move(edge: .bottom).combined(with: .opacity))
+                    if let id = selected, let board = boards.first(where: { $0.id == id }) {
+                        detailCard(board)
+                            .padding(metrics.margin)
+                            .transition(reduceMotion ? AnyTransition.opacity : AnyTransition.move(edge: .bottom).combined(with: .opacity))
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                .onChange(of: all.layoutInput(aspect: Self.aspect(of: geometry.size)), initial: true) { _, input in
+                    layOut(input)
                 }
             }
         }
@@ -140,7 +168,6 @@ struct GraphView: View {
         .navigationBarTitleDisplayMode(.inline)
         #endif
         .toolbar { toolbar }
-        .onAppear { settleLater() }
     }
 
     // MARK: Header
@@ -284,37 +311,80 @@ struct GraphView: View {
                 Label("필터", systemImage: (focus != nil || lens.scope == nil) && hiddenCategories.isEmpty && !hideSchedule && hideCompleted && hideArchives
                       ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
             }
-            if graphState.isRunning {
-                Button("멈춤", systemImage: "pause") {
-                    graphState.isRunning = false
-                }
-            } else {
-                Button("다시 배치", systemImage: "arrow.clockwise") {
-                    graphState.isRunning = true
-                    settleLater()
-                }
-            }
+            Button("다시 배치", systemImage: "arrow.clockwise") { restore() }
             if focus != nil {
                 Button("닫기") { dismiss() }
             }
         }
     }
 
-    /// The layout stops moving a few seconds after it settles, so it doesn't drift or use battery.
+    // MARK: Layout
+
+    /// Three shapes only, so resizing a window or opening the sidebar rarely moves the graph.
+    private static func aspect(of size: CGSize) -> Double? {
+        guard size.width > 0, size.height > 0 else { return nil }
+        let ratio = size.width / size.height
+        return ratio < 0.85 ? 0.65 : ratio < 1.2 ? 1 : 1.4
+    }
+
+    /// Works out the places off the main thread, then shows them.
+    private func layOut(_ input: LayoutInput) {
+        planning?.cancel()
+        guard let aspect = input.aspect else { return }
+        planning = Task {
+            let work = Task.detached(priority: .userInitiated) {
+                GraphLayout.positions(nodes: input.nodes, links: input.links, aspect: aspect)
+            }
+            let positions = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
+            guard !Task.isCancelled else { return }
+            place(positions)
+        }
+    }
+
+    private func place(_ positions: [UUID: GraphLayout.Point]) {
+        guard let old = placement else {
+            placement = Placement(version: 0, targets: positions, starts: [:])
+            run()
+            settleLater()
+            return
+        }
+        let starts = reduceMotion ? [:] : old.targets.merging(moved) { _, dropped in dropped }
+        placement = Placement(version: old.version + 1, targets: positions, starts: starts)
+        moved = [:]
+        setHover(nil)
+        run()
+        settleLater()
+    }
+
+    /// Puts dragged nodes back and centres the graph.
+    private func restore() {
+        graphState.modelTransform = .identity
+        if let placement { place(placement.targets) }
+    }
+
+    private func run() {
+        settling?.cancel()
+        graphState.isRunning = true
+    }
+
+    /// Nodes arrive within a second or so; then nothing runs, to save battery.
     private func settleLater() {
-        Task {
-            try? await Task.sleep(for: .seconds(4))
+        settling?.cancel()
+        settling = Task {
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled else { return }
             graphState.isRunning = false
         }
     }
 
     /// Space between a node's form and its label.
-    private static let labelGap: CGFloat = 4
+    private static let labelGap = CGFloat(GraphLayout.labelGap)
 
-    private func hitTester(_ proxy: GraphProxy, model: Model) -> GraphHitTester {
+    private func hitTester(_ proxy: GraphProxy, model: Model, placement: Placement) -> GraphHitTester {
         var geometry: [UUID: GraphHitTester.Geometry] = [:]
         for node in model.nodes {
-            geometry[node.id] = .init(radius: node.drawnSize.width / 2, labelSize: node.labelSize)
+            geometry[node.id] = .init(place: moved[node.id] ?? placement.target(of: node.id),
+                                      radius: node.drawnSize.width / 2, labelSize: node.labelSize)
         }
         return GraphHitTester(proxy: proxy, geometry: geometry,
                               minHit: metrics.minHitTarget, labelGap: Self.labelGap)
@@ -395,12 +465,14 @@ struct GraphView: View {
         let fill: Color
         let stroke: Color
         let strokeWidth: CGFloat
-        let hitRadius: CGFloat
         /// The local graph's own board; drawn label in `ink`.
         let isFocus: Bool
         let completed: Bool
         /// The label as drawn, for the node's hit box.
         let labelSize: CGSize
+
+        /// Lines stop just outside the form: Grape ends them at √2 times the radius it is given.
+        var lineRadius: CGFloat { (radius + 2.5) / CGFloat(2).squareRoot() }
 
         var shape: AnyShape {
             switch form {
@@ -429,6 +501,47 @@ struct GraphView: View {
         var links: [BoardLink] = []
         /// The selected node, or the local graph's focus.
         var emphasis: UUID?
+
+        /// Only what already has a place; the rest appears with the next layout.
+        func placed(by placement: Placement?) -> Model {
+            guard let placement else { return Model() }
+            return Model(nodes: nodes.filter { placement.targets[$0.id] != nil },
+                         links: links.filter { placement.targets[$0.from] != nil && placement.targets[$0.to] != nil },
+                         emphasis: emphasis)
+        }
+
+        func layoutInput(aspect: Double?) -> LayoutInput {
+            LayoutInput(
+                nodes: nodes.map {
+                    GraphLayout.Node(id: $0.id, radius: Double($0.radius),
+                                     labelWidth: Double($0.labelSize.width), labelHeight: Double($0.labelSize.height))
+                }.sorted { $0.id.uuidString < $1.id.uuidString },
+                titles: Dictionary(nodes.map { ($0.id, $0.title) }, uniquingKeysWith: { first, _ in first }),
+                links: links.sorted {
+                    ($0.from.uuidString, $0.to.uuidString, $0.kind.rawValue) < ($1.from.uuidString, $1.to.uuidString, $1.kind.rawValue)
+                },
+                aspect: aspect
+            )
+        }
+    }
+
+    /// What the layout depends on, in a fixed order. Selection, hover and colours don't belong here.
+    struct LayoutInput: Equatable, Sendable {
+        let nodes: [GraphLayout.Node]
+        /// Grape draws a label once, so a new title needs a new graph even at the same width.
+        let titles: [UUID: String]
+        let links: [BoardLink]
+        let aspect: Double?
+    }
+
+    struct Placement {
+        let version: Int
+        let targets: [UUID: GraphLayout.Point]
+        /// Where nodes glide in from; without an entry a node starts in place.
+        let starts: [UUID: GraphLayout.Point]
+
+        func target(of id: UUID) -> GraphLayout.Point { targets[id] ?? GraphLayout.Point(x: 0, y: 0) }
+        func start(of id: UUID) -> GraphLayout.Point { starts[id] ?? target(of: id) }
     }
 
     private func buildModel() -> Model {
@@ -466,7 +579,6 @@ struct GraphView: View {
                 neighbours.insert(link.to)
             }
         }
-        let minHit: CGFloat = metrics.minHitTarget * 0.4
         let labelFontSize = TextRole.caption.spec.size * captionScale
 
         let nodes = visible.map { board -> Node in
@@ -493,7 +605,6 @@ struct GraphView: View {
                 fill: style.fill,
                 stroke: style.stroke ?? .clear,
                 strokeWidth: style.strokeWidth,
-                hitRadius: max(radius + 4, minHit),
                 isFocus: board.id == focus,
                 completed: board.isCompleted,
                 labelSize: GraphLabelMetrics.size(of: board.displayTitle, fontSize: labelFontSize)
