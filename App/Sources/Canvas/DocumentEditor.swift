@@ -68,7 +68,8 @@ struct DocumentEditor: View {
             .onChange(of: item.markdown) { item.updatedAt = .now }
         }
         #if os(macOS)
-        .frame(minWidth: 720, idealWidth: 960, minHeight: 520, idealHeight: 720)
+        // The sheet opens at its smallest size: wide enough for two columns, and inside the smallest window (900).
+        .frame(minWidth: 840, idealWidth: 960, minHeight: 520, idealHeight: 720)
         #endif
         #if os(iOS)
         .presentationSizing(.page)
