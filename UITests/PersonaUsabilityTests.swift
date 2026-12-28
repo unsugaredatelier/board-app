@@ -926,36 +926,9 @@ final class PersonaUsabilityTests: XCTestCase {
         shot("keyboard-after-add")
     }
 
-    /// TEMPORARY: does typeKey reach text views at all?
-    func testKeyProbe() {
-        journal = Journal(name: "probe")
-        if isPad { XCUIDevice.shared.orientation = .landscapeLeft }
-        app.launchArguments += ["-uitestFreshStore", "YES", "-uitestCapture", "YES", "-panel.open", "NO", "-pen.palette.shown", "NO"]
-        app.launch(); sleep(2)
-        func probe(_ place: String) {
-            let f = app.descendants(matching: .any).matching(NSPredicate(format: "hasKeyboardFocus == true")).firstMatch
-            guard f.waitForExistence(timeout: 5) else { XCTFail("PROBE \(place) no focus"); return }
-            f.typeText("a")
-            app.typeKey("x", modifierFlags: []); sleep(1)
-            let letter = f.value as? String ?? "-"
-            app.typeKey(.return, modifierFlags: []); sleep(1)
-            let ret = f.value as? String ?? "-"
-            app.typeKey(.enter, modifierFlags: []); sleep(1)
-            XCTFail("PROBE \(place): x=\(letter.debugDescription) return=\(ret.debugDescription) enter=\((f.value as? String ?? "-").debugDescription)")
-        }
-        XCTAssertTrue(newBoard())
-        _ = openAddMenu() && tapMenuItem("포스트잇"); sleep(1)
-        probe("sticky")
-        dismissKeyboard()
-        showSidebar()
-        tapAny("등록", leftmost: true); sleep(1)
-        let editor = app.textViews.firstMatch
-        if editor.waitForExistence(timeout: 5) { editor.tap() }
-        probe("capture")
-    }
-
-    /// Regression: Return on a hardware keyboard ended typing in a sticky or text card instead of
-    /// starting a new line.
+    /// Return starts a new line in a sticky and a text card, and the text card grows to show it.
+    /// (`typeKey(.return)` never reaches a text view in the simulator, so this types a newline;
+    /// Return from a hardware keyboard has to be checked on a device.)
     func testReturnAddsLineInCards() {
         journal = Journal(name: isPad ? "ipad-return" : "iphone-return")
         if isPad { XCUIDevice.shared.orientation = .landscapeLeft }
@@ -966,8 +939,7 @@ final class PersonaUsabilityTests: XCTestCase {
         for kind in ["포스트잇", "텍스트"] {
             XCTAssertTrue(openAddMenu() && tapMenuItem(kind), "\(kind)을(를) 추가하지 못함")
             sleep(1)
-            XCTAssertTrue(type("one", what: kind), "\(kind): 커서가 자동으로 가지 않음")
-            app.typeKey(.return, modifierFlags: [])
+            XCTAssertTrue(type("one\n", what: kind), "\(kind): 커서가 자동으로 가지 않음")
             sleep(1)
             let focused = app.descendants(matching: .any).matching(NSPredicate(format: "hasKeyboardFocus == true")).firstMatch
             guard focused.exists else { XCTFail("\(kind): 엔터를 누르자 입력이 끝남"); continue }

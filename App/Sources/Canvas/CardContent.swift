@@ -157,7 +157,22 @@ private struct TextContent: View {
         .tracking(-0.5 * s)
         .padding(4 * s)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(alignment: .topLeading) { if isEditing { fittingHeight } }
         .onChange(of: item.text) { item.updatedAt = .now }
+    }
+
+    /// Free text has no box to scroll in, so its card grows as lines are added.
+    private var fittingHeight: some View {
+        Text(item.text.hasSuffix("\n") ? item.text + " " : item.text)
+            .font(CanvasType.freeText(s))
+            .tracking(-0.5 * s)
+            .padding(4 * s)
+            .fixedSize(horizontal: false, vertical: true)
+            .onGeometryChange(for: CGFloat.self) { [s] in ($0.size.height / s).rounded(.up) } action: { height in
+                if height > item.height { item.height = height }
+            }
+            .hidden()
+            .accessibilityHidden(true)
     }
 }
 
