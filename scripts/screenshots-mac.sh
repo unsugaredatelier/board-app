@@ -110,5 +110,6 @@ shoot mac-10-calendar-day-dark dark -demoDestination calendar -calendar.mode day
 shoot mac-11-calendar-list light -demoDestination calendar -calendar.mode list
 shoot mac-12-add-task-light light -panel.tab tasks -demoAdd YES
 shoot mac-13-add-event-dark dark -panel.tab events -demoAdd YES
+shoot mac-15-graph-dark dark -demoDestination graph
 DRAG="디자인 레퍼런스>읽을 책" shoot mac-14-sidebar-order dark -demoDestination inbox
 ls -la "$OUT"
