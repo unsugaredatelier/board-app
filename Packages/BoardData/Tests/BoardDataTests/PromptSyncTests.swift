@@ -35,7 +35,10 @@ final class PromptSyncTests: XCTestCase {
     }
 
     func testPendingEditsFollowTheText() throws {
-        let store = BoardStore(context: try Persistence.makeInMemoryContainer().mainContext)
+        // The context doesn't keep its container alive.
+        let container = try Persistence.makeInMemoryContainer()
+        defer { withExtendedLifetime(container) {} }
+        let store = BoardStore(context: container.mainContext)
         XCTAssertNil(store.pendingEdits)
         let board = try store.createRoot(title: "보드", in: .inbox)
         try store.save()
