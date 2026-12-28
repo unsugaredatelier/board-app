@@ -72,9 +72,9 @@ struct GraphView: View {
                         }
                         Series(model.nodes) { node in
                             // Order matters: the outer `symbolSize` sizes the drawn shape, the inner one
-                            // sets the (larger) hit area, so small nodes stay easy to tap and drag.
+                            // decides where Grape ends the lines (`GraphHitTester` does the hit-testing).
                             NodeMark(id: node.id)
-                                .symbolSize(radius: node.hitRadius)
+                                .symbolSize(radius: node.lineRadius)
                                 .symbol(node.shape)
                                 .symbolSize(node.drawnSize)
                                 .foregroundStyle(node.fill)
@@ -104,7 +104,7 @@ struct GraphView: View {
                     .graphOverlay { proxy in
                         // A node's form and its label are one target (≥ min hit target), for taps,
                         // double-taps, drags and pointer hover alike.
-                        let tester = hitTester(proxy, model: model)
+                        let tester = hitTester(proxy, model: model, placement: placement)
                         ZStack(alignment: .topLeading) {
                             if let hovered {
                                 RoundedRectangle(cornerRadius: metrics.rowRadius, style: .continuous)
@@ -372,10 +372,11 @@ struct GraphView: View {
     /// Space between a node's form and its label.
     private static let labelGap = CGFloat(GraphLayout.labelGap)
 
-    private func hitTester(_ proxy: GraphProxy, model: Model) -> GraphHitTester {
+    private func hitTester(_ proxy: GraphProxy, model: Model, placement: Placement) -> GraphHitTester {
         var geometry: [UUID: GraphHitTester.Geometry] = [:]
         for node in model.nodes {
-            geometry[node.id] = .init(radius: node.drawnSize.width / 2, labelSize: node.labelSize)
+            geometry[node.id] = .init(place: moved[node.id] ?? placement.target(of: node.id),
+                                      radius: node.drawnSize.width / 2, labelSize: node.labelSize)
         }
         return GraphHitTester(proxy: proxy, geometry: geometry,
                               minHit: metrics.minHitTarget, labelGap: Self.labelGap)
@@ -456,12 +457,14 @@ struct GraphView: View {
         let fill: Color
         let stroke: Color
         let strokeWidth: CGFloat
-        let hitRadius: CGFloat
         /// The local graph's own board; drawn label in `ink`.
         let isFocus: Bool
         let completed: Bool
         /// The label as drawn, for the node's hit box.
         let labelSize: CGSize
+
+        /// Lines stop just outside the form: Grape ends them at √2 times the radius it is given.
+        var lineRadius: CGFloat { (radius + 2.5) / CGFloat(2).squareRoot() }
 
         var shape: AnyShape {
             switch form {
@@ -568,7 +571,6 @@ struct GraphView: View {
                 neighbours.insert(link.to)
             }
         }
-        let minHit: CGFloat = metrics.minHitTarget * 0.4
         let labelFontSize = TextRole.caption.spec.size * captionScale
 
         let nodes = visible.map { board -> Node in
@@ -595,7 +597,6 @@ struct GraphView: View {
                 fill: style.fill,
                 stroke: style.stroke ?? .clear,
                 strokeWidth: style.strokeWidth,
-                hitRadius: max(radius + 4, minHit),
                 isFocus: board.id == focus,
                 completed: board.isCompleted,
                 labelSize: GraphLabelMetrics.size(of: board.displayTitle, fontSize: labelFontSize)
