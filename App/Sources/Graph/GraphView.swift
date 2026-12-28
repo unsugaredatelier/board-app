@@ -142,6 +142,9 @@ struct GraphView: View {
                                     #endif
                             }
                         }
+                        // Grape draws labels as if every screen were 2x: on an iPhone (3x) they came out
+                        // half as big again as the layout planned for. Rendered at 2 × 1.5 they stay sharp.
+                        .environment(\.displayScale, 2)
                         // A new layout starts afresh from where the nodes are now, and glides over.
                         .id(placement.version)
                         .ignoresSafeArea(edges: .bottom)
