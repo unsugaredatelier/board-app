@@ -991,6 +991,52 @@ final class PersonaUsabilityTests: XCTestCase {
         }
     }
 
+    /// A long document stays inside its card and leaves the rest of the screen where it was.
+    func testLongDocument() {
+        journal = Journal(name: isPad ? "ipad-longdoc" : "iphone-longdoc")
+        if isPad { XCUIDevice.shared.orientation = .landscapeLeft }
+        app.launchArguments += ["-demo", "YES", "-demoBoard", "긴 문서", "-demoLongDoc", "380",
+                                "-panel.open", isPad ? "YES" : "NO", "-pen.palette.shown", "NO"]
+        app.launch()
+        let doc = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH '문서, 답을 정하는'")).firstMatch
+        XCTAssertTrue(doc.waitForExistence(timeout: 30), "문서 카드가 보드에 안 보임")
+        sleep(2)
+        let title = app.buttons["긴 문서"].firstMatch
+        let titleFrame = title.frame
+        XCTAssertLessThan(doc.frame.height, app.frame.height, "문서 카드가 화면보다 큼")
+        XCTAssertEqual(doc.frame.height / doc.frame.width, 380.0 / 320, accuracy: 0.03, "카드가 정해진 크기보다 늘어남")
+        shot("longdoc-1-카드")
+
+        doc.tap()
+        sleep(1)
+        XCTAssertEqual(app.state, .runningForeground, "카드를 누르자 글 속 링크가 열림")
+        XCTAssertEqual(title.frame.minY, titleFrame.minY, accuracy: 1, "문서를 고르자 화면이 밀림")
+        shot("longdoc-2-선택")
+
+        if isPad {
+            app.buttons["문서 열기"].firstMatch.tap()
+        } else {
+            doc.doubleTap()
+        }
+        let done = app.buttons["완료"].firstMatch
+        XCTAssertTrue(done.waitForExistence(timeout: 5), "문서가 안 열림")
+        sleep(1)
+        shot("longdoc-3-열기")
+        app.buttons["읽기"].firstMatch.tap()
+        XCTAssertTrue(app.textViews.firstMatch.waitForNonExistence(timeout: 10), "읽기로 바꿔도 편집 칸이 남아 있음")
+        app.swipeUp()
+        sleep(1)
+        shot("longdoc-4-읽기")
+        app.buttons["쓰기"].firstMatch.tap()
+        sleep(1)
+        XCTAssertTrue(app.textViews.firstMatch.exists, "쓰기로 바꿔도 편집 칸이 없음")
+        shot("longdoc-5-쓰기")
+        done.tap()
+        XCTAssertTrue(doc.waitForExistence(timeout: 5))
+        sleep(1)
+        XCTAssertEqual(title.frame.minY, titleFrame.minY, accuracy: 1, "문서를 닫자 화면이 밀림")
+    }
+
     /// The field still has focus two seconds after it was tapped.
     private func keyboardStays(on field: XCUIElement, what: String) -> Bool {
         sleep(2)

@@ -15,6 +15,14 @@ on:
         type: choice
         options: [macos-26, macos-15, macos-15-intel]
         default: macos-26
+      mac_shots:
+        description: "Only the Mac shots whose name matches this pattern, e.g. longdoc (empty = everything, iPhone and iPad too)"
+        type: string
+        default: ""
+      mac_ref:
+        description: "Commit to build for the Mac shots, to compare with an earlier version (empty = the chosen branch)"
+        type: string
+        default: ""
 
 concurrency:
   group: screenshots-${{ github.ref }}-${{ inputs.mac_runner }}
@@ -25,6 +33,7 @@ permissions:
 
 jobs:
   screenshots:
+    if: ${{ !inputs.mac_shots }}
     runs-on: ${{ inputs.runner || 'macos-15' }}
     timeout-minutes: 45
     steps:
@@ -60,6 +69,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.mac_ref }}
       - name: Select newest stable Xcode
         run: |
           XCODE=$(ls -d /Applications/Xcode_*.app | grep -vi beta | sort -V | tail -1)
@@ -67,6 +78,8 @@ jobs:
           xcodebuild -version
       - run: ci/generate-project.sh
       - run: scripts/screenshots-mac.sh
+        env:
+          ONLY_SHOTS: ${{ inputs.mac_shots }}
       - name: Publish to the ui-shots-mac branch
         if: ${{ !cancelled() }}
         run: |
