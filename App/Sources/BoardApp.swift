@@ -29,6 +29,11 @@ struct BoardApp: App {
         if storeError == nil, Self.usesSyncedStore {
             ReminderScheduler.shared.start(container: container)
         }
+        #if os(macOS)
+        if storeError == nil, Self.usesSyncedStore || ClaudeConnector.isTest {
+            ClaudeConnector.shared.start(container: container)
+        }
+        #endif
     }
 
     private static var usesSyncedStore: Bool {
@@ -52,6 +57,10 @@ struct BoardApp: App {
             .frame(minWidth: 900, minHeight: 600)
             #endif
             .task { repairTree() }
+            .task { PromptSync.shared.start(container) }
+            #if DEBUG
+            .task { if DemoData.ringsDigest { await ReminderScheduler.shared.requestAuthorizationIfNeeded() } }
+            #endif
             .onChange(of: sync.importCount) { repairTree() }
         }
         .modelContainer(container)
@@ -60,17 +69,44 @@ struct BoardApp: App {
             SidebarCommands()
             #endif
             BoardCommands()
+            #if os(macOS)
+            ConnectorCommands()
+            #endif
         }
         .onChange(of: scenePhase) { _, phase in
             // Leaving the app: write everything now; iOS may end the process without warning.
             if phase != .active { SaveStatus.shared.flush(BoardStore(context: container.mainContext)) }
-            // Back in the app: permission may have changed in Settings, alarms may have passed.
-            if phase == .active { ReminderScheduler.shared.setNeedsReschedule() }
+            if phase == .active { PromptSync.shared.start(container) }
+            if phase == .background { PromptSync.shared.finishInBackground(sync) }
+            if phase == .background { AffiliationScope.shared.appLeft() }
+            if phase == .active { AffiliationScope.shared.appReturned() }
+            if phase == .active { ReminderScheduler.shared.appBecameActive() }
+            #if DEBUG
+            if phase == .background, DemoData.ringsDigest {
+                Task { await ReminderScheduler.shared.previewDigest(container: container) }
+            }
+            #endif
+            #if os(iOS)
+            if phase == .background { ReminderScheduler.shared.scheduleBackgroundRefresh() }
+            #endif
         }
+        #if os(iOS)
+        .backgroundTask(.appRefresh(ReminderScheduler.refreshTaskID)) {
+            await ReminderScheduler.shared.backgroundRefresh()
+        }
+        #endif
         #if os(macOS)
         .defaultSize(width: 1200, height: 800)
         .windowResizability(.contentMinSize)
         .windowToolbarStyle(.unified(showsTitle: true))
+        #endif
+
+        #if os(macOS)
+        Window("클로드 연결", id: ConnectorView.windowID) {
+            ConnectorView().deviceMetrics()
+        }
+        .windowResizability(.contentSize)
+        .commandsRemoved()
         #endif
     }
 
@@ -89,7 +125,9 @@ struct BoardApp: App {
         }
         // UI tests start every run on an empty store that never touches iCloud.
         if UserDefaults.standard.bool(forKey: "uitestFreshStore") {
-            return try Persistence.makeInMemoryContainer()
+            let container = try Persistence.makeInMemoryContainer()
+            DemoData.seedAffiliations(container.mainContext)
+            return container
         }
         if DemoData.isEnabled {
             let container = try Persistence.makeInMemoryContainer()

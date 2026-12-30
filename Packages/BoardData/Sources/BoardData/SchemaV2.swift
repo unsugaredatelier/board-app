@@ -120,13 +120,3 @@ public enum SchemaV2: VersionedSchema {
         }
     }
 }
-
-public typealias Board = SchemaV2.Board
-public typealias CanvasItem = SchemaV2.CanvasItem
-
-public enum BoardMigrationPlan: SchemaMigrationPlan {
-    public static var schemas: [any VersionedSchema.Type] { [SchemaV1.self, SchemaV2.self] }
-    public static var stages: [MigrationStage] {
-        [.lightweight(fromVersion: SchemaV1.self, toVersion: SchemaV2.self)]
-    }
-}

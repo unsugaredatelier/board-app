@@ -1,5 +1,6 @@
 import SwiftUI
 import Grape
+import BoardCore
 #if canImport(UIKit)
 import UIKit
 #elseif canImport(AppKit)
@@ -16,14 +17,12 @@ struct GraphHitTarget: Equatable {
 }
 
 /// Finds which node a point in the graph overlay belongs to, counting the label as part of the node.
-///
-/// Grape only hit-tests the node's form (a circle of `symbolSize(radius:)`) and keeps node positions
-/// private. So we ask Grape along the row to the left of the point (where a label's node must sit),
-/// recover the found node's exact centre from the edges of its hit circle, and then check the point
-/// against that node's form+label box. Labels are drawn in screen points, so all sizes here are too.
+/// Labels are drawn in screen points, so all sizes here are too.
 @MainActor
 struct GraphHitTester {
     struct Geometry {
+        /// The node's place in the layout's coordinates.
+        let place: GraphLayout.Point
         /// Drawn radius of the form.
         let radius: CGFloat
         let labelSize: CGSize
@@ -38,44 +37,24 @@ struct GraphHitTester {
 
     private var padding: CGFloat { minHit >= 44 ? 6 : 3 }
 
-    /// The node at `point`, with its form+label box.
+    /// The node at `point`, with its form+label box. Where boxes overlap, the form or label
+    /// closest to the point wins.
     func target(at point: CGPoint) -> GraphHitTarget? {
-        // 1. The form itself (Grape's own hit circle) always wins.
-        if let id = node(at: point), let target = target(for: id, near: point) {
-            return target
-        }
-
-        // 2. A label: its node sits to the left of the point, roughly on the same row.
-        let reach = geometry.values.map { $0.radius + labelGap + $0.labelSize.width + padding }.max() ?? 0
-        let rowStep: CGFloat = 8
-        let columnStep: CGFloat = 6
-        var tried: Set<UUID> = []
-        var best: (target: GraphHitTarget, score: CGFloat)?
-        for dy in [0, -rowStep, rowStep, -2 * rowStep, 2 * rowStep] {
-            var dx: CGFloat = 0
-            while dx <= reach {
-                let probe = CGPoint(x: point.x - dx, y: point.y + dy)
-                dx += columnStep
-                guard let id = node(at: probe), tried.insert(id).inserted,
-                      let target = target(for: id, near: probe),
-                      target.rect.contains(point) else { continue }
-                // Prefer the label whose row the point is closest to.
-                let score = abs(point.y - target.center.y)
-                if best == nil || score < best!.score { best = (target, score) }
+        let transform = proxy.finalTransform
+        var best: (target: GraphHitTarget, distance: CGFloat)?
+        for (id, geo) in geometry {
+            let spot = transform.apply(to: SIMD2(geo.place.x, geo.place.y))
+            let center = CGPoint(x: spot.x, y: spot.y)
+            let rect = rect(for: geo, at: center)
+            guard rect.contains(point) else { continue }
+            let right = center.x + geo.radius + labelGap + geo.labelSize.width
+            let dx = max(0, center.x - geo.radius - point.x, point.x - right)
+            let distance = hypot(dx, point.y - center.y)
+            if best == nil || distance < best!.distance {
+                best = (GraphHitTarget(id: id, center: center, rect: rect), distance)
             }
         }
         return best?.target
-    }
-
-    // MARK: Pieces
-
-    private func node(at point: CGPoint) -> UUID? {
-        proxy.node(of: UUID.self, at: point)
-    }
-
-    private func target(for id: UUID, near point: CGPoint) -> GraphHitTarget? {
-        guard let geo = geometry[id], let center = center(of: id, near: point) else { return nil }
-        return GraphHitTarget(id: id, center: center, rect: rect(for: geo, at: center))
     }
 
     /// Form + gap + label, padded, at least `minHit` in both directions.
@@ -89,37 +68,6 @@ struct GraphHitTester {
             rect = rect.insetBy(dx: -(minHit - rect.width) / 2, dy: 0)
         }
         return rect
-    }
-
-    /// The centre of `id`'s hit circle: the midpoint of its horizontal chord through `point`,
-    /// then the midpoint of its vertical chord through that x.
-    private func center(of id: UUID, near point: CGPoint) -> CGPoint? {
-        guard let right = reach(of: id, from: point, along: CGVector(dx: 1, dy: 0)),
-              let left = reach(of: id, from: point, along: CGVector(dx: -1, dy: 0)) else { return nil }
-        let x = point.x + (right - left) / 2
-        let column = CGPoint(x: x, y: point.y)
-        guard let down = reach(of: id, from: column, along: CGVector(dx: 0, dy: 1)),
-              let up = reach(of: id, from: column, along: CGVector(dx: 0, dy: -1)) else { return nil }
-        return CGPoint(x: x, y: point.y + (down - up) / 2)
-    }
-
-    /// How far from `start` (which is inside `id`'s circle) the circle ends along `direction`.
-    private func reach(of id: UUID, from start: CGPoint, along direction: CGVector) -> CGFloat? {
-        func inside(_ distance: CGFloat) -> Bool {
-            node(at: CGPoint(x: start.x + direction.dx * distance, y: start.y + direction.dy * distance)) == id
-        }
-        var inner: CGFloat = 0
-        var outer: CGFloat = 2
-        while inside(outer) {
-            inner = outer
-            outer *= 2
-            if outer > 512 { return nil }
-        }
-        for _ in 0..<7 {
-            let mid = (inner + outer) / 2
-            if inside(mid) { inner = mid } else { outer = mid }
-        }
-        return (inner + outer) / 2
     }
 }
 
@@ -145,12 +93,14 @@ enum GraphLabelMetrics {
     }
 }
 
-/// Drag on a node (form or label) moves it; drag elsewhere pans. Mirrors Grape's own drag gesture,
-/// but uses `GraphHitTester` and keeps the grab offset so a node picked up by its label doesn't jump.
+/// Drag on a node (form or label) moves it, and it stays where it is dropped; drag elsewhere pans.
+/// Mirrors Grape's own drag gesture, but uses `GraphHitTester` and keeps the grab offset so a node picked up by its label doesn't jump.
 struct GraphNodeDrag: ViewModifier {
     let proxy: GraphProxy
     let tester: GraphHitTester
-    var onStart: () -> Void = {}
+    var onStart: () -> Void
+    /// The dropped node and its new place in the layout's coordinates.
+    var onDrop: (UUID, GraphLayout.Point) -> Void
 
     private enum DragState {
         case node(UUID, offset: CGSize)
@@ -189,8 +139,11 @@ struct GraphNodeDrag: ViewModifier {
 
     private func ended(_ value: DragGesture.Value) {
         switch state {
-        case .node(let id, _):
-            proxy.setNodeFixation(nodeID: id, fixation: nil)
+        case .node(let id, let offset):
+            fix(id, at: value.location, offset: offset)
+            let center = SIMD2(Double(value.location.x - offset.width), Double(value.location.y - offset.height))
+            let point = proxy.finalTransform.invert(center)
+            onDrop(id, GraphLayout.Point(x: point.x, y: point.y))
         case .background(let last):
             pan(from: last, to: value.location)
         case nil:

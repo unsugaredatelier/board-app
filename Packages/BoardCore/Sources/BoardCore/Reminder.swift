@@ -1,12 +1,15 @@
 import Foundation
 
-/// One alarm on a task (relative to its due date) or an event (relative to its start).
+/// One alarm on a task or an event: relative to its due date or start, or at a moment of its own.
 /// Stored on the board and synced, so every device schedules the same alarms for itself.
 public enum Reminder: Hashable, Codable, Sendable {
     /// For an item with a time: this many minutes before it. `0` = at the time.
     case minutesBefore(Int)
     /// For a whole-day item: this many days before, at `minuteOfDay` (minutes after midnight).
     case daysBefore(Int, minuteOfDay: Int)
+    /// At a chosen date and time, whatever the item's own date is. Works without one, too.
+    /// Builds before this case can't read a list that contains it and show no alarms for that item.
+    case at(Date)
 
     /// 09:00, the time an all-day alarm rings unless changed.
     public static let defaultMinuteOfDay = 9 * 60
@@ -32,20 +35,41 @@ public enum Reminder: Hashable, Codable, Sendable {
         case .daysBefore(let days, let minuteOfDay):
             guard let day = calendar.date(byAdding: .day, value: -days, to: calendar.startOfDay(for: anchor)) else { return nil }
             return calendar.date(byAdding: .minute, value: minuteOfDay, to: day)
+        case .at(let date):
+            return date
         }
     }
 
-    /// Whether it belongs with whole-day items in the editor.
-    public var isAllDayKind: Bool {
-        if case .daysBefore = self { return true }
+    /// Whether it has a date of its own instead of following the item's.
+    public var isAbsolute: Bool {
+        if case .at = self { return true }
         return false
     }
 
-    /// Ordering for display: earliest-ringing last, like the system calendar ("1일 전" above "정시").
+    /// The time a new `.at` alarm starts from: 09:00 on the item's day, or the next full hour
+    /// when that has passed or the item has no date.
+    public static func suggestedTime(anchor: Date?, now: Date = Date(), calendar: Calendar = .current) -> Date {
+        if let anchor, let morning = calendar.date(byAdding: .minute, value: defaultMinuteOfDay, to: calendar.startOfDay(for: anchor)),
+           morning > now { return morning }
+        return calendar.nextDate(after: now, matching: DateComponents(minute: 0, second: 0), matchingPolicy: .nextTime)
+            ?? now.addingTimeInterval(3600)
+    }
+
+    /// For a repeating item that moved from one occurrence to the next: a chosen time moves by as
+    /// many days, so it rings for the new occurrence as well. Relative alarms follow by themselves.
+    public func moved(from old: Date, to new: Date, calendar: Calendar = .current) -> Reminder {
+        guard case .at(let date) = self else { return self }
+        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: old), to: calendar.startOfDay(for: new)).day ?? 0
+        return calendar.date(byAdding: .day, value: days, to: date).map(Reminder.at) ?? self
+    }
+
+    /// Ordering for display, highest first, like the system calendar ("1일 전" above "정시").
+    /// Chosen times come after the relative ones, soonest first.
     public var sortKey: Int {
         switch self {
         case .minutesBefore(let m): m
         case .daysBefore(let d, let minuteOfDay): d * 1440 + (1440 - minuteOfDay)
+        case .at(let date): -Int(date.timeIntervalSince1970 / 60)
         }
     }
 
@@ -64,10 +88,9 @@ public enum Reminder: Hashable, Codable, Sendable {
 }
 
 /// What the reminder planner reads from a task or event.
-public protocol ReminderAttributes: ScheduleAttributes {
+public protocol ReminderAttributes: ScheduleAttributes, AllDayAttributes {
     var id: UUID { get }
     var title: String { get }
-    var isAllDay: Bool { get }
     var reminders: [Reminder] { get }
 }
 
@@ -77,8 +100,8 @@ public struct PlannedReminder: Hashable, Sendable {
     public let role: BoardRole
     public let title: String
     public let fireDate: Date
-    /// Due date of the task or start of the event.
-    public let anchor: Date
+    /// Due date of the task or start of the event. `nil` for a task without a due date.
+    public let anchor: Date?
     public let allDay: Bool
     /// Event end, for the notification text.
     public let end: Date?
@@ -103,35 +126,42 @@ public enum ReminderPlanner {
     public static let defaultLimit = 56
 
     /// The alarms that should be waiting on a device right now, soonest first.
-    /// Completed tasks, items without a date, and alarms already past are left out.
+    /// Completed tasks, relative alarms on items without a date, and alarms already past are left out.
     /// A repeating task rings for its current occurrence; completing it moves the due date,
     /// and the next plan picks up the new one.
     public static func plan(_ items: [some ReminderAttributes], now: Date = Date(), calendar: Calendar = .current, limit: Int = defaultLimit) -> [PlannedReminder] {
         var seen = Set<String>()
         var result: [PlannedReminder] = []
         for item in items where !item.reminders.isEmpty {
-            let anchor: Date
+            var anchors: [(start: Date?, end: Date?)]
             let allDay: Bool
-            var end: Date? = nil
             switch item.role {
             case .board:
                 continue
             case .task:
-                guard !item.isCompleted, let due = item.dueDate else { continue }
-                anchor = due
+                guard !item.isCompleted else { continue }
+                anchors = [(item.dueDate, nil)]
                 allDay = !item.hasDueTime
             case .event:
-                guard let start = item.startDate else { continue }
-                anchor = start
+                anchors = [(item.startDate, item.endDate)]
                 allDay = item.isAllDay
-                end = item.endDate
+                if item.recurrence != nil {
+                    // Its coming occurrences: enough to keep ringing until the app plans again.
+                    let window = DateInterval(start: now, duration: 60 * 86400)
+                    anchors = Occurrences.of(item, overlapping: window, calendar: calendar).prefix(12).map { ($0.start, $0.end) }
+                }
             }
-            for reminder in item.reminders {
-                guard let fire = reminder.fireDate(anchor: anchor, allDay: allDay, calendar: calendar), fire > now else { continue }
-                let planned = PlannedReminder(boardID: item.id, role: item.role, title: item.title,
-                                              fireDate: fire, anchor: anchor, allDay: allDay, end: end)
-                // Two alarms landing on the same minute ring once.
-                if seen.insert(planned.identifier).inserted { result.append(planned) }
+            for (anchor, end) in anchors {
+                for reminder in item.reminders {
+                    // Only an alarm with a time of its own can ring for an item without a date.
+                    guard anchor != nil || reminder.isAbsolute,
+                          let fire = reminder.fireDate(anchor: anchor ?? now, allDay: allDay, calendar: calendar), fire > now
+                    else { continue }
+                    let planned = PlannedReminder(boardID: item.id, role: item.role, title: item.title,
+                                                  fireDate: fire, anchor: anchor, allDay: allDay, end: end)
+                    // Two alarms landing on the same minute ring once.
+                    if seen.insert(planned.identifier).inserted { result.append(planned) }
+                }
             }
         }
         result.sort { ($0.fireDate, $0.identifier) < ($1.fireDate, $1.identifier) }

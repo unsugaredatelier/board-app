@@ -52,6 +52,17 @@ final class CanvasViewport {
     var fitFloor: CGFloat?
     /// The window's chrome; set by the board screen.
     var chrome: ChromeLayout?
+    /// A finger is scrolling or pinching the board right now. Cards don't move meanwhile.
+    @ObservationIgnored var isNavigating = false
+    @ObservationIgnored private var navigationEnded = Date.distantPast
+    /// A lifted finger that was scrolling is not a tap on the card under it.
+    var ignoresTaps: Bool { isNavigating || Date.now.timeIntervalSince(navigationEnded) < 0.15 }
+
+    func endNavigating() {
+        isNavigating = false
+        navigationEnded = .now
+    }
+
     /// A zoom the surface should animate to, keeping the middle of the screen in place, then clear.
     var zoomRequest: CGFloat?
 
@@ -146,6 +157,16 @@ extension EnvironmentValues {
     }
 }
 
+/// What a finger landing on the canvas would grab.
+enum CanvasGrip {
+    /// Nothing of ours: empty canvas, or something else is in charge.
+    case none
+    /// A card that isn't selected: dragging it scrolls the board.
+    case card
+    /// The selected card or one of its handles: one finger moves, resizes or turns it.
+    case selected
+}
+
 /// Something placed on a canvas: a child board (incl. task/event) or a canvas item.
 enum CanvasCard: Identifiable {
     case board(Board)
@@ -178,6 +199,19 @@ enum CanvasCard: Identifiable {
             }
         }
     }
+
+    var isImage: Bool { image != nil }
+
+    /// The item, if this card is a picture.
+    var image: CanvasItem? {
+        if case .item(let i) = self, i.kind == .image { i } else { nil }
+    }
+
+    /// Degrees clockwise; only pictures turn.
+    var rotation: Double { image?.rotation ?? 0 }
+
+    /// The upright area the card covers, counting its rotation.
+    var bounds: CGRect { ImageGeometry.bounds(of: frame, rotation: rotation) }
 
     var z: Double {
         get {
@@ -261,7 +295,7 @@ enum CanvasCard: Identifiable {
             switch i.kind {
             case .document: i.markdown.firstLine ?? "문서"
             case .link: i.text.isEmpty ? (i.urlString ?? "링크") : i.text
-            case .image: "이미지"
+            case .image: i.fileName ?? "이미지"
             case .file: i.fileName ?? "파일"
             default: i.text.firstLine ?? "포스트잇"
             }

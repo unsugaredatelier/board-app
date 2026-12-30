@@ -1,7 +1,7 @@
 import Foundation
 @testable import BoardCore
 
-final class Node: BoardTreeNode, ScheduleAttributes {
+final class Node: BoardTreeNode, ScheduleAttributes, AllDayAttributes {
     let title: String
     weak var treeParent: Node?
     var treeChildren: [Node] = []
@@ -12,6 +12,8 @@ final class Node: BoardTreeNode, ScheduleAttributes {
     var hasDueTime = false
     var startDate: Date?
     var endDate: Date?
+    var isAllDay = false
+    var recurrence: Recurrence?
 
     init(_ title: String, role: BoardRole = .board, category: BoardCategory? = nil) {
         self.title = title

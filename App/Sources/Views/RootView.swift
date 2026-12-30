@@ -18,6 +18,11 @@ struct RootView: View {
     ]
 
     @Query(filter: plainBoards, sort: sidebarOrder) private var boards: [Board]
+    @AffiliationLens private var lens
+    @State private var asking: AffiliationRequest?
+    @State private var editingAffiliations = false
+    /// What was being made when the first names had to be written. Goes on once there are some.
+    @State private var afterNaming: (() -> Void)?
 
     /// iPad starts with the sidebar shown and only ever switches between `.all` and `.detailOnly`,
     /// so our own toggle always knows whether the sidebar is out.
@@ -35,12 +40,13 @@ struct RootView: View {
     @State private var renaming: Board?
     @State private var renameText = ""
     @State private var moving: Board?
+    @State private var capturing = false
     @State private var deleting: Board?
     @State private var completing: Board?
     @State private var errorMessage: String?
     @State private var feedback = 0
     @State private var windowWidth: CGFloat = 0
-    @State private var advanced: (token: UUID, message: String, receipt: BoardStore.CompletionReceipt)?
+    @State private var advanced: (token: UUID, message: String, undo: () throws -> Bool)?
 
     private var store: BoardStore { BoardStore(context: context) }
     /// Any board, including task and event boards opened from a card or a list.
@@ -74,6 +80,7 @@ struct RootView: View {
                             Button("사이드바 보기", systemImage: "sidebar.left") { toggleSidebar() }
                                 .help("사이드바 보기 (⌃⌘S)")
                         }
+                        ToolbarItem(placement: .topBarLeading) { CaptureButton(actions: actions) }
                     }
                 }
                 .overlay(alignment: .leading) { sidebarEdgeSwipe }
@@ -94,15 +101,16 @@ struct RootView: View {
         .onAppear {
             switch DemoData.initialDestination {
             case "tasks": destination = .tasks
+            case "inbox": destination = .inbox
             case "calendar": destination = .calendar
             case "graph": destination = .graph
             default: break
             }
-            if selection == nil, let title = DemoData.initialBoardTitle {
+            if destination == nil, let title = DemoData.initialBoardTitle {
                 selection = boards.first { $0.title == title }?.id
                 expanded = Set(boards.filter { !$0.subBoards.isEmpty }.map(\.id))
             }
-            if destination == nil, DeviceClass.current == .mac { destination = .smart(.today) }
+            if destination == nil, DeviceClass.current == .mac { destination = .tasks }
         }
         .onChange(of: destination) { _, _ in
             if DeviceClass.current == .mac { searchText = "" }
@@ -112,6 +120,12 @@ struct RootView: View {
             guard let id else { return }
             ReminderScheduler.shared.openRequest = nil
             destination = .board(id)
+        }
+        .onChange(of: ReminderScheduler.shared.openCalendarRequest, initial: true) { _, requested in
+            // The tapped morning summary opens the calendar, which starts on today.
+            guard requested else { return }
+            ReminderScheduler.shared.openCalendarRequest = false
+            destination = .calendar
         }
         .sensoryFeedback(.success, trigger: feedback)
         .alert("이름 변경", isPresented: isPresent($renaming)) {
@@ -148,9 +162,16 @@ struct RootView: View {
         }
         .sheet(item: $moving) { board in
             MoveSheet(board: board, boards: boards) { destination in
-                if perform({ try store.move(board, to: destination) }) { reveal(board) }
+                move([board], to: destination, afterSheet: true) { reveal(board) }
             }
         }
+        .sheet(isPresented: $capturing) { CaptureSheet(boards: boards, commit: addCaptured) }
+        .sheet(item: $asking) { AffiliationPicker(request: $0) }
+        .sheet(isPresented: $editingAffiliations, onDismiss: {
+            let next = afterNaming
+            afterNaming = nil
+            if !lens.all.isEmpty { next?() }
+        }) { AffiliationEditor() }
         .alert("문제가 생겼어요", isPresented: isPresent($errorMessage)) {
             Button("확인", role: .cancel) {}
         } message: {
@@ -179,16 +200,18 @@ struct RootView: View {
 
     @ViewBuilder
     private var detail: some View {
-            if let lens = destination?.taskLens {
+            if destination == .inbox {
+                InboxView(actions: actions).captureBar(actions)
+            } else if destination == .tasks {
                 #if os(macOS)
-                MacTaskDesk(lens: lens, actions: actions)
+                MacTaskDesk(actions: actions)
                 #else
-                TaskListView(actions: actions)
+                TaskListView(actions: actions).captureBar(actions)
                 #endif
             } else if destination == .calendar {
-                CalendarView(actions: actions)
+                CalendarView(actions: actions).captureBar(actions)
             } else if destination == .graph {
-                GraphView(actions: actions)
+                GraphView(actions: actions).captureBar(actions)
             } else if let board = selectedBoard {
                 BoardCanvasScreen(board: board, actions: actions)
                     .id(board.id)
@@ -212,17 +235,24 @@ struct RootView: View {
         BoardActions(
             selected: selectedBoard,
             newBoard: { category in
-                let category = category ?? selectedBoard?.category ?? .projects
-                perform {
-                    let board = try store.createRoot(title: "", in: category)
-                    selection = board.id
+                // A board made here is deliberate, so it gets an area even next to an unsorted item.
+                let current = selectedBoard?.category
+                let category = category ?? (current == .inbox ? nil : current) ?? .projects
+                askAffiliation("새 보드의 소속") { ids in
+                    perform {
+                        let board = try store.createRoot(title: "", in: category)
+                        store.setAffiliations(ids, for: board)
+                        selection = board.id
+                    }
                 }
             },
             newChild: { parent in
-                perform {
-                    let board = store.createChild(title: "", in: parent)
-                    expanded.formUnion(parent.path.map(\.id))
-                    selection = board.id
+                ensureAffiliation(parent) {
+                    perform {
+                        let board = store.createChild(title: "", in: parent)
+                        expanded.formUnion(parent.path.map(\.id))
+                        selection = board.id
+                    }
                 }
             },
             rename: { board in
@@ -235,14 +265,32 @@ struct RootView: View {
             },
             delete: { deleting = $0 },
             drop: { ids, destination in
-                let dropped = ids.compactMap(UUID.init(uuidString:)).compactMap { id in boards.first { $0.id == id } }
+                let dropped = ids.compactMap(UUID.init(uuidString:)).compactMap { id in
+                    boards.first { $0.id == id } ?? (try? store.board(id: id))
+                }
                 guard !dropped.isEmpty else { return false }
-                let moved = perform { try store.move(dropped, to: destination) }
-                guard moved else { return false }
-                if case .board(let parent) = destination { expanded.formUnion(parent.path.map(\.id)) }
-                return moved
+                return move(dropped, to: destination) {
+                    if case .board(let parent) = destination { expanded.formUnion(parent.path.map(\.id)) }
+                }
             },
+            place: { ids, side, target in
+                let dropped = ids.compactMap(UUID.init(uuidString:)).compactMap { id in
+                    boards.first { $0.id == id } ?? (try? store.board(id: id))
+                }
+                guard !dropped.isEmpty else { return false }
+                return place(dropped, side, target)
+            },
+            sort: { sort($0, by: $1) },
             select: { selection = $0 },
+            capture: {
+                if lens.all.isEmpty {
+                    // Whatever is sorted into an area needs one.
+                    afterNaming = { capturing = true }
+                    editingAffiliations = true
+                } else {
+                    capturing = true
+                }
+            },
             toggleTask: { task in
                 if task.isCompleted {
                     perform { store.reopen(task) }
@@ -252,9 +300,88 @@ struct RootView: View {
                     complete(task, includingSubtasks: false)
                 }
             },
+            askAffiliation: { title, afterSheet, done in askAffiliation(title, afterSheet: afterSheet, done) },
+            ensureAffiliation: { board, then in ensureAffiliation(board, then) },
+            changeAffiliation: { board in
+                guard !lens.all.isEmpty else { editingAffiliations = true; return }
+                asking = AffiliationRequest(title: "‘\(board.displayTitle)’의 소속", current: board.ownAffiliations ?? [],
+                                            canFollow: board.parent.map { !$0.affiliations.isEmpty } ?? false) { ids in
+                    perform { store.setAffiliations(ids, for: board) }
+                }
+            },
+            editAffiliations: { editingAffiliations = true },
             show: { destination = $0 },
             toggleSidebar: { toggleSidebar() }
         )
+    }
+
+    // MARK: Affiliations
+
+    /// Nothing is made or filed without an affiliation. The one being shown is taken without asking.
+    private func askAffiliation(_ title: String, message: String? = nil, afterSheet: Bool = false, _ done: @escaping (Set<UUID>) -> Void) {
+        if let scope = lens.scope { return done([scope]) }
+        let ask = {
+            asking = AffiliationRequest(title: title, message: message) { done($0 ?? []) }
+        }
+        if lens.all.isEmpty { afterNaming = ask }
+        let open = { if lens.all.isEmpty { editingAffiliations = true } else { ask() } }
+        guard afterSheet else { return open() }
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(500))
+            open()
+        }
+    }
+
+    /// Boards from before affiliations existed are asked about once, at their top.
+    private func ensureAffiliation(_ board: Board, _ then: @escaping () -> Void) {
+        guard !lens.isDecided(board) else { return then() }
+        let root = board.root
+        askAffiliation("‘\(root.displayTitle)’의 소속", message: "안에 만드는 보드도 이 소속을 따라요.") { ids in
+            guard perform({ store.setAffiliations(ids, for: root) }) else { return }
+            then()
+        }
+    }
+
+    /// Filing under an area asks for an affiliation when something being filed has none.
+    @discardableResult
+    private func move(_ moving: [Board], to destination: BoardStore.Destination, afterSheet: Bool = false, then: @escaping () -> Void) -> Bool {
+        let undecided = moving.filter { !lens.isDecided($0) }
+        guard case .category(let category) = destination, category != .inbox, category != .archives, !undecided.isEmpty else {
+            guard perform({ try store.move(moving, to: destination) }) else { return false }
+            then()
+            return true
+        }
+        askAffiliation(affiliationTitle(for: undecided), afterSheet: afterSheet) { ids in
+            let moved = perform {
+                try store.move(moving, to: destination)
+                undecided.forEach { store.setAffiliations(ids, for: $0) }
+            }
+            if moved { then() }
+        }
+        return true
+    }
+
+    /// Reordering never asks. Coming to the top of another area is filing, so it asks like `move`.
+    private func place(_ moving: [Board], _ side: BoardStore.Side, _ target: Board) -> Bool {
+        let place = { withAnimation(Motion.standard) { perform { try store.place(moving, side, target) } } }
+        let filed = moving.filter { $0 !== target && ($0.parent != nil || $0.rootCategory != target.rootCategory) }
+        let undecided = filed.filter { !lens.isDecided($0) }
+        guard target.parent == nil, let category = target.rootCategory, category != .inbox, category != .archives, !undecided.isEmpty else {
+            return place()
+        }
+        askAffiliation(affiliationTitle(for: undecided)) { ids in
+            withAnimation(Motion.standard) {
+                _ = perform {
+                    try store.place(moving, side, target)
+                    undecided.forEach { store.setAffiliations(ids, for: $0) }
+                }
+            }
+        }
+        return true
+    }
+
+    private func affiliationTitle(for undecided: [Board]) -> String {
+        undecided.count == 1 ? "‘\(undecided[0].displayTitle)’의 소속" : "\(undecided.count)개의 소속"
     }
 
     /// Completes a task. A repeating task moves to its next date instead, which a stray tap
@@ -269,7 +396,28 @@ struct RootView: View {
         let token = UUID()
         let message = !task.isCompleted ? "다음 회차 " + (task.dueDate.map { ScheduleFormat.relativeDay($0) } ?? "")
             : (includingSubtasks ? "하위 태스크까지 처리했어요" : (repeats ? "반복을 마쳤어요" : "완료했어요"))
-        withAnimation(Motion.quick) { advanced = (token, message, receipt) }
+        withAnimation(Motion.quick) { advanced = (token, message, { try store.undoCompletion(receipt) }) }
+    }
+
+    private func addCaptured(_ items: [CapturedItem]) -> Bool {
+        let receipt: BoardStore.CaptureReceipt
+        do { receipt = try store.add(items) } catch { return false }
+        // The items are in the app either way; a failed write has its own notice and retry.
+        if SaveStatus.shared.flush(store) { feedback += 1 }
+        withAnimation(Motion.quick) {
+            advanced = (UUID(), "\(items.count)개를 등록했어요", { try store.undo(receipt) })
+        }
+        return true
+    }
+
+    /// Sorting replaces an order made by hand, so it can be undone.
+    private func sort(_ place: BoardStore.Destination, by order: BoardSort) {
+        var receipt: BoardStore.OrderReceipt?
+        let sorted = withAnimation(Motion.standard) { perform { receipt = try store.sort(place, by: order) } }
+        guard sorted, let receipt else { return }
+        withAnimation(Motion.quick) {
+            advanced = (UUID(), "\(order.displayName)으로 정렬했어요", { try store.undo(receipt) })
+        }
     }
 
     @ViewBuilder
@@ -279,10 +427,10 @@ struct RootView: View {
                 Text(advanced.message).typed(.meta).foregroundStyle(Palette.ink).lineLimit(2)
                 Button("되돌리기") {
                     do {
-                        if try store.undoCompletion(advanced.receipt) {
+                        if try advanced.undo() {
                             SaveStatus.shared.flush(store)
                         } else {
-                            errorMessage = "그사이 태스크가 변경되거나 삭제되어 되돌릴 수 없어요."
+                            errorMessage = "그사이 바뀌거나 삭제되어 되돌릴 수 없어요."
                         }
                     } catch { errorMessage = error.localizedDescription }
                     self.advanced = nil

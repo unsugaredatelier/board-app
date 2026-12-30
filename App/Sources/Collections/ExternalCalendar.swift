@@ -3,7 +3,7 @@ import EventKit
 import SwiftUI
 
 /// Read-only events from the device's calendars (iCloud, Google and others added in Settings).
-/// Shown in gray; never written back. Import one to turn it into an event board in 잡무.
+/// Shown in gray; never written back. Import one to turn it into an event board in the inbox (수집함).
 @MainActor
 @Observable
 final class ExternalCalendar {

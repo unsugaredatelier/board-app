@@ -1,6 +1,9 @@
 import SwiftUI
 import BoardCore
 import BoardData
+#if os(iOS)
+import UIKit
+#endif
 
 /// Cards and arrows drawn over the drawing surface, following its scroll and zoom.
 /// Empty areas let touches through to the surface, so scrolling and ink work everywhere else.
@@ -22,7 +25,7 @@ struct CardLayer: View {
 
     var body: some View {
         let offset = viewport.offset
-        let frames = Dictionary(cards.map { ($0.id, $0.frame) }, uniquingKeysWith: { a, _ in a })
+        let frames = Dictionary(cards.map { ($0.id, $0.bounds) }, uniquingKeysWith: { a, _ in a })
 
         ZStack(alignment: .topLeading) {
             ArrowsView(arrows: arrows, frames: frames, viewport: viewport)
@@ -40,7 +43,8 @@ struct CardLayer: View {
             .equatable()
             .offset(x: -offset.x, y: -offset.y)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        // Zero minimums: a card bigger than the screen must not stretch the board, and the window with it.
+        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
     }
 
     /// The visible world area grown by a margin and snapped outward to whole tiles.
@@ -74,7 +78,7 @@ private struct PlacedCards: View, Equatable {
 
     var body: some View {
         ZStack(alignment: .topLeading) {
-            ForEach(cards.filter { $0.frame.intersects(window) }.sorted { $0.z < $1.z }) { card in
+            ForEach(cards.filter { $0.bounds.intersects(window) }.sorted { $0.z < $1.z }) { card in
                 PlacedCard(
                     card: card,
                     zoom: zoom,
@@ -87,7 +91,8 @@ private struct PlacedCards: View, Equatable {
                 .environment(\.canvasScale, zoom)
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        // Zero minimums: a card bigger than the screen must not stretch the board, and the window with it.
+        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
     }
 }
 
@@ -97,10 +102,41 @@ struct CardInteraction {
     var toggle: (Board) -> Void
     var doubleTap: (CanvasCard) -> Void
     var moved: (CanvasCard, CGRect) -> Void
+    var rotated: (CanvasCard, Double) -> Void
     var menu: (CanvasCard) -> AnyView
+    /// The board is being scrolled or pinched.
+    var isNavigating: () -> Bool
+}
+
+/// Where a selected card and its handles take touches.
+enum CardGrip {
+    /// Selection and state outlines sit this far outside the card (screen points).
+    static let outlineGap: CGFloat = 2
+    static let outlineWidth: CGFloat = 1.5
+
+    /// Middle of the rotation handle, above the picture's top edge. The touch area clears the
+    /// picture, so moving it by its top edge still works.
+    static func rotationGap(_ hitTarget: CGFloat) -> CGFloat { hitTarget / 2 + 8 }
+
+    /// Whether `point` (screen) is on a card drawn at `frame` (screen, unrotated) or on its handles.
+    static func contains(_ point: CGPoint, frame: CGRect, rotation: Double, handles: Bool, turns: Bool, hitTarget: CGFloat) -> Bool {
+        // Into the card's own upright coordinates.
+        let r = -rotation * .pi / 180
+        let dx = point.x - frame.midX, dy = point.y - frame.midY
+        let p = CGPoint(x: frame.midX + dx * cos(r) - dy * sin(r), y: frame.midY + dx * sin(r) + dy * cos(r))
+        if frame.contains(p) { return true }
+        guard handles else { return false }
+        func handle(_ x: CGFloat, _ y: CGFloat) -> Bool {
+            abs(p.x - x) <= hitTarget / 2 && abs(p.y - y) <= hitTarget / 2
+        }
+        let corner = outlineGap + outlineWidth / 2
+        return handle(frame.maxX + corner, frame.maxY + corner)
+            || (turns && handle(frame.midX, frame.minY - rotationGap(hitTarget)))
+    }
 }
 
 /// One card at its place, with drag-to-move and a resize handle when selected.
+/// Pictures also get a rotation handle, and keep their proportions when resized.
 private struct PlacedCard: View, Equatable {
     let card: CanvasCard
     let zoom: CGFloat
@@ -115,29 +151,37 @@ private struct PlacedCard: View, Equatable {
     }
 
     @State private var dragOffset: CGSize = .zero
+    /// A second finger turned this drag into a pinch; the card stays where it was.
+    @State private var dragAbandoned = false
     @State private var resizeDelta: CGSize = .zero
+    /// The angle while the rotation handle is being dragged.
+    @State private var liveRotation: Double?
     @State private var isHovered = false
     @Environment(\.metrics) private var metrics
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private static let minSize = CGSize(width: 80, height: 44)
-    /// Selection and state outlines sit this far outside the card (screen points).
-    private static let outlineGap: CGFloat = 2
-    private static let outlineWidth: CGFloat = 1.5
+    private static let outlineGap = CardGrip.outlineGap
+    private static let outlineWidth = CardGrip.outlineWidth
+    /// With a mouse, a card moves on the first drag. With a finger, dragging scrolls the board
+    /// unless the card was selected first, so a board full of pictures can still be moved around.
+    private static let movesUnselected = DeviceClass.current == .mac
 
     /// Only while something is physically lifted does it cast a shadow.
     private var isLifted: Bool { dragOffset != .zero || resizeDelta != .zero }
 
     var body: some View {
-        let frame = card.frame
+        let frame = resized(by: resizeDelta)
+        let rotation = liveRotation ?? card.rotation
         // Unscrolled position; the layer moves all cards together when scrolling.
         let origin = CGPoint(x: (frame.minX + CanvasViewport.half) * zoom,
                              y: (frame.minY + CanvasViewport.half) * zoom)
-        let width = max(Self.minSize.width, frame.width + resizeDelta.width / zoom) * zoom
-        let height = max(Self.minSize.height, frame.height + resizeDelta.height / zoom) * zoom
+        let width = frame.width * zoom
+        let height = frame.height * zoom
         let radius = metrics.cardCornerRadius * zoom
 
-        CardContent(card: card, isEditing: isEditing, toggle: interaction.toggle)
+        CardContent(card: card, isEditing: isEditing, toggle: interaction.toggle,
+                    open: { interaction.doubleTap(card) })
             .frame(width: width, height: height)
             // Hover (pointer): the border strengthens; no highlight, no scaling.
             .overlay {
@@ -153,9 +197,8 @@ private struct PlacedCard: View, Equatable {
                     .animation(Motion.respecting(reduceMotion, Motion.standard), value: isSelected)
             }
             .contentShape(Rectangle())
-            // After the content shape: the handle's touch area reaches outside the card.
-            .overlay(alignment: .bottomTrailing) {
-                if isSelected && !isEditing { resizeHandle }
+            .overlay {
+                if let liveRotation { angleLabel(liveRotation) }
             }
             .onHover { hovering in
                 withAnimation(Motion.respecting(reduceMotion, Motion.quick)) { isHovered = hovering }
@@ -166,16 +209,38 @@ private struct PlacedCard: View, Equatable {
             // Select at once; waiting to rule out a double tap made every selection feel slow.
             .onTapGesture(count: 2) { interaction.doubleTap(card) }
             .simultaneousGesture(TapGesture().onEnded { interaction.tap(card) })
-            .gesture(moveGesture, including: isEditing ? .subviews : .all)
+            .modifier(CardMove(isEnabled: !isEditing && (isSelected || Self.movesUnselected),
+                               changed: dragged, ended: dropped, cancelled: { dragOffset = .zero; dragAbandoned = false }))
             .contextMenu { interaction.menu(card) }
             .accessibilityElement(children: .combine)
             .accessibilityLabel(card.accessibilityDescription)
             .accessibilityAddTraits(isSelected ? [.isSelected, .isButton] : .isButton)
             .accessibilityAction(named: "열기") { interaction.doubleTap(card) }
+            // Outside the card's own gestures and menu, which only take touches inside its edges:
+            // the handles reach past them.
+            .overlay(alignment: .bottomTrailing) {
+                if isSelected && !isEditing { resizeHandle }
+            }
+            .overlay(alignment: .top) {
+                if isSelected && card.isImage { rotationHandle(height: height) }
+            }
+            .rotationEffect(.degrees(rotation))
             .scaleEffect(isLifted && !reduceMotion ? 1.015 : 1)
             .shadow(color: isLifted ? Palette.lifted : .clear, radius: isLifted ? 24 : 0, y: isLifted ? 8 : 0)
             .animation(Motion.respecting(reduceMotion, Motion.lift), value: isLifted)
             .offset(x: origin.x + dragOffset.width, y: origin.y + dragOffset.height)
+    }
+
+    /// The card's frame after dragging the resize handle by `translation` (screen points).
+    private func resized(by translation: CGSize) -> CGRect {
+        let frame = card.frame
+        let delta = CGSize(width: translation.width / zoom, height: translation.height / zoom)
+        if card.isImage {
+            return delta == .zero ? frame : ImageGeometry.resized(frame, rotation: card.rotation, translation: delta)
+        }
+        return CGRect(x: frame.minX, y: frame.minY,
+                      width: max(Self.minSize.width, frame.width + delta.width),
+                      height: max(Self.minSize.height, frame.height + delta.height))
     }
 
     /// Free text has no chrome to strengthen.
@@ -200,16 +265,20 @@ private struct PlacedCard: View, Equatable {
         }
     }
 
-    private var moveGesture: some Gesture {
-        DragGesture(minimumDistance: 3, coordinateSpace: .global)
-            .onChanged { dragOffset = $0.translation }
-            .onEnded { value in
-                var frame = card.frame
-                frame.origin.x += value.translation.width / zoom
-                frame.origin.y += value.translation.height / zoom
-                dragOffset = .zero
-                interaction.moved(card, frame)
-            }
+    private func dragged(_ translation: CGSize) {
+        if interaction.isNavigating() { dragAbandoned = true }
+        dragOffset = dragAbandoned ? .zero : translation
+    }
+
+    private func dropped(_ translation: CGSize) {
+        let abandoned = dragAbandoned
+        dragOffset = .zero
+        dragAbandoned = false
+        guard !abandoned else { return }
+        var frame = card.frame
+        frame.origin.x += translation.width / zoom
+        frame.origin.y += translation.height / zoom
+        interaction.moved(card, frame)
     }
 
     /// An 8pt square on the selection outline's corner; the touch area stays `minHitTarget`.
@@ -227,16 +296,128 @@ private struct PlacedCard: View, Equatable {
                 DragGesture(minimumDistance: 1, coordinateSpace: .global)
                     .onChanged { resizeDelta = $0.translation }
                     .onEnded { value in
-                        var frame = card.frame
-                        frame.size.width = max(Self.minSize.width, frame.width + value.translation.width / zoom)
-                        frame.size.height = max(Self.minSize.height, frame.height + value.translation.height / zoom)
+                        let frame = resized(by: value.translation)
                         resizeDelta = .zero
                         interaction.moved(card, frame)
                     }
             )
             .accessibilityLabel("크기 조절")
     }
+
+    private var rotationHandleGap: CGFloat { CardGrip.rotationGap(metrics.minHitTarget) }
+
+    /// A round handle on a short stem over the top edge; drag it around the picture.
+    private func rotationHandle(height: CGFloat) -> some View {
+        let gap = rotationHandleGap
+        return Circle()
+            .fill(Palette.surface)
+            .overlay { Circle().strokeBorder(Palette.accent, lineWidth: Self.outlineWidth) }
+            .frame(width: 10, height: 10)
+            .frame(width: metrics.minHitTarget, height: metrics.minHitTarget)
+            .contentShape(Rectangle())
+            .background(alignment: .top) {
+                Rectangle().fill(Palette.accent)
+                    .frame(width: Self.outlineWidth, height: gap - 5 - Self.outlineGap)
+                    .offset(y: metrics.minHitTarget / 2 + 5)
+                    .allowsHitTesting(false)
+            }
+            .offset(y: -gap - metrics.minHitTarget / 2)
+            .gesture(
+                DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                    .onChanged { liveRotation = turned(by: $0.translation, height: height) }
+                    .onEnded { value in
+                        let degrees = turned(by: value.translation, height: height)
+                        liveRotation = nil
+                        interaction.rotated(card, degrees)
+                    }
+            )
+            .help("돌리기")
+            .accessibilityLabel("회전")
+    }
+
+    private func turned(by translation: CGSize, height: CGFloat) -> Double {
+        ImageGeometry.rotated(from: card.rotation, radius: height / 2 + rotationHandleGap, translation: translation)
+    }
+
+    /// The angle, upright in the middle of the picture while it turns.
+    private func angleLabel(_ degrees: Double) -> some View {
+        Text("\(Int(degrees.rounded()))°")
+            .typed(.meta)
+            .monospacedDigit()
+            .foregroundStyle(Palette.ink)
+            .fixedSize()
+            .padding(.horizontal, metrics.spacing.s)
+            .padding(.vertical, metrics.spacing.xs)
+            .background(Palette.raised, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .rotationEffect(.degrees(-degrees))
+            .allowsHitTesting(false)
+    }
 }
+
+/// Drag to move a card, with translations in screen points.
+private struct CardMove: ViewModifier {
+    let isEnabled: Bool
+    let changed: (CGSize) -> Void
+    let ended: (CGSize) -> Void
+    let cancelled: () -> Void
+
+    func body(content: Content) -> some View {
+        #if os(iOS)
+        content.gesture(OneFingerPan(isEnabled: isEnabled, changed: changed, ended: ended, cancelled: cancelled))
+        #else
+        content.gesture(
+            DragGesture(minimumDistance: 3, coordinateSpace: .global)
+                .onChanged { changed($0.translation) }
+                .onEnded { ended($0.translation) },
+            including: isEnabled ? .all : .subviews
+        )
+        #endif
+    }
+}
+
+#if os(iOS)
+/// A SwiftUI drag also follows the first finger of a pinch, which nudged the selected card a few
+/// points every time the board was zoomed over it. This one gives up as soon as a second finger lands.
+private struct OneFingerPan: UIGestureRecognizerRepresentable {
+    let isEnabled: Bool
+    let changed: (CGSize) -> Void
+    let ended: (CGSize) -> Void
+    let cancelled: () -> Void
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        func gestureRecognizer(_ recognizer: UIGestureRecognizer,
+                               shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+            other is UIPinchGestureRecognizer
+        }
+    }
+
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
+
+    func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
+        let pan = UIPanGestureRecognizer()
+        pan.maximumNumberOfTouches = 1
+        pan.delegate = context.coordinator
+        pan.isEnabled = isEnabled
+        return pan
+    }
+
+    func updateUIGestureRecognizer(_ pan: UIPanGestureRecognizer, context: Context) {
+        if pan.isEnabled != isEnabled { pan.isEnabled = isEnabled }
+    }
+
+    func handleUIGestureRecognizerAction(_ pan: UIPanGestureRecognizer, context: Context) {
+        // In the window, so neither the card's rotation nor its own movement changes the reading.
+        let moved = pan.translation(in: pan.view?.window)
+        let translation = CGSize(width: moved.x, height: moved.y)
+        switch pan.state {
+        case .began, .changed: changed(translation)
+        case .ended: ended(translation)
+        case .cancelled, .failed: cancelled()
+        default: break
+        }
+    }
+}
+#endif
 
 /// Arrows between card edges: 1pt graphite line, round caps, open chevron head.
 private struct ArrowsView: View {

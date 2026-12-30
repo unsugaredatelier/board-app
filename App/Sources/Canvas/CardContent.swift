@@ -15,6 +15,7 @@ struct CardContent: View {
     let card: CanvasCard
     let isEditing: Bool
     var toggle: (Board) -> Void = { _ in }
+    var open: () -> Void = {}
 
     var body: some View {
         switch card {
@@ -23,7 +24,7 @@ struct CardContent: View {
             switch item.kind {
             case .sticky: StickyContent(item: item, isEditing: isEditing)
             case .text: TextContent(item: item, isEditing: isEditing)
-            case .document: DocumentPreview(item: item)
+            case .document: DocumentPreview(item: item, open: open)
             case .link: LinkContent(item: item)
             case .image: ImageContent(item: item)
             case .file: FileContent(item: item)
@@ -55,7 +56,9 @@ private struct CardSurface<Content: View>: View {
         let shape = RoundedRectangle(cornerRadius: (radius ?? metrics.cardCornerRadius) * s, style: .continuous)
         content
             .padding(padding * s)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            // The zero minimums keep the surface exactly as big as the card: without them, content that
+            // is too tall stretches it past the card's edges.
+            .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
             .background(fill, in: shape)
             .overlay(alignment: .bottom) {
                 if fadeBottom {
@@ -110,18 +113,13 @@ private struct StickyContent: View {
     @Bindable var item: CanvasItem
     let isEditing: Bool
     @Environment(\.canvasScale) private var s
-    @FocusState private var focused: Bool
 
     var body: some View {
         let ink = StickyColor.displayText(forHex: item.colorHex)
         CardSurface(fill: StickyColor.displayFill(forHex: item.colorHex), border: .borderless, radius: 2) {
             Group {
                 if isEditing {
-                    TextField("", text: $item.text, axis: .vertical)
-                        .textFieldStyle(.plain)
-                        .tint(Palette.accent)
-                        .focused($focused)
-                        .onAppear { focused = true }
+                    CardTextEditor(text: $item.text)
                 } else if item.text.isEmpty {
                     Text("두 번 눌러 쓰기").foregroundStyle(ink.opacity(0.35))
                 } else {
@@ -147,16 +145,11 @@ private struct TextContent: View {
     @Bindable var item: CanvasItem
     let isEditing: Bool
     @Environment(\.canvasScale) private var s
-    @FocusState private var focused: Bool
 
     var body: some View {
         Group {
             if isEditing {
-                TextField("텍스트", text: $item.text, axis: .vertical)
-                    .textFieldStyle(.plain)
-                    .tint(Palette.accent)
-                    .focused($focused)
-                    .onAppear { focused = true }
+                CardTextEditor(text: $item.text, placeholder: "텍스트")
                     .foregroundStyle(Palette.ink)
             } else {
                 Text(item.text.isEmpty ? "텍스트" : item.text)
@@ -167,14 +160,37 @@ private struct TextContent: View {
         .tracking(-0.5 * s)
         .padding(4 * s)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(alignment: .topLeading) { if isEditing { fittingHeight } }
         .onChange(of: item.text) { item.updatedAt = .now }
+    }
+
+    /// Free text has no box to scroll in, so its card grows as lines are added.
+    private var fittingHeight: some View {
+        Text(item.text.hasSuffix("\n") ? item.text + " " : item.text)
+            .font(CanvasType.freeText(s))
+            .tracking(-0.5 * s)
+            .padding(4 * s)
+            .fixedSize(horizontal: false, vertical: true)
+            .onGeometryChange(for: CGFloat.self) { [s] in ($0.size.height / s).rounded(.up) } action: { height in
+                if height > item.height { item.height = height }
+            }
+            .hidden()
+            .accessibilityHidden(true)
     }
 }
 
-/// Markdown preview. Double-click opens the document mode.
+/// The first page of a document. Whatever doesn't fit is cut off at the card's edge, with a way in.
 struct DocumentPreview: View {
     let item: CanvasItem
+    var open: () -> Void = {}
     @Environment(\.canvasScale) private var s
+    @Environment(\.metrics) private var metrics
+    @Environment(\.displayScale) private var displayScale
+    /// Heights in canvas points, so zooming doesn't change the answer.
+    @State private var needed: CGFloat = 0
+    @State private var available: CGFloat = 0
+
+    private var isCutOff: Bool { needed > available + 1 && available > 0 }
 
     var body: some View {
         let parts = Self.split(item.markdown)
@@ -200,11 +216,41 @@ struct DocumentPreview: View {
                         Color.clear.frame(height: 8 * s)
                     }
                     if !parts.body.isEmpty {
-                        MarkdownText(markdown: parts.body, baseSize: 13 * s)
+                        MarkdownText(markdown: parts.body, baseSize: 13 * s, page: CGSize(width: item.width, height: item.height))
                     }
                 }
             }
+            // Full height, so lines wrap instead of being squeezed to one each; the card cuts the rest.
+            .fixedSize(horizontal: false, vertical: true)
+            .onGeometryChange(for: CGFloat.self) { [s] in $0.size.height / s } action: { needed = $0 }
+            // On the board a tap selects the card. Links open from the document and the panel.
+            .allowsHitTesting(false)
         }
+        .onGeometryChange(for: CGFloat.self) { [s] in $0.size.height / s - 32 } action: { available = $0 }
+        .overlay(alignment: .bottom) { if isCutOff { readMore } }
+    }
+
+    private var readMore: some View {
+        Button(action: open) {
+            Text("이어서 읽기")
+                .font(CanvasType.meta(s).weight(.medium))
+                .foregroundStyle(Palette.ink2)
+                .padding(.top, 28 * s)
+                .padding(.bottom, 10 * s)
+                .frame(maxWidth: .infinity)
+                .background {
+                    LinearGradient(stops: [.init(color: Palette.surface.opacity(0), location: 0),
+                                           .init(color: Palette.surface, location: 0.5)],
+                                   startPoint: .top, endPoint: .bottom)
+                        .clipShape(UnevenRoundedRectangle(bottomLeadingRadius: metrics.cardCornerRadius * s,
+                                                          bottomTrailingRadius: metrics.cardCornerRadius * s, style: .continuous))
+                        // Leaves the card's hairline border showing.
+                        .padding([.horizontal, .bottom], 1 / displayScale)
+                }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("문서 이어서 읽기")
     }
 
     /// A leading "# Title" line becomes the card's title; the rest is the body.
@@ -255,7 +301,7 @@ private struct ImageContent: View {
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 4 * s, style: .continuous)
         Group {
-            if let image = ThumbnailCache.shared.image(for: item) {
+            if let image = ThumbnailCache.shared.image(for: item, longSide: max(item.width, item.height) * s * displayScale) {
                 Image(platformImage: image)
                     .resizable()
                     .scaledToFill()
@@ -267,7 +313,7 @@ private struct ImageContent: View {
                     .background(Palette.paperDeep)
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
         .clipShape(shape)
         // Keeps white images visible on paper, and every image in dark mode.
         .overlay { shape.strokeBorder(Palette.hairline, lineWidth: 1 / displayScale) }
@@ -556,14 +602,17 @@ final class ThumbnailCache {
     static let shared = ThumbnailCache()
     private let cache = NSCache<NSString, PlatformImage>()
 
-    init() { cache.countLimit = 200 }
+    init() { cache.totalCostLimit = 400_000_000 }
 
-    func image(for item: CanvasItem) -> PlatformImage? {
+    /// `longSide`: pixels the picture covers on screen. A picture enlarged past the usual copy
+    /// gets a sharper one.
+    func image(for item: CanvasItem, longSide: CGFloat = 0) -> PlatformImage? {
         guard let data = item.assetData else { return nil }
-        let key = "\(item.id.uuidString)-\(data.count)" as NSString
+        let maxPixel = longSide > 1600 ? 4096 : 1600
+        let key = "\(item.id.uuidString)-\(data.count)-\(maxPixel)" as NSString
         if let hit = cache.object(forKey: key) { return hit }
-        guard let image = Self.downsample(data, maxPixel: 1600) else { return nil }
-        cache.setObject(image, forKey: key)
+        guard let image = Self.downsample(data, maxPixel: maxPixel) else { return nil }
+        cache.setObject(image, forKey: key, cost: Int(image.size.width * image.size.height) * 4)
         return image
     }
 
@@ -584,80 +633,153 @@ final class ThumbnailCache {
     }
 }
 
-/// Renders markdown blocks: headings, lists, checklists, quotes, code, paragraphs.
+/// Renders markdown blocks: headings, lists, checklists, quotes, code, tables, paragraphs.
 /// `baseSize` is the body size; headings follow the Graphite scale (H1 New York 20 : body 13).
 struct MarkdownText: View {
     let markdown: String
     var baseSize: CGFloat = 15
+    /// Only what can show on a card of this size (canvas points, 13pt body) is laid out.
+    var page: CGSize?
+    /// Inside a scroll view: lays out only the part on screen, so a very long document opens at once.
+    var lazy = false
 
     /// Multiplier from the 13pt reference body.
     private var k: CGFloat { baseSize / 13 }
 
+    private var blocks: [MarkdownBlock] {
+        let all = MarkdownBlockCache.shared.blocks(markdown)
+        guard let page else { return all }
+        // A blank line, the lowest block, is about 8pt with its spacing; the narrowest letters are about 4pt wide.
+        return Markdown.prefix(all, lines: Int(page.height / 7) + 1, charactersPerLine: Int(page.width / 4) + 1)
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: baseSize * 0.4) {
-            ForEach(Array(markdown.components(separatedBy: "\n").enumerated()), id: \.offset) { _, line in
-                lineView(line)
+        Group {
+            if lazy {
+                LazyVStack(alignment: .leading, spacing: baseSize * 0.4) { rows }
+            } else {
+                VStack(alignment: .leading, spacing: baseSize * 0.4) { rows }
             }
         }
         .foregroundStyle(Palette.ink)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    private var rows: some View {
+        ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
+            view(for: block)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
     @ViewBuilder
-    private func lineView(_ raw: String) -> some View {
-        let line = raw.trimmingCharacters(in: .whitespaces)
-        if line.hasPrefix("### ") {
-            inline(String(line.dropFirst(4)))
-                .font(.system(size: 13 * k, weight: .semibold))
-                .foregroundStyle(Palette.ink2)
-        } else if line.hasPrefix("## ") {
-            inline(String(line.dropFirst(3)))
-                .font(.system(size: 15 * k, weight: .semibold))
-                .padding(.top, 4 * k)
-        } else if line.hasPrefix("# ") {
-            inline(String(line.dropFirst(2)))
-                .font(.system(size: 20 * k, weight: .semibold, design: .serif))
-                .padding(.top, 4 * k)
-        } else if line.hasPrefix("- [ ] ") || line.hasPrefix("- [x] ") || line.hasPrefix("- [X] ") {
-            let done = !line.hasPrefix("- [ ] ")
-            let box = RoundedRectangle(cornerRadius: 2 * k, style: .continuous)
-            HStack(alignment: .firstTextBaseline, spacing: 6 * k) {
-                Group {
-                    if done {
-                        box.fill(Palette.ink3)
-                    } else {
-                        box.strokeBorder(Palette.ink3, lineWidth: max(1, k))
-                    }
-                }
-                .frame(width: 11 * k, height: 11 * k)
-                .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.bottom] - 1 * k }
-                .accessibilityLabel(done ? "완료" : "미완료")
-                inline(String(line.dropFirst(6)))
+    private func view(for block: MarkdownBlock) -> some View {
+        switch block {
+        case .heading(let level, let text): heading(level, text)
+        case .paragraph(let text): bodyText(text)
+        case .bullet(let depth, let text):
+            listRow(depth) { Text("•").foregroundStyle(Palette.ink3) } content: { inline(text) }
+        case .numbered(let depth, let label, let text):
+            listRow(depth) {
+                Text(label).monospacedDigit().foregroundStyle(Palette.ink2)
+                    .frame(minWidth: 14 * k, alignment: .leading)
+            } content: { inline(text) }
+        case .check(let depth, let done, let text):
+            listRow(depth) { checkbox(done) } content: {
+                inline(text)
                     .strikethrough(done, color: Palette.ink4)
                     .foregroundStyle(done ? Palette.ink3 : Palette.ink)
             }
-            .font(.system(size: baseSize))
-            .lineSpacing(4 * k)
-        } else if line.hasPrefix("- ") || line.hasPrefix("* ") {
-            HStack(alignment: .firstTextBaseline, spacing: 6 * k) {
-                Text("•").foregroundStyle(Palette.ink3)
-                inline(String(line.dropFirst(2)))
-            }
-            .font(.system(size: baseSize))
-            .lineSpacing(4 * k)
-        } else if line.hasPrefix("> ") {
-            inline(String(line.dropFirst(2)))
-                .font(.system(size: baseSize))
-                .lineSpacing(4 * k)
+        case .quote(let text):
+            bodyText(text)
                 .foregroundStyle(Palette.ink2)
                 .padding(.leading, 10 * k)
                 .overlay(alignment: .leading) { Rectangle().fill(Palette.ink4).frame(width: 2 * k) }
-        } else if line.isEmpty {
-            Color.clear.frame(height: baseSize * 0.2)
-        } else {
-            inline(line)
-                .font(.system(size: baseSize))
-                .lineSpacing(4 * k)
+        case .code(let text):
+            Text(text)
+                .font(.system(size: 12 * k, design: .monospaced))
+                .lineSpacing(3 * k)
+                .padding(10 * k)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Palette.fill, in: RoundedRectangle(cornerRadius: 4 * k, style: .continuous))
+        case .table(let table): tableView(table)
+        case .rule: Hairline().padding(.vertical, 6 * k)
+        case .blank: Color.clear.frame(height: baseSize * 0.2)
+        }
+    }
+
+    @ViewBuilder
+    private func heading(_ level: Int, _ text: String) -> some View {
+        switch level {
+        case 1:
+            inline(text)
+                .font(.system(size: 20 * k, weight: .semibold, design: .serif))
+                .padding(.top, 4 * k)
+        case 2:
+            inline(text)
+                .font(.system(size: 15 * k, weight: .semibold))
+                .padding(.top, 4 * k)
+        default:
+            inline(text)
+                .font(.system(size: 13 * k, weight: .semibold))
+                .foregroundStyle(Palette.ink2)
+        }
+    }
+
+    private func bodyText(_ text: String) -> some View {
+        inline(text)
+            .font(.system(size: baseSize))
+            .lineSpacing(4 * k)
+    }
+
+    /// Wrapped lines line up with the text, not with the marker.
+    private func listRow<Marker: View, Content: View>(_ depth: Int, @ViewBuilder marker: () -> Marker, @ViewBuilder content: () -> Content) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6 * k) {
+            marker()
+            content()
+        }
+        .font(.system(size: baseSize))
+        .lineSpacing(4 * k)
+        .padding(.leading, CGFloat(depth) * 16 * k)
+    }
+
+    private func checkbox(_ done: Bool) -> some View {
+        let box = RoundedRectangle(cornerRadius: 2 * k, style: .continuous)
+        return Group {
+            if done {
+                box.fill(Palette.ink3)
+            } else {
+                box.strokeBorder(Palette.ink3, lineWidth: max(1, k))
+            }
+        }
+        .frame(width: 11 * k, height: 11 * k)
+        .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.bottom] - 1 * k }
+        .accessibilityLabel(done ? "완료" : "미완료")
+    }
+
+    /// Hairlines between rows, no boxes. Cells wrap, so a table is never wider than the page.
+    private func tableView(_ table: MarkdownTable) -> some View {
+        Grid(alignment: .topLeading, horizontalSpacing: 12 * k, verticalSpacing: 6 * k) {
+            tableRow(table.header, table.alignments)
+                .fontWeight(.semibold)
+                .foregroundStyle(Palette.ink2)
+            ForEach(Array(table.rows.enumerated()), id: \.offset) { _, row in
+                Hairline()
+                tableRow(row, table.alignments)
+            }
+        }
+        .font(.system(size: 12 * k))
+        .lineSpacing(2 * k)
+        .padding(.vertical, 4 * k)
+    }
+
+    private func tableRow(_ cells: [String], _ alignments: [MarkdownTable.Alignment]) -> some View {
+        GridRow {
+            ForEach(Array(zip(cells, alignments).enumerated()), id: \.offset) { _, cell in
+                inline(cell.0)
+                    .multilineTextAlignment(cell.1 == .center ? .center : cell.1 == .trailing ? .trailing : .leading)
+                    .frame(maxWidth: .infinity, alignment: cell.1 == .center ? .top : cell.1 == .trailing ? .topTrailing : .topLeading)
+            }
         }
     }
 
@@ -667,6 +789,22 @@ struct MarkdownText: View {
     }
 }
 
+/// Parsed documents, kept so zooming (which re-renders every card) doesn't re-parse them.
+@MainActor
+final class MarkdownBlockCache {
+    static let shared = MarkdownBlockCache()
+    private let cache = NSCache<NSString, Box>()
+    private final class Box { let value: [MarkdownBlock]; init(_ v: [MarkdownBlock]) { value = v } }
+
+    init() { cache.countLimit = 60 }
+
+    func blocks(_ markdown: String) -> [MarkdownBlock] {
+        if let hit = cache.object(forKey: markdown as NSString) { return hit.value }
+        let value = Markdown.blocks(markdown)
+        cache.setObject(Box(value), forKey: markdown as NSString)
+        return value
+    }
+}
 
 /// Parsed inline markdown, kept so zooming (which re-renders every card) doesn't re-parse it.
 @MainActor

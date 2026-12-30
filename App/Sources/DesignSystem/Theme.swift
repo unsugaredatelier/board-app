@@ -56,6 +56,8 @@ enum Palette {
     static let raised = Color.dynamic(0xFFFFFF, 0x242423)
     static let fill = Color.dynamic(0x000000, 0xFFFFFF, alpha: 0.05, darkAlpha: 0.07)
     static let fillStrong = Color.dynamic(0x000000, 0xFFFFFF, alpha: 0.09, darkAlpha: 0.12)
+    /// The chosen half of a segmented switch, lifted off its `fill` track in both modes.
+    static let segment = Color.dynamic(0xFFFFFF, 0x3D3D3A)
     static let hairline = Color.dynamic(0x000000, 0xFFFFFF, alpha: 0.10, darkAlpha: 0.10)
     static let hairlineStrong = Color.dynamic(0x000000, 0xFFFFFF, alpha: 0.22, darkAlpha: 0.24)
     static let ink = Color.dynamic(0x161616, 0xEDECE8)
@@ -402,20 +404,21 @@ extension BoardCategory {
     /// Kept for old call sites; everything category-related is graphite now.
     var tint: Color { Palette.ink2 }
 
-    /// "01" … "06".
+    /// "01" … "06". The inbox is not an area and shows no number.
     var index: String {
-        let i = (BoardCategory.allCases.firstIndex(of: self) ?? 0) + 1
+        let i = (BoardCategory.sections.firstIndex(of: self) ?? 0) + 1
         return String(format: "%02d", i)
     }
 
     var symbol: String {
         switch self {
+        case .inbox: "tray"
         case .projects: "flag"
         case .areas: "circle.grid.2x2"
         case .resources: "books.vertical"
         case .archives: "archivebox"
         case .worries: "cloud"
-        case .chores: "tray"
+        case .chores: "basket"
         }
     }
 }

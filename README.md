@@ -6,8 +6,9 @@
 
 | 경로 | 내용 |
 |---|---|
-| `Packages/BoardCore` | 순수 Swift 규칙: 카테고리, 보드 트리, 반복 규칙, `[[링크]]`, 필터, 패널, 그래프 연결선. 리눅스에서도 테스트됨 |
+| `Packages/BoardCore` | 순수 Swift 규칙: 카테고리, 보드 트리, 반복 규칙, `[[링크]]`, 필터, 패널, 그래프 연결선과 배치. 리눅스에서도 테스트됨 |
 | `Packages/BoardData` | SwiftData 모델(`Board`, `CanvasItem`), `BoardStore`(모든 쓰기), CloudKit 설정, 동기화 상태 |
+| `connector/` | 클로드 데스크톱 확장 프로그램(MCP). 도구 설명은 `server/tools.json`, 실제 동작은 `BoardData/BoardTools.swift` |
 | `App/` | SwiftUI 앱 (iPhone · iPad · Mac 한 타깃) |
 | `project.yml` | XcodeGen 설정. `.xcodeproj`는 커밋하지 않음 |
 
@@ -15,10 +16,20 @@
 
 - **모든 것은 보드.** 태스크·일정도 `Board`이고 `role`(board/task/event)에 따라 체크박스·마감일 또는 시간 속성이 붙을 뿐 캔버스·패널·하위 보드는 똑같다.
 - **카테고리는 맨 위 보드에만** 저장한다. 하위는 부모를 따라 올라가 계산하므로 보드를 Archives로 옮기면 하위 전체가 따라간다.
+- **이미지 카드**는 돌리지 않은 틀(`x·y·width·height`)과 각도로 저장한다. 각도는 `CanvasItem.rotation`이 이미지가 쓰지 않는 `urlString`에 넣는다(CloudKit 스키마 변경을 피하려고). 내려받기는 올린 원본 그대로.
 - **카드는 한 보드에만** 있다(`CanvasItem.board`). 다른 곳에 보이려면 바로가기(`shortcut`) 카드.
-- 태스크 모아보기·캘린더에서 만든 항목은 **잡무** 맨 위 보드로 저장된다.
+- **수집함은 영역이 아니다.** 태스크 모아보기·캘린더에서 바로 만든 항목이 분류 전까지 머무는 곳(`categoryRaw == "inbox"`)이고, 잡무는 Projects·Areas와 같은 여섯 영역 중 하나(`chores`)다. 새 필드가 없어 CloudKit 스키마는 그대로다. 빌드 14 이하는 `inbox`를 모르므로 동기화된 수집함 항목을 잡무로 옮긴다(유실은 없음).
 - 반복 태스크는 완료하면 같은 보드에서 마감일만 다음 회차로 넘어간다.
+- **소속**(V3): 사업·개인처럼 보드가 속한 곳. 이름은 `Affiliation` 레코드로 앱에서 적고, 보드는 `affiliationsRaw`에 id를 쉼표로 저장한다(여러 개 가능). `nil`이면 위 보드를 따른다. 영역 바로 아래에 만들거나 옮길 때는 소속을 정해야 하고, 수집함은 예외다. 보고 있는 소속(`AffiliationScope`)은 저장하지 않아 앱은 항상 전체로 열린다. 수집함·검색·알림·아침 요약은 늘 전체를 다룬다.
 - CloudKit 규칙: 모든 필드 기본값/옵셔널, unique 없음, 관계는 옵셔널+역관계. **운영 스키마 배포 후에는 필드 추가만** 하고 이름 변경·삭제는 하지 않는다.
+
+## 클로드 연결
+
+클로드 데스크톱 앱 → 확장 프로그램(`connector/`, stdio MCP) → `127.0.0.1:47825` → 맥의 보드 앱(`ClaudeConnector`) → `BoardTools` → `BoardStore`.
+
+- 맥의 보드 앱 메뉴 **보드 › 클로드 연결…** 에서 켜고 연결 코드를 복사한 뒤, `board.mcpb`를 클로드에 설치할 때 붙여 넣는다. 확장 파일은 `scripts/pack-connector.sh`로 만든다.
+- 앱이 꺼져 있으면 확장 프로그램이 뒤에서 연다. 지우는 도구는 일부러 없다. 저장소(SwiftData)를 앱 밖에서 직접 열지 않는다(동기화가 깨질 수 있음).
+- 도구를 추가하면 `BoardTools.swift`, `tools.json`, `manifest.json`을 함께 고친다.
 
 ## Mac에서 처음 여는 법
 
