@@ -17,7 +17,8 @@ func area(_ w: [String: Any]) -> Double {
     return b["Width"]! * b["Height"]!
 }
 let mine = windows.filter { $0[kCGWindowOwnerPID as String] as? Int == pid && $0[kCGWindowLayer as String] as? Int == 0 }
-if let main = mine.max(by: { area($0) < area($1) }) { print(main[kCGWindowNumber as String]!) }
+let visible = mine.filter { $0[kCGWindowIsOnscreen as String] as? Bool == true }
+if let main = (visible.isEmpty ? mine : visible).max(by: { area($0) < area($1) }) { print(main[kCGWindowNumber as String]!) }
 SWIFT
 swiftc -o build/window-id build/window-id.swift
 
