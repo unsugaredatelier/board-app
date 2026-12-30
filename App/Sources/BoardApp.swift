@@ -29,6 +29,11 @@ struct BoardApp: App {
         if storeError == nil, Self.usesSyncedStore {
             ReminderScheduler.shared.start(container: container)
         }
+        #if os(macOS)
+        if storeError == nil, Self.usesSyncedStore || ClaudeConnector.isTest {
+            ClaudeConnector.shared.start(container: container)
+        }
+        #endif
     }
 
     private static var usesSyncedStore: Bool {
@@ -64,6 +69,9 @@ struct BoardApp: App {
             SidebarCommands()
             #endif
             BoardCommands()
+            #if os(macOS)
+            ConnectorCommands()
+            #endif
         }
         .onChange(of: scenePhase) { _, phase in
             // Leaving the app: write everything now; iOS may end the process without warning.
@@ -91,6 +99,14 @@ struct BoardApp: App {
         .defaultSize(width: 1200, height: 800)
         .windowResizability(.contentMinSize)
         .windowToolbarStyle(.unified(showsTitle: true))
+        #endif
+
+        #if os(macOS)
+        Window("클로드 연결", id: ConnectorView.windowID) {
+            ConnectorView().deviceMetrics()
+        }
+        .windowResizability(.contentSize)
+        .commandsRemoved()
         #endif
     }
 

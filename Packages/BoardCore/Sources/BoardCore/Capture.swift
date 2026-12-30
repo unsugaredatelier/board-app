@@ -122,11 +122,7 @@ public struct CaptureDraft: Identifiable, Hashable, Sendable {
         if first == nil, recurrence != nil || minute != nil || kind == .event { first = calendar.startOfDay(for: now) }
         guard var date = first else { return timing }
         if let recurrence {
-            if recurrence.frequency == .weekly, !recurrence.weekdays.isEmpty {
-                date = (0..<7).compactMap { calendar.date(byAdding: .day, value: $0, to: date) }
-                    .first { recurrence.weekdays.contains(calendar.component(.weekday, from: $0)) } ?? date
-            }
-            date = recurrence.firstOccurrence(onOrAfter: date, calendar: calendar)
+            date = recurrence.firstDate(from: date, calendar: calendar)
             timing.recurrence = recurrence.anchored(to: date, calendar: calendar)
         }
         timing.allDay = minute == nil
@@ -306,7 +302,7 @@ public enum CaptureRequest {
         text.split(whereSeparator: \.isNewline).joined(separator: " ")
     }
 
-    static func dayText(_ date: Date, _ calendar: Calendar) -> String {
+    public static func dayText(_ date: Date, _ calendar: Calendar) -> String {
         let c = calendar.dateComponents([.year, .month, .day], from: date)
         return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
     }
@@ -497,7 +493,7 @@ public enum CaptureReply {
     private static func trimmed(_ text: String) -> String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     /// "2026-12-29", only if that day exists.
-    static func day(_ text: String, _ calendar: Calendar) -> Date? {
+    public static func day(_ text: String, _ calendar: Calendar) -> Date? {
         let parts = text.split(separator: "-").compactMap { Int($0) }
         guard parts.count == 3, (2000...2200).contains(parts[0]) else { return nil }
         guard let date = calendar.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2])),
@@ -507,14 +503,14 @@ public enum CaptureReply {
     }
 
     /// "15:30" as minutes after midnight.
-    static func minute(_ text: String) -> Int? {
+    public static func minute(_ text: String) -> Int? {
         let parts = text.split(separator: ":").compactMap { Int($0) }
         guard parts.count == 2, (0...23).contains(parts[0]), (0...59).contains(parts[1]) else { return nil }
         return parts[0] * 60 + parts[1]
     }
 
     /// "weekly:MO,WE/2". The outer `nil` means it can't be read; the inner one, no repeat.
-    static func recurrence(_ text: String) -> Recurrence?? {
+    public static func recurrence(_ text: String) -> Recurrence?? {
         let halves = text.split(separator: "/", omittingEmptySubsequences: false)
         guard halves.count <= 2, let rule = halves.first else { return nil }
         var interval = 1

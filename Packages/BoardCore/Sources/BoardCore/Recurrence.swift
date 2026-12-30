@@ -84,6 +84,33 @@ public struct Recurrence: Codable, Hashable, Sendable {
         return (-1...2).compactMap { occurrence(monthOffset: $0, from: date, calendar: calendar) }.first { $0 >= day } ?? date
     }
 
+    /// Where a new series starts when `date` was chosen: the first of its weekdays or working days from there on.
+    public func firstDate(from date: Date, calendar: Calendar = .current) -> Date {
+        var date = date
+        if frequency == .weekly, !weekdays.isEmpty {
+            date = (0..<7).compactMap { calendar.date(byAdding: .day, value: $0, to: date) }
+                .first { weekdays.contains(calendar.component(.weekday, from: $0)) } ?? date
+        }
+        return firstOccurrence(onOrAfter: date, calendar: calendar)
+    }
+
+    /// The rule as short text, such as "weekly:MO,WE/2". `CaptureReply.recurrence` reads it back.
+    public var code: String {
+        var text = frequency.rawValue
+        if frequency == .weekly, !weekdays.isEmpty {
+            let codes = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"]
+            text += ":" + weekdays.sorted().filter { (1...7).contains($0) }.map { codes[$0 - 1] }.joined(separator: ",")
+        } else if frequency == .monthly, let workday {
+            text += switch workday {
+            case .firstOfMonth: ":first_workday"
+            case .lastOfMonth: ":last_workday"
+            case .onOrBeforeDay: ":workday_on_or_before"
+            case .onOrAfterDay: ":workday_on_or_after"
+            }
+        }
+        return interval > 1 ? text + "/\(interval)" : text
+    }
+
     private func nextWorkday(after date: Date, step: Int, calendar: Calendar) -> Date? {
         // An occurrence can sit in a neighbouring month: count from the month it belongs to.
         for offset in -1...1 {
