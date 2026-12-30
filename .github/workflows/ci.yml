@@ -91,3 +91,8 @@ jobs:
           xcodebuild build -project BoardApp.xcodeproj -scheme BoardApp \
             -destination 'generic/platform=macOS' \
             -quiet CODE_SIGNING_ALLOWED=NO
+      - name: Claude extension against the Mac app
+        timeout-minutes: 5
+        run: |
+          APP=$(find ~/Library/Developer/Xcode/DerivedData -path '*/Build/Products/Debug/BoardApp.app' -maxdepth 6 | head -1)
+          scripts/connector-smoke.sh "$APP"

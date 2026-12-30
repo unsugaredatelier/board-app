@@ -1,0 +1,504 @@
+[
+  {
+    "name": "list_boards",
+    "title": "보드 목록 보기",
+    "description": "Lists the boards with their place and id, and gives the current date and time, the areas and the affiliations. Tasks and events are not listed here.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "area": {
+          "type": "string",
+          "description": "Only this area.",
+          "enum": [
+            "inbox",
+            "projects",
+            "areas",
+            "resources",
+            "archives",
+            "worries",
+            "chores"
+          ]
+        },
+        "include_archives": {
+          "type": "boolean",
+          "description": "Also include what is in archives. Default false."
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "보드 목록 보기",
+      "readOnlyHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "get_board",
+    "title": "보드 열어 보기",
+    "description": "Reads one board, task or event: its cards, the boards, tasks and events inside it, recognized handwriting and the boards that link to it. Pictures and files are listed by name only.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Id of a board, task or event."
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id"
+      ]
+    },
+    "annotations": {
+      "title": "보드 열어 보기",
+      "readOnlyHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "get_card",
+    "title": "카드 읽기",
+    "description": "Reads the whole text of one card, for long documents that get_board cut short.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Card id."
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Continue from here: `next_offset` of the previous answer."
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id"
+      ]
+    },
+    "annotations": {
+      "title": "카드 읽기",
+      "readOnlyHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "search",
+    "title": "보드에서 찾기",
+    "description": "Finds boards, tasks, events and cards that contain a text, in titles, cards, links, file names and handwriting. It looks for the exact text, so use one short key word.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string",
+          "description": "Text to look for."
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "query"
+      ]
+    },
+    "annotations": {
+      "title": "보드에서 찾기",
+      "readOnlyHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "list_tasks",
+    "title": "태스크 보기",
+    "description": "Lists tasks from all boards, by due date. Tasks without a date come last, and are left out when a date range is given. For overdue tasks set due_to to yesterday.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "type": "string",
+          "description": "Default open.",
+          "enum": [
+            "open",
+            "done",
+            "all"
+          ]
+        },
+        "due_from": {
+          "type": "string",
+          "description": "YYYY-MM-DD"
+        },
+        "due_to": {
+          "type": "string",
+          "description": "YYYY-MM-DD, that day included."
+        },
+        "board_id": {
+          "type": "string",
+          "description": "Only tasks inside this board."
+        },
+        "include_archives": {
+          "type": "boolean",
+          "description": "Also include what is in archives. Default false."
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "태스크 보기",
+      "readOnlyHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "list_events",
+    "title": "일정 보기",
+    "description": "Lists the events in a period, with each occurrence of repeating ones. Events of Google or Apple Calendar that were not imported into the board app are not included.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "from": {
+          "type": "string",
+          "description": "YYYY-MM-DD"
+        },
+        "to": {
+          "type": "string",
+          "description": "YYYY-MM-DD, that day included. At most a year later."
+        },
+        "include_archives": {
+          "type": "boolean",
+          "description": "Also include what is in archives. Default false."
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "from",
+        "to"
+      ]
+    },
+    "annotations": {
+      "title": "일정 보기",
+      "readOnlyHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "create_item",
+    "title": "새로 만들기",
+    "description": "Makes a board, a task or an event. A task is something to do, an event happens at a set date, a board holds other things. Without area or board_id it goes to the inbox.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "description": "What to make.",
+          "enum": [
+            "board",
+            "task",
+            "event"
+          ]
+        },
+        "title": {
+          "type": "string",
+          "description": "Short title, without the date."
+        },
+        "note": {
+          "type": "string",
+          "description": "Details, saved as a document card inside. Markdown."
+        },
+        "area": {
+          "type": "string",
+          "description": "Top of this area. Not together with board_id.",
+          "enum": [
+            "inbox",
+            "projects",
+            "areas",
+            "resources",
+            "archives",
+            "worries",
+            "chores"
+          ]
+        },
+        "board_id": {
+          "type": "string",
+          "description": "Inside this board, or as a subtask of this task."
+        },
+        "affiliations": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Names from list_boards. Needed for something placed at the top of an area, unless it is the inbox. Never guess: ask the person. Leave it out inside a board that already has one."
+        },
+        "date": {
+          "type": "string",
+          "description": "YYYY-MM-DD. A task's due date or an event's first day. Events need it."
+        },
+        "time": {
+          "type": "string",
+          "description": "HH:MM, 24-hour. Leave out for the whole day."
+        },
+        "end_date": {
+          "type": "string",
+          "description": "Events only. YYYY-MM-DD, the last day."
+        },
+        "end_time": {
+          "type": "string",
+          "description": "Events only. HH:MM. Default one hour after the start."
+        },
+        "repeat": {
+          "type": "string",
+          "description": "\"daily\", \"weekly\", \"weekly:MO,WE\", \"monthly\", \"monthly:first_workday\", \"monthly:last_workday\", \"monthly:workday_on_or_before\", \"monthly:workday_on_or_after\", \"yearly\". Add \"/2\" for every second one, such as \"weekly:TU/2\". Working days leave out Korean public holidays."
+        },
+        "alarm_minutes_before": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 525600,
+          "description": "Only when the person asks for an alarm. 0 = at that time."
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "title"
+      ]
+    },
+    "annotations": {
+      "title": "새로 만들기",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "update_item",
+    "title": "제목·날짜 바꾸기",
+    "description": "Changes the title, date, time or repeat of a task or event, or the title of a board. Only what is given changes; null clears it. When a repeating event is moved, occurrence_date and scope are needed.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Id of a board, task or event."
+        },
+        "title": {
+          "type": "string",
+          "description": "New title. For a repeating event it changes the whole series."
+        },
+        "date": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "YYYY-MM-DD. null removes a task's due date, with its repeat."
+        },
+        "time": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "HH:MM. null makes it a whole day."
+        },
+        "end_date": {
+          "type": "string",
+          "description": "Events only. YYYY-MM-DD, the last day."
+        },
+        "end_time": {
+          "type": "string",
+          "description": "Events only. HH:MM."
+        },
+        "repeat": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "\"daily\", \"weekly\", \"weekly:MO,WE\", \"monthly\", \"monthly:first_workday\", \"monthly:last_workday\", \"monthly:workday_on_or_before\", \"monthly:workday_on_or_after\", \"yearly\". Add \"/2\" for every second one, such as \"weekly:TU/2\". Working days leave out Korean public holidays. null stops the repeat. On an event it replaces the rule of the whole series."
+        },
+        "occurrence_date": {
+          "type": "string",
+          "description": "Repeating events: which occurrence, as `occurrence_date` in list_events."
+        },
+        "scope": {
+          "type": "string",
+          "description": "Repeating events: only this occurrence, this and the following ones, or all. Ask the person if it isn't clear.",
+          "enum": [
+            "this",
+            "following",
+            "all"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id"
+      ]
+    },
+    "annotations": {
+      "title": "제목·날짜 바꾸기",
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "complete_task",
+    "title": "태스크 완료하기",
+    "description": "Checks a task off, or opens it again. A repeating task moves on to its next due date instead, so don't call this twice for one.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Task id."
+        },
+        "done": {
+          "type": "boolean",
+          "description": "Default true. false opens it again."
+        },
+        "include_subtasks": {
+          "type": "boolean",
+          "description": "Also complete the open tasks inside it."
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id"
+      ]
+    },
+    "annotations": {
+      "title": "태스크 완료하기",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "move_item",
+    "title": "옮기기",
+    "description": "Moves a board, task or event with everything inside it to another area or board. Moving to archives puts it away.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "What to move."
+        },
+        "area": {
+          "type": "string",
+          "description": "To the top of this area.",
+          "enum": [
+            "inbox",
+            "projects",
+            "areas",
+            "resources",
+            "archives",
+            "worries",
+            "chores"
+          ]
+        },
+        "board_id": {
+          "type": "string",
+          "description": "Into this board."
+        },
+        "affiliations": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Names from list_boards. Needed for something placed at the top of an area, unless it is the inbox. Never guess: ask the person. Leave it out inside a board that already has one."
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id"
+      ]
+    },
+    "annotations": {
+      "title": "옮기기",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "add_card",
+    "title": "카드 추가하기",
+    "description": "Adds a card to a board. It waits in the board's 미배치 tray until the person places it.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "board_id": {
+          "type": "string",
+          "description": "Id of a board, task or event."
+        },
+        "kind": {
+          "type": "string",
+          "description": "document = Markdown, sticky = short note. Default document.",
+          "enum": [
+            "document",
+            "sticky",
+            "text",
+            "link"
+          ]
+        },
+        "text": {
+          "type": "string",
+          "description": "Text of the card, or the title of a link. [[board title]] in a document links to a board."
+        },
+        "url": {
+          "type": "string",
+          "description": "For a link card."
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "board_id"
+      ]
+    },
+    "annotations": {
+      "title": "카드 추가하기",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "edit_card",
+    "title": "카드 글 고치기",
+    "description": "Changes the text of a sticky, text, document or link card: replaces one passage, or adds to the end. Read the card first.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Card id."
+        },
+        "old_text": {
+          "type": "string",
+          "description": "Passage to replace, exactly as in the card and only once in it."
+        },
+        "new_text": {
+          "type": "string",
+          "description": "What to put there. Empty removes the passage."
+        },
+        "append": {
+          "type": "string",
+          "description": "Text to add at the end instead."
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id"
+      ]
+    },
+    "annotations": {
+      "title": "카드 글 고치기",
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  }
+]

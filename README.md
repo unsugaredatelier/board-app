@@ -8,6 +8,7 @@
 |---|---|
 | `Packages/BoardCore` | 순수 Swift 규칙: 카테고리, 보드 트리, 반복 규칙, `[[링크]]`, 필터, 패널, 그래프 연결선과 배치. 리눅스에서도 테스트됨 |
 | `Packages/BoardData` | SwiftData 모델(`Board`, `CanvasItem`), `BoardStore`(모든 쓰기), CloudKit 설정, 동기화 상태 |
+| `connector/` | 클로드 데스크톱 확장 프로그램(MCP). 도구 설명은 `server/tools.json`, 실제 동작은 `BoardData/BoardTools.swift` |
 | `App/` | SwiftUI 앱 (iPhone · iPad · Mac 한 타깃) |
 | `project.yml` | XcodeGen 설정. `.xcodeproj`는 커밋하지 않음 |
 
@@ -21,6 +22,14 @@
 - 반복 태스크는 완료하면 같은 보드에서 마감일만 다음 회차로 넘어간다.
 - **소속**(V3): 사업·개인처럼 보드가 속한 곳. 이름은 `Affiliation` 레코드로 앱에서 적고, 보드는 `affiliationsRaw`에 id를 쉼표로 저장한다(여러 개 가능). `nil`이면 위 보드를 따른다. 영역 바로 아래에 만들거나 옮길 때는 소속을 정해야 하고, 수집함은 예외다. 보고 있는 소속(`AffiliationScope`)은 저장하지 않아 앱은 항상 전체로 열린다. 수집함·검색·알림·아침 요약은 늘 전체를 다룬다.
 - CloudKit 규칙: 모든 필드 기본값/옵셔널, unique 없음, 관계는 옵셔널+역관계. **운영 스키마 배포 후에는 필드 추가만** 하고 이름 변경·삭제는 하지 않는다.
+
+## 클로드 연결
+
+클로드 데스크톱 앱 → 확장 프로그램(`connector/`, stdio MCP) → `127.0.0.1:47825` → 맥의 보드 앱(`ClaudeConnector`) → `BoardTools` → `BoardStore`.
+
+- 맥의 보드 앱 메뉴 **보드 › 클로드 연결…** 에서 켜고 연결 코드를 복사한 뒤, `board.mcpb`를 클로드에 설치할 때 붙여 넣는다. 확장 파일은 `scripts/pack-connector.sh`로 만든다.
+- 앱이 꺼져 있으면 확장 프로그램이 뒤에서 연다. 지우는 도구는 일부러 없다. 저장소(SwiftData)를 앱 밖에서 직접 열지 않는다(동기화가 깨질 수 있음).
+- 도구를 추가하면 `BoardTools.swift`, `tools.json`, `manifest.json`을 함께 고친다.
 
 ## Mac에서 처음 여는 법
 

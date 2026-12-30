@@ -35,6 +35,12 @@ final class CaptureTests: XCTestCase {
         ["label": label, "changes": changes.map { ["field": $0.0, "value": $0.1] }]
     }
 
+    func testRepeatCodesReadBack() {
+        for code in ["daily", "weekly", "weekly:MO,WE/2", "monthly:last_workday", "monthly/3", "yearly"] {
+            XCTAssertEqual((CaptureReply.recurrence(code) ?? nil)?.code, code)
+        }
+    }
+
     // MARK: Request
 
     func testRequestCarriesTheContextAndAStrictSchema() throws {

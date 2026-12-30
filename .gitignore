@@ -6,3 +6,4 @@ xcuserdata/
 *.xcodeproj/
 App/Info.plist
 screenshots-mac/
+build/

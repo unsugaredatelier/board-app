@@ -1,0 +1,91 @@
+{
+  "manifest_version": "0.3",
+  "name": "board",
+  "display_name": "보드",
+  "version": "1.0.0",
+  "description": "클로드가 보드 앱의 보드·태스크·일정·메모를 읽고, 추가하고, 고칠 수 있게 해요.",
+  "author": {
+    "name": "unsugaredatelier"
+  },
+  "icon": "icon.png",
+  "server": {
+    "type": "node",
+    "entry_point": "server/index.js",
+    "mcp_config": {
+      "command": "node",
+      "args": [
+        "${__dirname}/server/index.js"
+      ],
+      "env": {
+        "BOARD_CODE": "${user_config.code}"
+      }
+    }
+  },
+  "tools": [
+    {
+      "name": "list_boards",
+      "description": "보드 목록 보기"
+    },
+    {
+      "name": "get_board",
+      "description": "보드 열어 보기"
+    },
+    {
+      "name": "get_card",
+      "description": "카드 읽기"
+    },
+    {
+      "name": "search",
+      "description": "보드에서 찾기"
+    },
+    {
+      "name": "list_tasks",
+      "description": "태스크 보기"
+    },
+    {
+      "name": "list_events",
+      "description": "일정 보기"
+    },
+    {
+      "name": "create_item",
+      "description": "새로 만들기"
+    },
+    {
+      "name": "update_item",
+      "description": "제목·날짜 바꾸기"
+    },
+    {
+      "name": "complete_task",
+      "description": "태스크 완료하기"
+    },
+    {
+      "name": "move_item",
+      "description": "옮기기"
+    },
+    {
+      "name": "add_card",
+      "description": "카드 추가하기"
+    },
+    {
+      "name": "edit_card",
+      "description": "카드 글 고치기"
+    }
+  ],
+  "user_config": {
+    "code": {
+      "type": "string",
+      "title": "연결 코드",
+      "description": "맥의 보드 앱에서 메뉴 보드 › 클로드 연결…을 켜고 복사한 코드",
+      "sensitive": true,
+      "required": true
+    }
+  },
+  "compatibility": {
+    "platforms": [
+      "darwin"
+    ],
+    "runtimes": {
+      "node": ">=18.0.0"
+    }
+  }
+}

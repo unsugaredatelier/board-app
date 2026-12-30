@@ -17,7 +17,8 @@ func area(_ w: [String: Any]) -> Double {
     return b["Width"]! * b["Height"]!
 }
 let mine = windows.filter { $0[kCGWindowOwnerPID as String] as? Int == pid && $0[kCGWindowLayer as String] as? Int == 0 }
-if let main = mine.max(by: { area($0) < area($1) }) { print(main[kCGWindowNumber as String]!) }
+let visible = mine.filter { $0[kCGWindowIsOnscreen as String] as? Bool == true }
+if let main = (visible.isEmpty ? mine : visible).max(by: { area($0) < area($1) }) { print(main[kCGWindowNumber as String]!) }
 SWIFT
 swiftc -o build/window-id build/window-id.swift
 
@@ -191,6 +192,15 @@ shoot() { # name appearance [launch args...]
   if [ -n "${CLICK:-}" ]; then
     ./build/click-boards "$pid" 2>&1 | tee "$OUT/$name.txt" || CLICKS_FAILED=1
   fi
+  if [ -n "${MENU:-}" ]; then
+    # Opens a window from the app menu. That window is smaller than the main one, so close the main one.
+    osascript -e 'tell application "System Events" to tell (first process whose unix id is '"$pid"')
+      click (first menu item of menu 1 of menu bar item 2 of menu bar 1 whose name starts with "'"$MENU"'")
+      delay 1
+      click (first button of (first window whose name is not "'"$MENU"'") whose subrole is "AXCloseButton")
+      delay 1
+    end tell' || true
+  fi
   if [ -n "${LAYOUT:-}" ]; then
     ./build/check-layout "$pid" 2>&1 | tee "$OUT/$name.txt" || LAYOUT_FAILED=1
   fi
@@ -235,6 +245,8 @@ DRAG="돈 관리>건강" shoot mac-14-sidebar-order dark -demoDestination inbox
 # Intel runners have no Metal device, and opening a board crashes there.
 [ "$(uname -m)" != arm64 ] || CLICK=1 shoot mac-15-sidebar-click light -demoDestination inbox
 shoot mac-16-graph-dark dark -demoDestination graph
+MENU="클로드 연결" shoot mac-21-connector-light light -demoDestination inbox -connectorTestCode a1b2c3d4e5f6
+MENU="클로드 연결" shoot mac-22-connector-dark dark -demoDestination inbox -connectorTestCode a1b2c3d4e5f6
 # Intel runners have no Metal device, and opening a board crashes there.
 if [ "$(uname -m)" = arm64 ]; then
   LAYOUT=1 shoot mac-17-longdoc-card dark -demoBoard "긴 문서" -demoLongDoc 380
