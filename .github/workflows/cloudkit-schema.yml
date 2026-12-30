@@ -1,8 +1,8 @@
 name: CloudKit schema build (macOS)
 
-# Builds a development-signed Debug app for one Mac, so it can be launched once with
-# `-initCloudKitSchema YES` to create the CloudKit Development schema, which is then
-# deployed to Production in CloudKit Console.
+# Builds a development-signed Debug app for one Mac. Opening it once creates the CloudKit
+# Development schema, which is then deployed to Production in CloudKit Console.
+# This build (SCHEMA_INIT) never opens the real store, however it is started.
 # Uses the same secrets as testflight.yml: APPLE_TEAM_ID, ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8.
 
 on:
@@ -134,6 +134,7 @@ jobs:
             -authenticationKeyPath "$RUNNER_TEMP/keys/AuthKey.p8" \
             -authenticationKeyID "$KEY_ID" -authenticationKeyIssuerID "$ISSUER" \
             DEVELOPMENT_TEAM="$TEAM" CODE_SIGN_STYLE=Automatic \
+            SWIFT_ACTIVE_COMPILATION_CONDITIONS="DEBUG SCHEMA_INIT" \
             -quiet
           APP=$(find "$RUNNER_TEMP/dd/Build/Products/Debug" -maxdepth 1 -name "*.app" | head -1)
           [ -n "$APP" ] || { echo "::error::No .app produced"; exit 1; }
