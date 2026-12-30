@@ -101,12 +101,13 @@ public struct Recurrence: Codable, Hashable, Sendable {
             let codes = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"]
             text += ":" + weekdays.sorted().filter { (1...7).contains($0) }.map { codes[$0 - 1] }.joined(separator: ",")
         } else if frequency == .monthly, let workday {
-            text += switch workday {
+            let suffix = switch workday {
             case .firstOfMonth: ":first_workday"
             case .lastOfMonth: ":last_workday"
             case .onOrBeforeDay: ":workday_on_or_before"
             case .onOrAfterDay: ":workday_on_or_after"
             }
+            text += suffix
         }
         return interval > 1 ? text + "/\(interval)" : text
     }
