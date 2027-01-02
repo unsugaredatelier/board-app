@@ -196,6 +196,7 @@ shoot() { # name appearance [launch args...]
     # Types into the document that -demoWrite opened, with real key presses.
     # Says how long the app took to show it all, and where the time went (typing must stay quick).
     sample "$pid" 6 -file "build/$name.sample.txt" >/dev/null 2>&1 &
+    local sampler=$!
     python3 - "$pid" <<'PY' | tee "$OUT/$name.txt" || WRITE_FAILED=1
 import subprocess, sys, time
 lines = ["# Writing here", "Plain **bold** and *tilted* words", "- one", "two", "", "[] to do", "", "> quoted", "", "```", "let a = 1", "```",
@@ -216,6 +217,7 @@ print(f"{count} keys: sent in {sent - start:.1f} s, shown after {time.time() - s
 print(text)
 sys.exit(0 if text.rstrip().endswith("Last line") and "- one\n- two\n- [ ] to do\n> quoted\n```" in text else 1)
 PY
+    wait "$sampler" || true
     grep -v "^ *$" "build/$name.sample.txt" | awk '/Main Thread|com.apple.main-thread/{on=1} on' | head -400 > "$OUT/$name.sample.txt" || true
     sleep 1
   fi

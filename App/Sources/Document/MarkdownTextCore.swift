@@ -18,7 +18,7 @@ typealias PlatformColor = NSColor
 final class MarkdownTextCore {
     let storage = NSTextStorage()
     let layout = MarkdownLayoutManager()
-    let container = NSTextContainer(size: CGSize(width: 288, height: CGFloat.greatestFiniteMagnitude))
+    let container = EndlessContainer(size: CGSize(width: 288, height: CGFloat.greatestFiniteMagnitude))
     let look: MarkdownLook
 
     private(set) var source = ""
@@ -283,6 +283,15 @@ final class MarkdownTextCore {
         // The left arrow goes on to the line before.
         if old == start, position == start - 1, line.range.location > 0 { return line.range.location - 1 }
         return start
+    }
+}
+
+/// Always as tall as its text. A text view that doesn't scroll cuts its container down to its own
+/// height, and the lines below would never be laid out, so the card could not grow with them.
+final class EndlessContainer: NSTextContainer {
+    override var size: CGSize {
+        get { super.size }
+        set { super.size = CGSize(width: newValue.width, height: .greatestFiniteMagnitude) }
     }
 }
 

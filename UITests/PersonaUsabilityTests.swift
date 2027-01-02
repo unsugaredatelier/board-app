@@ -1076,7 +1076,7 @@ final class PersonaUsabilityTests: XCTestCase {
         XCTAssertTrue((text.value as? String)?.hasSuffix("todo\n  - [ ] next\n# 끝") == true, "서식 버튼 결과가 다름: \(text.value ?? "")")
         for index in 1...14 { text.typeText("\nline \(index)") }
         sleep(1)
-        XCTAssertGreaterThan(text.frame.height, start + 200, "글이 길어져도 카드가 늘어나지 않음: \(text.label)")
+        XCTAssertGreaterThan(text.frame.height, start + 200, "글이 길어져도 카드가 늘어나지 않음")
         XCTAssertLessThanOrEqual(text.frame.maxY, app.buttons["완료"].firstMatch.frame.minY + 24, "쓰는 줄이 키보드에 가려짐")
         shot("write-3-길어진-카드")
         dismissKeyboard()

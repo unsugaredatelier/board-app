@@ -119,9 +119,7 @@ extension MarkdownHost {
 
     /// After every change of the text or the selection.
     func refresh(report: Bool = true) {
-        guard !isPerforming else { return }
-        // The system is in the middle of a change: layout has to wait for its end.
-        guard core.storage.editedMask.isEmpty else { return refreshSoon() }
+        guard !isPerforming, core.storage.editedMask.isEmpty else { return }
         isPerforming = true
         defer { isPerforming = false }
         let typing = hasKeyboard
@@ -135,16 +133,6 @@ extension MarkdownHost {
         fit()
         if !scrolls { onHeight(core.contentHeight) }
         if typing { onCaret(core.caretRect(at: selection.location)) }
-    }
-
-    private func refreshSoon() {
-        guard !isWaiting else { return }
-        isWaiting = true
-        skipped += 1
-        DispatchQueue.main.async { [weak self] in
-            self?.isWaiting = false
-            self?.refresh()
-        }
     }
 
     /// The keys that do more than type. Returns whether it was handled.
@@ -208,8 +196,6 @@ final class MarkdownHost: UIView, UITextViewDelegate, UIGestureRecognizerDelegat
     var onEnd: () -> Void = {}
     var loaded: String?
     var isPerforming = false
-    var isWaiting = false
-    var skipped = 0
     var reported: CGFloat?
     var zoom: CGFloat = 1 { didSet { if zoom != oldValue { setNeedsLayout(); sharpenSoon() } } }
 
@@ -351,15 +337,9 @@ final class MarkdownHost: UIView, UITextViewDelegate, UIGestureRecognizerDelegat
         textView.replace(place, withText: text)
     }
 
-    /// Return, space and delete do more than type. Handled where the keyboard hands them over, not in
-    /// `shouldChangeTextIn`: changing the text while UIKit asks about a change leaves its layout stuck.
-    fileprivate func handles(_ text: String) -> Bool {
-        if text.isEmpty {
-            guard selection.length == 0, selection.location > 0, textView.markedTextRange == nil else { return false }
-            return typed("", replacing: NSRange(location: selection.location - 1, length: 1))
-        }
+    func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
         if text == "\n", textView.markedTextRange != nil { textView.unmarkText() }
-        return typed(text, replacing: selection)
+        return !typed(text, replacing: range)
     }
 
     func textViewDidChange(_ textView: UITextView) { refresh() }
@@ -378,10 +358,6 @@ final class MarkdownHost: UIView, UITextViewDelegate, UIGestureRecognizerDelegat
         lastSelection = now
         // A letter was just typed: `textViewDidChange` follows and does it once.
         if core.storage.length == (core.source as NSString).length { refresh() }
-    }
-
-    var diagnosis: String {
-        "mask \(core.storage.editedMask.rawValue) skipped \(skipped) performing \(isPerforming) text \(core.storage.length)/\((core.source as NSString).length) height \(core.layout.usedRect(for: core.container).maxY) reported \(reported ?? -1) bounds \(bounds.size) zoom \(zoom)"
     }
 
     func textViewDidBeginEditing(_ textView: UITextView) { refresh() }
@@ -431,16 +407,6 @@ final class MarkdownTextView: UITextView {
         return CGRect(x: rect.minX + textContainerInset.left, y: rect.minY + textContainerInset.top, width: max(2, drawn.width), height: rect.height)
     }
 
-    override var accessibilityLabel: String? { get { host.map { "문서 내용 " + $0.diagnosis } } set {} } // TEMPORARY
-
-    override func insertText(_ text: String) {
-        if host?.handles(text) != true { super.insertText(text) }
-    }
-
-    override func deleteBackward() {
-        if host?.handles("") != true { super.deleteBackward() }
-    }
-
     private lazy var bar = FormatBar(buttons: [
         ("제목", "textformat.size", { $0.format(.heading) }),
         ("굵게", "bold", { $0.wrap("**") }),
@@ -485,6 +451,8 @@ private final class FormatBar: UIInputView {
     init(buttons: [(title: String, symbol: String, action: (MarkdownHost) -> Void)], host: @escaping () -> MarkdownHost?) {
         super.init(frame: CGRect(x: 0, y: 0, width: 320, height: 48), inputViewStyle: .keyboard)
         autoresizingMask = .flexibleWidth
+        // The board and the lists behind it must not show through between the buttons.
+        backgroundColor = UIColor(Palette.surface)
         let row = UIStackView()
         row.translatesAutoresizingMaskIntoConstraints = false
         addSubview(row)
@@ -538,8 +506,6 @@ final class MarkdownHost: NSView, NSTextViewDelegate {
     var onEnd: () -> Void = {}
     var loaded: String?
     var isPerforming = false
-    var isWaiting = false
-    var skipped = 0
     var reported: CGFloat?
     var zoom: CGFloat = 1 {
         didSet {
