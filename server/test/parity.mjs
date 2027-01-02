@@ -17,6 +17,7 @@ try {
   const { tokens } = await signIn(server.base, key);
   // Ties may come in another order, and Korean collation differs a little between the two.
   const sorted = (items) => [...items].sort((a, b) => (JSON.stringify(a) < JSON.stringify(b) ? -1 : 1));
+  let different = 0;
   for (const { name, arguments: args, answer } of calls) {
     const copy = await tool(server.base, tokens.access_token, name, args);
     assert.ok(copy.as_of);
@@ -27,8 +28,12 @@ try {
         if (each[list] && name !== "get_board") each[list] = sorted(each[list].map((item) => Object.fromEntries(Object.entries(item).sort())));
       }
     }
-    assert.deepEqual(copy, answer, `${name} ${JSON.stringify(args)}`);
+    try { assert.deepEqual(copy, answer); } catch (error) {
+      different += 1;
+      console.error(`${name} ${JSON.stringify(args)}: ${error.message}`);
+    }
   }
+  assert.equal(different, 0, "Some answers differ");
   console.log(`${calls.length} answers are the same.`);
 } catch (error) {
   console.error(error);

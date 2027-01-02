@@ -98,7 +98,7 @@ test("reads the copy", async () => {
   assert.equal(found.cards[0].id, id(10));
   assert.match(found.cards[0].excerpt, /^…가+ Key는 서랍에$/);
   assert.equal((await ask("search", { query: "0% 확인_" })).cards.length, 1);
-  assert.match((await ask("search", { query: "우유" })).boards[0].handwriting, /손글씨 우유/);
+  assert.match((await ask("search", { query: "우유" })).boards[0].handwriting, /^손글씨 우유$/);
 
   const tasks = (await ask("list_tasks", { due_to: shift(-1) })).tasks;
   assert.deepEqual(tasks.map((each) => [each.title, each.overdue, each.path]), [["견적 받기", true, "Projects › 이사 준비 › 견적 받기"]]);

@@ -101,6 +101,17 @@ function listed(key, items) {
   return result;
 }
 
+const oneLine = (text) => text.split(/[\r\n]+/).filter(Boolean).join(" ");
+
+/** The place of `query` in a short text with what is around it, or `null`. */
+function around(text, query) {
+  const found = fold(text ?? "").indexOf(query);
+  if (found < 0) return null;
+  const all = [...text.normalize("NFC")], at = [...fold(text).slice(0, found)].length;
+  const from = Math.max(0, at - 80), to = at + [...query].length + 160;
+  return (from > 0 ? "…" : "") + oneLine(all.slice(from, to).join("")) + (to < all.length ? "…" : "");
+}
+
 const byText = new Intl.Collator("ko", { numeric: true });
 const order = (...keys) => (a, b) => {
   for (const key of keys) {
@@ -172,21 +183,26 @@ const run = {
     const query = fold(args.query.trim());
     if (!query) throw new Failure("`query` is needed.");
     // The searched text starts with the card's own, so a place in one is the same place in the other.
-    const { results } = await db.prepare(`SELECT id, type, parent, data, instr(search, ?1) AS at, length(search) AS size,
-        substr(CASE WHEN type = 'card' AND instr(search, ?1) <= length(body) THEN body ELSE search END,
-               max(1, instr(search, ?1) - 80), length(?1) + 80 + min(80, instr(search, ?1) - 1) + 80) AS excerpt
+    const { results } = await db.prepare(`SELECT id, type, parent, data, extra->>'handwriting' AS handwriting,
+        instr(search, ?1) AS at, length(body) AS size, substr(body, max(1, instr(search, ?1) - 80), min(80, instr(search, ?1) - 1) + length(?1) + 160) AS excerpt
       FROM records WHERE type IN ('board', 'card') AND deleted = 0 AND instr(search, ?1) > 0`).bind(query).all();
-    const near = (row) => (row.at > 81 ? "…" : "") + row.excerpt.split(/[\r\n]+/).filter(Boolean).join(" ")
-      + (row.at + query.length + 160 < row.size ? "…" : "");
+    const width = [...query].length;
+    const inBody = (row) => row.at + width - 1 <= row.size
+      ? (row.at > 81 ? "…" : "") + oneLine(row.excerpt) + (row.at + width + 159 < row.size ? "…" : "") : null;
     const boards = [], cards = [];
     for (const row of results) {
       if (row.type === "card") {
         const board = tree.boards.get(row.parent);
-        if (board) cards.push({ id: row.id, kind: JSON.parse(row.data).out.kind, excerpt: near(row), board: { id: board.id, path: tree.path(board) } });
+        const { kind, url, file_name } = JSON.parse(row.data).out;
+        const excerpt = inBody(row) ?? around(url, query) ?? around(file_name, query);
+        if (board && excerpt) cards.push({ id: row.id, kind, excerpt, board: { id: board.id, path: tree.path(board) } });
       } else {
         const board = tree.boards.get(row.id);
         const result = tree.summary(board);
-        if (!fold(board.out.title).includes(query)) result.handwriting = near(row);
+        if (!fold(board.out.title).includes(query)) {
+          result.handwriting = around(row.handwriting, query);
+          if (!result.handwriting) continue;
+        }
         boards.push(result);
       }
     }
