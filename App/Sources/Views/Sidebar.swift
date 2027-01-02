@@ -182,6 +182,17 @@ struct Sidebar: View {
                 Hairline()
                 HStack(spacing: metrics.spacing.m) {
                     SyncStatusBadge(sync: sync)
+                    if AnywhereSync.shared.isAvailable {
+                        Button { actions.showAnywhere() } label: {
+                            Image(systemName: "link.icloud").typed(.caption).foregroundStyle(Palette.ink3)
+                                .frame(minWidth: metrics.minHitTarget * 0.8, minHeight: metrics.minHitTarget)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("어디서나 클로드")
+                        .accessibilityIdentifier("anywhere.open")
+                        .help("어디서나 클로드")
+                    }
                     if DeviceClass.current == .phone {
                         CaptureButton(actions: actions)
                             .buttonStyle(.text(Palette.accent))

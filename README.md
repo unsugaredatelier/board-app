@@ -9,6 +9,7 @@
 | `Packages/BoardCore` | 순수 Swift 규칙: 카테고리, 보드 트리, 반복 규칙, `[[링크]]`, 필터, 패널, 그래프 연결선과 배치. 리눅스에서도 테스트됨 |
 | `Packages/BoardData` | SwiftData 모델(`Board`, `CanvasItem`), `BoardStore`(모든 쓰기), CloudKit 설정, 동기화 상태 |
 | `connector/` | 클로드 데스크톱 확장 프로그램(MCP). 도구 설명은 `server/tools.json`, 실제 동작은 `BoardData/BoardTools.swift` |
+| `server/` | "어디서나 클로드"용 서버(Cloudflare Workers). 보드의 글 사본을 두고 폰·웹의 클로드가 읽게 함 |
 | `App/` | SwiftUI 앱 (iPhone · iPad · Mac 한 타깃) |
 | `project.yml` | XcodeGen 설정. `.xcodeproj`는 커밋하지 않음 |
 
@@ -31,6 +32,17 @@
 - 앱이 꺼져 있으면 확장 프로그램이 뒤에서 연다. 지우는 도구는 일부러 없다. 저장소(SwiftData)를 앱 밖에서 직접 열지 않는다(동기화가 깨질 수 있음).
 - 도구를 추가하면 `BoardTools.swift`, `tools.json`, `manifest.json`을 함께 고친다.
 
+## 어디서나 클로드
+
+보드 앱 → `server/`(글 사본) ← 폰·웹의 클로드(커스텀 커넥터, 원격 MCP + OAuth)
+
+- **원본은 iCloud다.** 서버는 글 사본만 갖고, 지금은 읽기 도구 6개만 있다. 사진·파일·그림은 보내지 않는다.
+- 앱은 저장하고 약 10초 뒤 바뀐 기록만 보낸다(`BoardCopy` → `CopySync` → `CopyClient`). 반복 일정이나 보드 사이 링크처럼 앱의 규칙이 필요한 값은 앱이 계산해 보낸다.
+- 기기마다 자기가 보낸 것을 기억한다. 오래 꺼져 있던 기기가 서버의 새 글을 덮거나 지우지 않게, 서버는 더 오래된 기록을 받지 않는다.
+- 앱이 만든 열쇠가 iCloud 키체인으로 다른 기기에 간다. 처음 켠 열쇠가 서버의 주인이 된다. 클로드는 앱이 보여 주는 8자리 코드로 로그인한다.
+- 도구의 답은 맥 연결(`BoardTools.swift`)과 같아야 한다. `npm run parity`(macOS)가 앱 코드로 서버에 올리고 두 답을 비교한다.
+- 배포: 저장소 secrets에 `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`을 넣고 TestFlight 워크플로를 `platform: server`로 실행한다. 앱은 다음 TestFlight 빌드부터 주소를 알게 된다. 주소가 없으면 앱에 기능이 보이지 않는다.
+
 ## Mac에서 처음 여는 법
 
 ```sh
@@ -48,6 +60,7 @@ open BoardApp.xcodeproj
 ```sh
 swift test --package-path Packages/BoardCore
 swift test --package-path Packages/BoardData   # macOS
+cd server && npm ci && npm test && npm run parity   # parity는 macOS
 ```
 
 GitHub Actions가 푸시마다 두 패키지 테스트와 iOS·macOS 빌드를 돌린다 (서명 없이).

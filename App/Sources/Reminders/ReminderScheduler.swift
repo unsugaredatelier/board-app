@@ -111,6 +111,7 @@ final class ReminderScheduler: NSObject {
         scheduleBackgroundRefresh()
         try? await Task.sleep(for: .seconds(20))
         await reschedule()
+        await AnywhereSync.shared.upload()
     }
     #endif
 

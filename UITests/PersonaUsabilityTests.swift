@@ -455,6 +455,8 @@ final class PersonaUsabilityTests: XCTestCase {
 
         // The menu, three times in a row: down, up and down again. A slow simulator takes a short press for a tap.
         for (step, name) in ["아래로 옮기기", "위로 옮기기", "아래로 옮기기"].enumerated() {
+            // The last menu covers the rows until it has closed, which a busy simulator takes its time over.
+            XCTAssertTrue(waitUntil(12) { books.isHittable }, "\(step + 1)번째: 메뉴가 안 닫힘")
             sleep(1)
             books.press(forDuration: 3)
             let item = app.buttons[name].firstMatch
@@ -465,7 +467,7 @@ final class PersonaUsabilityTests: XCTestCase {
             if step == 0 { shot("o3-보드-메뉴") }
             item.tap()
             let down = step != 1
-            XCTAssertTrue(waitUntil { (design.frame.midY < books.frame.midY) == down }, "\(name): 순서가 그대로임")
+            XCTAssertTrue(waitUntil(12) { (design.frame.midY < books.frame.midY) == down }, "\(name): 순서가 그대로임")
         }
     }
 
@@ -596,6 +598,37 @@ final class PersonaUsabilityTests: XCTestCase {
     }
 
     /// No board without an affiliation, and the switch shows one affiliation's boards at a time.
+    /// "어디서나 클로드" without a server: every step of the page.
+    func testAnywhere() {
+        journal = Journal(name: isPad ? "ipad-anywhere" : "iphone-anywhere")
+        if isPad { XCUIDevice.shared.orientation = .landscapeLeft }
+        app.launchArguments += ["-uitestFreshStore", "YES", "-panel.open", "NO", "-anywhere.scripted", "YES"]
+        app.launch()
+        let open = app.buttons["anywhere.open"].firstMatch
+        XCTAssertTrue(open.waitForExistence(timeout: 10))
+        open.tap()
+        let on = app.switches["anywhere.on"].firstMatch
+        XCTAssertTrue(on.waitForExistence(timeout: 4))
+        shot("w1-꺼짐")
+        on.switches.firstMatch.tap()
+        let make = app.buttons["anywhere.makeCode"].firstMatch
+        XCTAssertTrue(make.waitForExistence(timeout: 4), "켜도 연결 안내가 안 보임")
+        make.tap()
+        XCTAssertTrue(app.staticTexts["anywhere.code"].firstMatch.waitForExistence(timeout: 4))
+        shot("w2-켜짐")
+        app.swipeUp()
+        sleep(1)
+        shot("w3-아래쪽")
+        app.swipeDown()
+        on.switches.firstMatch.tap()
+        let off = app.buttons["끄고 사본 지우기"].firstMatch
+        XCTAssertTrue(off.waitForExistence(timeout: 4), "끄기 전에 묻지 않음")
+        off.tap()
+        XCTAssertTrue(make.waitForNonExistence(timeout: 4))
+        app.buttons["anywhere.done"].firstMatch.tap()
+        XCTAssertTrue(open.waitForExistence(timeout: 4))
+    }
+
     func testAffiliations() {
         journal = Journal(name: isPad ? "ipad-affiliation" : "iphone-affiliation")
         if isPad { XCUIDevice.shared.orientation = .landscapeLeft }

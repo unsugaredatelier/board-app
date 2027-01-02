@@ -42,6 +42,8 @@ struct BoardActions {
     var changeAffiliation: (Board) -> Void = { _ in }
     /// Shows the page with the affiliations' names and every board's own.
     var editAffiliations: () -> Void = {}
+    /// Shows the page that lets Claude read the boards from anywhere.
+    var showAnywhere: () -> Void = {}
     /// Shows the task list, the calendar, the graph or a board.
     var show: (Destination) -> Void = { _ in }
     /// iPad: shows or hides the sidebar (the system toggle is replaced by ours so it never goes missing).
@@ -274,6 +276,10 @@ struct BoardCommands: Commands {
                 .disabled(actions?.selected == nil)
             Button("소속 편집…") { actions?.editAffiliations() }
                 .disabled(actions == nil)
+            if AnywhereSync.shared.isAvailable {
+                Button("어디서나 클로드…") { actions?.showAnywhere() }
+                    .disabled(actions == nil)
+            }
             Button("Archives로 보내기") { if let board = actions?.selected { actions?.archive(board) } }
                 .keyboardShortcut("a", modifiers: [.command, .control])
                 .disabled(actions?.selected == nil)

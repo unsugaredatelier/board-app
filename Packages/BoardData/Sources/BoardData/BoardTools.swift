@@ -19,7 +19,7 @@ public struct BoardTools {
 
     private let store: BoardStore
     private let now: Date
-    private let calendar: Calendar
+    let calendar: Calendar
 
     public init(store: BoardStore, now: Date = Date(), timeZone: TimeZone = .current) {
         self.store = store
@@ -503,11 +503,11 @@ public struct BoardTools {
 
     // MARK: Affiliations
 
-    private func affiliationNames() throws -> [UUID: String] {
+    func affiliationNames() throws -> [UUID: String] {
         Dictionary(try store.affiliations().map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
     }
 
-    private func labels(_ board: Board, _ names: [UUID: String]) -> [String] {
+    func labels(_ board: Board, _ names: [UUID: String]) -> [String] {
         board.affiliations.compactMap { names[$0] }.sorted()
     }
 
@@ -550,7 +550,7 @@ public struct BoardTools {
 
     private func name(_ board: Board) -> String { board.title.isEmpty ? "제목 없음" : board.title }
 
-    private func summary(_ board: Board, _ names: [UUID: String], withPath: Bool = true) -> Object {
+    func summary(_ board: Board, _ names: [UUID: String], withPath: Bool = true) -> Object {
         var result: Object = ["id": board.id.uuidString, "kind": board.role.rawValue, "title": name(board)]
         if withPath {
             result["path"] = path(board)
@@ -579,12 +579,12 @@ public struct BoardTools {
         return result
     }
 
-    private func times(_ start: Date, _ end: Date, allDay: Bool) -> Object {
+    func times(_ start: Date, _ end: Date, allDay: Bool) -> Object {
         if allDay { return ["date": day(start), "end_date": day(EventTiming.lastDay(start: start, end: end, calendar: calendar))] }
         return ["date": day(start), "time": clock(start), "end_date": day(end), "end_time": clock(end)]
     }
 
-    private func card(_ item: CanvasItem) -> Object {
+    func card(_ item: CanvasItem) -> Object {
         var result: Object = ["id": item.id.uuidString, "kind": item.kind.rawValue]
         let text = body(of: item)
         if !text.isEmpty { result["text"] = String(text.prefix(Self.cardPreview)) }
@@ -597,7 +597,7 @@ public struct BoardTools {
         return result
     }
 
-    private func body(of item: CanvasItem) -> String { item.kind == .document ? item.markdown : item.text }
+    func body(of item: CanvasItem) -> String { item.kind == .document ? item.markdown : item.text }
 
     /// Some text around the first match, on one line.
     private func excerpt(_ text: String, around query: String) -> String? {
@@ -610,7 +610,7 @@ public struct BoardTools {
 
     // MARK: Dates
 
-    private func day(_ date: Date) -> String { CaptureRequest.dayText(date, calendar) }
+    func day(_ date: Date) -> String { CaptureRequest.dayText(date, calendar) }
     private func clock(_ hour: Int, _ minute: Int) -> String { String(format: "%02d:%02d", hour, minute) }
     private func clock(_ date: Date) -> String { clock(minuteOfDay(date) / 60, minuteOfDay(date) % 60) }
 
