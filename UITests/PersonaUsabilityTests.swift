@@ -455,6 +455,8 @@ final class PersonaUsabilityTests: XCTestCase {
 
         // The menu, three times in a row: down, up and down again. A slow simulator takes a short press for a tap.
         for (step, name) in ["아래로 옮기기", "위로 옮기기", "아래로 옮기기"].enumerated() {
+            // The last menu covers the rows until it has closed, which a busy simulator takes its time over.
+            XCTAssertTrue(waitUntil(12) { books.isHittable }, "\(step + 1)번째: 메뉴가 안 닫힘")
             sleep(1)
             books.press(forDuration: 3)
             let item = app.buttons[name].firstMatch
@@ -465,7 +467,7 @@ final class PersonaUsabilityTests: XCTestCase {
             if step == 0 { shot("o3-보드-메뉴") }
             item.tap()
             let down = step != 1
-            XCTAssertTrue(waitUntil { (design.frame.midY < books.frame.midY) == down }, "\(name): 순서가 그대로임")
+            XCTAssertTrue(waitUntil(12) { (design.frame.midY < books.frame.midY) == down }, "\(name): 순서가 그대로임")
         }
     }
 
