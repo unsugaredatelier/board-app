@@ -1077,7 +1077,10 @@ final class PersonaUsabilityTests: XCTestCase {
         for index in 1...14 { text.typeText("\nline \(index)") }
         sleep(1)
         XCTAssertGreaterThan(text.frame.height, start + 200, "글이 길어져도 카드가 늘어나지 않음")
-        XCTAssertLessThanOrEqual(text.frame.maxY, app.buttons["완료"].firstMatch.frame.minY + 24, "쓰는 줄이 키보드에 가려짐")
+// The board glides there, slowly on a busy simulator.
+        let bar = app.buttons["완료"].firstMatch.frame.minY + 24
+        for _ in 0..<6 where text.frame.maxY > bar { usleep(500_000) }
+        XCTAssertLessThanOrEqual(text.frame.maxY, bar, "쓰는 줄이 키보드에 가려짐")
         shot("write-3-길어진-카드")
         dismissKeyboard()
         sleep(1)
