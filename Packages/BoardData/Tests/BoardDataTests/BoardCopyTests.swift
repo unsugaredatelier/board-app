@@ -86,7 +86,8 @@ final class BoardCopyTests: XCTestCase {
 
     func testKeys() {
         let key = CopyClient.newKey()
-        XCTAssertNotNil(key.wholeMatch(of: /[0-9a-f]{64}/))
+        XCTAssertEqual(key.count, 64)
+        XCTAssertTrue(key.allSatisfy { "0123456789abcdef".contains($0) })
         XCTAssertNotEqual(key, CopyClient.newKey())
     }
 }
@@ -186,7 +187,7 @@ final class CopyParityTests: XCTestCase {
         // Changed and deleted after the first upload.
         let gone = try make("board", "곧 지울 보드", ["board_id": move])
         try await again.run(now: now, timeZone: seoul)
-        try store.delete(try board(gone))
+        store.delete(try board(gone))
         _ = try tools.call("update_item", ["id": quote, "title": "견적 다시 받기"])
         try await again.run(now: now, timeZone: seoul)
 
