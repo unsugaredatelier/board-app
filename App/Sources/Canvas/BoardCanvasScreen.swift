@@ -20,6 +20,7 @@ struct BoardCanvasScreen: View {
     @State private var selection: UUID?
     /// Tells a second, separate tap on a selected card from the second half of a double tap.
     @State private var selectedAt = Date.distantPast
+    @State private var expandedAt = Date.distantPast
     @State private var editing: UUID?
     @State private var connectingFrom: UUID?
     @State private var documentItem: CanvasItem?
@@ -626,6 +627,8 @@ struct BoardCanvasScreen: View {
                 }
                 editing = nil
                 if let item = card.document {
+                    // "모두 펼치기" only opens the card up. The card hears that tap too, before or after the button.
+                    if Date.now.timeIntervalSince(expandedAt) < 0.4 || DocumentContent.isShowAll(point, of: item) { return }
                     if tickCheckbox(in: item, at: point) { return }
                     // The second tap starts writing, on the Mac too.
                     if selection == card.id {
@@ -653,6 +656,7 @@ struct BoardCanvasScreen: View {
                 }
             },
             expand: { item in
+                expandedAt = .now
                 item.height = DocumentContent.height(of: item.markdown, width: item.width)
                 item.updatedAt = .now
                 if let card = placedCards.first(where: { $0.id == item.id }) { bringToFront(card) }

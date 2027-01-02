@@ -1023,17 +1023,19 @@ final class PersonaUsabilityTests: XCTestCase {
 
         // Writing starts at the touched line, and the board stays there.
         let text = app.textViews["document.text"].firstMatch
+        XCTAssertFalse(text.exists, "펼치기만 눌렀는데 쓰기가 시작됨")
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).tap()
         if !text.waitForExistence(timeout: 3) { app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).tap() }
         XCTAssertTrue(text.waitForExistence(timeout: 5), "펼친 문서를 눌러도 쓸 수 없음")
         sleep(2)
         shot("longdoc-4-쓰기")
         let before = text.frame.minY
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.45)).press(forDuration: 0.02, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.25)))
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: 0.42)).press(forDuration: 0.02, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: 0.22)))
         sleep(1)
-        XCTAssertLessThan(text.frame.minY, before - 40, "쓰는 중에 끌어도 문서가 스크롤되지 않음")
+        shot("longdoc-5-끌기")
+        XCTAssertLessThan(text.frame.minY, before - 40, "쓰는 중에 끌어도 문서가 스크롤되지 않음: \(text.frame)")
         dismissKeyboard()
-        shot("longdoc-5-완료")
+        shot("longdoc-6-완료")
         XCTAssertTrue(text.waitForNonExistence(timeout: 5), "완료를 눌러도 쓰기가 끝나지 않음")
         XCTAssertEqual(title.frame.minY, titleFrame.minY, accuracy: 1, "문서를 쓰고 나자 화면이 밀림")
     }
@@ -1077,21 +1079,19 @@ final class PersonaUsabilityTests: XCTestCase {
         for index in 1...14 { text.typeText("\nline \(index)") }
         sleep(1)
         XCTAssertGreaterThan(text.frame.height, start + 200, "글이 길어져도 카드가 늘어나지 않음")
-// The board glides there, slowly on a busy simulator.
-        let bar = app.buttons["완료"].firstMatch.frame.minY + 24
-        for _ in 0..<6 where text.frame.maxY > bar { usleep(500_000) }
-        XCTAssertLessThanOrEqual(text.frame.maxY, bar, "쓰는 줄이 키보드에 가려짐")
+        let bar = app.buttons["완료"].firstMatch.frame.minY
         shot("write-3-길어진-카드")
         dismissKeyboard()
         sleep(1)
         let doc = card("문서, 제목")
         XCTAssertTrue(doc.exists, "쓴 문서가 보드에 없음")
+        // The card ends right under the last line, and the board stays where it was when the keyboard goes.
+        // (The text view reports a taller frame than it shows when the board is zoomed.)
+        XCTAssertLessThanOrEqual(doc.frame.maxY, bar + 24, "쓰는 줄이 키보드에 가려짐")
         XCTAssertFalse(app.buttons["문서 모두 펼치기"].exists, "카드가 글보다 짧음")
         shot("write-4-완료")
 
-        // Two taps go on writing where the finger was.
-        doc.tap()
-        sleep(1)
+        // A tap on the card, still selected, goes on writing where the finger was.
         doc.tap()
         XCTAssertTrue(text.waitForExistence(timeout: 5), "다시 눌러도 이어서 쓸 수 없음")
         sleep(1)

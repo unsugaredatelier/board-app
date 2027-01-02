@@ -26,6 +26,11 @@ struct DocumentContent: View {
         return Double(max(minHeight, text + edges))
     }
 
+    /// Whether `point` (from the card's corner) is on the "모두 펼치기" strip of a card that is cut off.
+    static func isShowAll(_ point: CGPoint, of item: CanvasItem) -> Bool {
+        Double(point.y) > item.height - 50 && height(of: item.markdown, width: item.width) > item.height + 2
+    }
+
     /// A leading "# Title" line becomes the card's title; the rest is the body.
     static func split(_ markdown: String) -> (title: String?, body: String) {
         var lines = markdown.components(separatedBy: "\n")
