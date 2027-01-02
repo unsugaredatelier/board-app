@@ -1033,6 +1033,7 @@ final class PersonaUsabilityTests: XCTestCase {
         sleep(1)
         XCTAssertLessThan(text.frame.minY, before - 40, "쓰는 중에 끌어도 문서가 스크롤되지 않음")
         dismissKeyboard()
+        shot("longdoc-5-완료")
         XCTAssertTrue(text.waitForNonExistence(timeout: 5), "완료를 눌러도 쓰기가 끝나지 않음")
         XCTAssertEqual(title.frame.minY, titleFrame.minY, accuracy: 1, "문서를 쓰고 나자 화면이 밀림")
     }
@@ -1075,8 +1076,8 @@ final class PersonaUsabilityTests: XCTestCase {
         XCTAssertTrue((text.value as? String)?.hasSuffix("todo\n  - [ ] next\n# 끝") == true, "서식 버튼 결과가 다름: \(text.value ?? "")")
         for index in 1...14 { text.typeText("\nline \(index)") }
         sleep(1)
-        XCTAssertGreaterThan(text.frame.height, start + 200, "글이 길어져도 카드가 늘어나지 않음")
-        XCTAssertLessThanOrEqual(text.frame.maxY, app.toolbars.firstMatch.frame.minY + 24, "쓰는 줄이 키보드에 가려짐")
+        XCTAssertGreaterThan(text.frame.height, start + 200, "글이 길어져도 카드가 늘어나지 않음: \(text.label)")
+        XCTAssertLessThanOrEqual(text.frame.maxY, app.buttons["완료"].firstMatch.frame.minY + 24, "쓰는 줄이 키보드에 가려짐")
         shot("write-3-길어진-카드")
         dismissKeyboard()
         sleep(1)
@@ -1154,7 +1155,8 @@ final class PersonaUsabilityTests: XCTestCase {
 
     private func dismissKeyboard() {
         guard app.keyboards.count > 0 else { return }
-        let done = app.toolbars.buttons["완료"].firstMatch
+        let bar = app.toolbars.buttons["완료"].firstMatch
+        let done = bar.exists ? bar : app.buttons["완료"].firstMatch
         if done.exists && done.isHittable { done.tap() } else {
             journal.problem("키보드를 닫을 ‘완료’ 버튼이 없어 캔버스 위쪽을 눌러 닫음")
             app.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.35)).tap()

@@ -119,7 +119,9 @@ extension MarkdownHost {
 
     /// After every change of the text or the selection.
     func refresh(report: Bool = true) {
-        guard !isPerforming, core.storage.editedMask.isEmpty else { return }
+        guard !isPerforming else { return }
+        // The system is in the middle of a change: layout has to wait for its end.
+        guard core.storage.editedMask.isEmpty else { return refreshSoon() }
         isPerforming = true
         defer { isPerforming = false }
         let typing = hasKeyboard
@@ -133,6 +135,16 @@ extension MarkdownHost {
         fit()
         if !scrolls { onHeight(core.contentHeight) }
         if typing { onCaret(core.caretRect(at: selection.location)) }
+    }
+
+    private func refreshSoon() {
+        guard !isWaiting else { return }
+        isWaiting = true
+        skipped += 1
+        DispatchQueue.main.async { [weak self] in
+            self?.isWaiting = false
+            self?.refresh()
+        }
     }
 
     /// The keys that do more than type. Returns whether it was handled.
@@ -196,6 +208,8 @@ final class MarkdownHost: UIView, UITextViewDelegate, UIGestureRecognizerDelegat
     var onEnd: () -> Void = {}
     var loaded: String?
     var isPerforming = false
+    var isWaiting = false
+    var skipped = 0
     var reported: CGFloat?
     var zoom: CGFloat = 1 { didSet { if zoom != oldValue { setNeedsLayout(); sharpenSoon() } } }
 
@@ -222,7 +236,8 @@ final class MarkdownHost: UIView, UITextViewDelegate, UIGestureRecognizerDelegat
         textView.smartDashesType = .no
         textView.smartQuotesType = .no
         textView.textDragInteraction?.isEnabled = false
-        textView.accessibilityIdentifier = "document.text"
+        // Only the document being written is a text field; a shown one is part of its card.
+        textView.accessibilityIdentifier = isEditing ? "document.text" : nil
         textView.accessibilityLabel = "문서 내용"
         textView.alwaysBounceVertical = scrolls
         textView.keyboardDismissMode = scrolls ? .interactive : .none
@@ -336,9 +351,15 @@ final class MarkdownHost: UIView, UITextViewDelegate, UIGestureRecognizerDelegat
         textView.replace(place, withText: text)
     }
 
-    func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
+    /// Return, space and delete do more than type. Handled where the keyboard hands them over, not in
+    /// `shouldChangeTextIn`: changing the text while UIKit asks about a change leaves its layout stuck.
+    fileprivate func handles(_ text: String) -> Bool {
+        if text.isEmpty {
+            guard selection.length == 0, selection.location > 0, textView.markedTextRange == nil else { return false }
+            return typed("", replacing: NSRange(location: selection.location - 1, length: 1))
+        }
         if text == "\n", textView.markedTextRange != nil { textView.unmarkText() }
-        return !typed(text, replacing: range)
+        return typed(text, replacing: selection)
     }
 
     func textViewDidChange(_ textView: UITextView) { refresh() }
@@ -357,6 +378,10 @@ final class MarkdownHost: UIView, UITextViewDelegate, UIGestureRecognizerDelegat
         lastSelection = now
         // A letter was just typed: `textViewDidChange` follows and does it once.
         if core.storage.length == (core.source as NSString).length { refresh() }
+    }
+
+    var diagnosis: String {
+        "mask \(core.storage.editedMask.rawValue) skipped \(skipped) performing \(isPerforming) text \(core.storage.length)/\((core.source as NSString).length) height \(core.layout.usedRect(for: core.container).maxY) reported \(reported ?? -1) bounds \(bounds.size) zoom \(zoom)"
     }
 
     func textViewDidBeginEditing(_ textView: UITextView) { refresh() }
@@ -406,31 +431,24 @@ final class MarkdownTextView: UITextView {
         return CGRect(x: rect.minX + textContainerInset.left, y: rect.minY + textContainerInset.top, width: max(2, drawn.width), height: rect.height)
     }
 
-    private lazy var bar: UIToolbar = {
-        let bar = UIToolbar(frame: CGRect(x: 0, y: 0, width: 390, height: 44))
-        func button(_ title: String, _ symbol: String, _ action: @escaping (MarkdownHost) -> Void) -> UIBarButtonItem {
-            let item = UIBarButtonItem(primaryAction: UIAction(title: title, image: UIImage(systemName: symbol)) { [weak self] _ in
-                self?.host.map(action)
-            })
-            item.accessibilityLabel = title
-            return item
-        }
-        let done = UIBarButtonItem(primaryAction: UIAction(title: "완료") { [weak self] _ in self?.host?.end() })
-        done.style = .done
-        bar.items = [
-            button("제목", "textformat.size") { $0.format(.heading) },
-            button("굵게", "bold") { $0.wrap("**") },
-            button("할 일", "checklist") { $0.format(.check) },
-            button("목록", "list.bullet") { $0.format(.bullet) },
-            button("내어쓰기", "decrease.indent") { $0.indent(by: -1) },
-            button("들여쓰기", "increase.indent") { $0.indent(by: 1) },
-            .flexibleSpace(),
-            done,
-        ]
-        bar.tintColor = UIColor(Palette.ink)
-        bar.sizeToFit()
-        return bar
-    }()
+    override var accessibilityLabel: String? { get { host.map { "문서 내용 " + $0.diagnosis } } set {} } // TEMPORARY
+
+    override func insertText(_ text: String) {
+        if host?.handles(text) != true { super.insertText(text) }
+    }
+
+    override func deleteBackward() {
+        if host?.handles("") != true { super.deleteBackward() }
+    }
+
+    private lazy var bar = FormatBar(buttons: [
+        ("제목", "textformat.size", { $0.format(.heading) }),
+        ("굵게", "bold", { $0.wrap("**") }),
+        ("할 일", "checklist", { $0.format(.check) }),
+        ("목록", "list.bullet", { $0.format(.bullet) }),
+        ("내어쓰기", "decrease.indent", { $0.indent(by: -1) }),
+        ("들여쓰기", "increase.indent", { $0.indent(by: 1) }),
+    ], host: { [weak self] in self?.host })
 
     /// The format buttons over the keyboard: "#", "-" and "[" are two keyboards away on an iPhone.
     override var inputAccessoryView: UIView? {
@@ -461,6 +479,48 @@ final class MarkdownTextView: UITextView {
     @objc private func finish() { host?.end() }
 }
 
+/// All the format buttons and 완료 side by side, also on the narrowest iPhone: a toolbar's own spacing
+/// pushes the outer ones off the screen.
+private final class FormatBar: UIInputView {
+    init(buttons: [(title: String, symbol: String, action: (MarkdownHost) -> Void)], host: @escaping () -> MarkdownHost?) {
+        super.init(frame: CGRect(x: 0, y: 0, width: 320, height: 48), inputViewStyle: .keyboard)
+        autoresizingMask = .flexibleWidth
+        let row = UIStackView()
+        row.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(row)
+        for (title, symbol, action) in buttons {
+            let image = UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 17, weight: .medium))
+            let button = UIButton(type: .system, primaryAction: UIAction(image: image) { _ in host().map(action) })
+            button.accessibilityLabel = title
+            button.tintColor = UIColor(Palette.ink)
+            row.addArrangedSubview(button)
+            let width = button.widthAnchor.constraint(equalToConstant: 52)
+            width.priority = .defaultHigh
+            width.isActive = true
+            if let first = row.arrangedSubviews.first, first !== button {
+                button.widthAnchor.constraint(equalTo: first.widthAnchor).isActive = true
+            }
+        }
+        let space = UIView()
+        space.setContentHuggingPriority(.init(1), for: .horizontal)
+        row.addArrangedSubview(space)
+        let done = UIButton(type: .system, primaryAction: UIAction(title: "완료") { _ in host()?.end() })
+        done.titleLabel?.font = .systemFont(ofSize: 16, weight: .semibold)
+        done.tintColor = UIColor(Palette.ink)
+        done.setContentCompressionResistancePriority(.required, for: .horizontal)
+        done.widthAnchor.constraint(greaterThanOrEqualToConstant: 52).isActive = true
+        row.addArrangedSubview(done)
+        NSLayoutConstraint.activate([
+            row.leadingAnchor.constraint(equalTo: safeAreaLayoutGuide.leadingAnchor, constant: 4),
+            row.trailingAnchor.constraint(equalTo: safeAreaLayoutGuide.trailingAnchor, constant: -8),
+            row.topAnchor.constraint(equalTo: topAnchor),
+            row.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+}
+
 #else
 
 // MARK: - Mac
@@ -478,6 +538,8 @@ final class MarkdownHost: NSView, NSTextViewDelegate {
     var onEnd: () -> Void = {}
     var loaded: String?
     var isPerforming = false
+    var isWaiting = false
+    var skipped = 0
     var reported: CGFloat?
     var zoom: CGFloat = 1 {
         didSet {
