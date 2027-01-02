@@ -100,7 +100,7 @@ extension MarkdownHost {
         guard text != core.storage.string else { return }
         let caret = selection
         isPerforming = true
-        core.storage.replaceCharacters(in: NSRange(location: 0, length: core.storage.length), with: text)
+        core.replaceAll(with: text)
         let length = core.storage.length
         if isEditing { selection = NSRange(location: min(caret.location, length), length: 0) }
         isPerforming = false

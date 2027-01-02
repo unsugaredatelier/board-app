@@ -1092,7 +1092,8 @@ final class PersonaUsabilityTests: XCTestCase {
         shot("write-4-완료")
 
         // A tap on the card, still selected, goes on writing where the finger was.
-        doc.tap()
+        // Its middle may be off the screen, so near its end.
+        app.coordinate(withNormalizedOffset: CGVector(dx: doc.frame.midX / app.frame.width, dy: (doc.frame.maxY - 60) / app.frame.height)).tap()
         XCTAssertTrue(text.waitForExistence(timeout: 5), "다시 눌러도 이어서 쓸 수 없음")
         sleep(1)
         shot("write-5-이어-쓰기")

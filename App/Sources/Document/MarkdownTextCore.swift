@@ -54,7 +54,7 @@ final class MarkdownTextCore {
     static func height(of markdown: String, width: CGFloat, baseSize: CGFloat) -> CGFloat {
         let core = MarkdownTextCore(baseSize: baseSize)
         core.width = width
-        core.storage.replaceCharacters(in: NSRange(location: 0, length: 0), with: LiveMarkdown.normalized(markdown))
+        core.replaceAll(with: LiveMarkdown.normalized(markdown))
         core.update(selection: nil)
         return core.contentHeight
     }
@@ -70,6 +70,12 @@ final class MarkdownTextCore {
     }
 
     // MARK: Styling
+
+    /// A whole new text. It comes in plain, so the next `update` styles every line, also the unchanged ones.
+    func replaceAll(with text: String) {
+        storage.replaceCharacters(in: NSRange(location: 0, length: storage.length), with: text)
+        keys = []
+    }
 
     /// Styles what changed since the last call. `selection` is `nil` while nobody is typing.
     /// Returns whether the text itself changed.
