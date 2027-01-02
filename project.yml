@@ -13,6 +13,9 @@ settings:
     SWIFT_VERSION: "5.0"
     # Set your team in Xcode (Signing & Capabilities) or here.
     DEVELOPMENT_TEAM: ""
+    # Address of the board server (server/). Empty = "어디서나 클로드" stays hidden. TestFlight
+    # builds take it from the repository variable BOARD_SERVER_URL.
+    BOARD_SERVER_URL: ""
 packages:
   Grape:
     url: https://github.com/SwiftGraphs/Grape
@@ -43,6 +46,7 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         CFBundleDevelopmentRegion: ko
+        BoardServerURL: $(BOARD_SERVER_URL)
         LSApplicationCategoryType: public.app-category.productivity
         ITSAppUsesNonExemptEncryption: false
         NSCalendarsFullAccessUsageDescription: 구글·애플 캘린더의 일정을 이 앱 캘린더에 회색으로 보여주기 위해 읽어요. 수정하지 않아요.

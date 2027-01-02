@@ -7,3 +7,5 @@ xcuserdata/
 App/Info.plist
 screenshots-mac/
 build/
+node_modules/
+.wrangler/

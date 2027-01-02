@@ -126,6 +126,7 @@ jobs:
       - name: Archive
         if: steps.gate.outputs.run == 'yes'
         env:
+          BOARD_SERVER_URL: ${{ vars.BOARD_SERVER_URL }}
           TEAM: ${{ secrets.APPLE_TEAM_ID }}
           KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ISSUER: ${{ secrets.ASC_ISSUER_ID }}
@@ -144,6 +145,7 @@ jobs:
             -clonedSourcePackagesDirPath "$RUNNER_TEMP/packages" \
             "${SIGN[@]}" \
             DEVELOPMENT_TEAM="$TEAM" CURRENT_PROJECT_VERSION="${{ github.run_number }}" \
+            BOARD_SERVER_URL="$BOARD_SERVER_URL" \
             -quiet
       - name: Upload to App Store Connect
         if: steps.gate.outputs.run == 'yes' && inputs.upload
