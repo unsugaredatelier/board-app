@@ -17,11 +17,13 @@ struct DocumentContent: View {
     /// In canvas points, so zooming doesn't change the answer.
     @State private var needed: CGFloat = 0
 
-    private var isCutOff: Bool { !isEditing && needed > item.height - 2 * Self.padding + 2 }
+    private var isCutOff: Bool { !isEditing && Double(needed + Self.padding * 2) > item.height + 2 }
 
     /// How tall a card must be to show all of `markdown`.
     static func height(of markdown: String, width: Double) -> Double {
-        max(Double(minHeight), Double(MarkdownTextCore.height(of: markdown, width: CGFloat(width) - 2 * padding, baseSize: 13) + 2 * padding))
+        let edges: CGFloat = padding * 2
+        let text: CGFloat = MarkdownTextCore.height(of: markdown, width: CGFloat(width) - edges, baseSize: 13)
+        return Double(max(minHeight, text + edges))
     }
 
     /// A leading "# Title" line becomes the card's title; the rest is the body.
@@ -105,7 +107,8 @@ struct DocumentWriter: View {
     }
 
     private func follow(_ text: CGFloat) {
-        let needed = Double(text + 2 * DocumentContent.padding)
+        let edges: CGFloat = DocumentContent.padding * 2
+        let needed = Double(text + edges)
         let least = floor ?? (item.height > needed + 2 ? item.height : Double(DocumentContent.minHeight))
         floor = least
         let height = max(least, needed)

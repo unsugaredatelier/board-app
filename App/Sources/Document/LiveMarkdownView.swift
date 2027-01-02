@@ -122,7 +122,7 @@ extension MarkdownHost {
         guard !isPerforming, core.storage.editedMask.isEmpty else { return }
         isPerforming = true
         defer { isPerforming = false }
-        let typing = isFocused
+        let typing = hasKeyboard
         let changed = core.update(selection: typing ? selection : nil, marked: marked)
         if typing { setTypingAttributes(core.typingAttributes(at: selection.location)) }
         if changed, report {
@@ -284,7 +284,7 @@ final class MarkdownHost: UIView, UITextViewDelegate, UIGestureRecognizerDelegat
     private func setWidth(_ width: CGFloat) {
         guard core.width != width, width > 0 else { return }
         core.width = width
-        core.update(selection: isFocused ? selection : nil, marked: marked) // tables depend on the width
+        core.update(selection: hasKeyboard ? selection : nil, marked: marked) // tables depend on the width
     }
 
     /// Letters are redrawn at the board's zoom once it settles; while pinching the picture just scales.
@@ -319,7 +319,7 @@ final class MarkdownHost: UIView, UITextViewDelegate, UIGestureRecognizerDelegat
 
     // MARK: Text
 
-    var isFocused: Bool { textView.isFirstResponder }
+    var hasKeyboard: Bool { textView.isFirstResponder }
     var selection: NSRange {
         get { textView.selectedRange }
         set { textView.selectedRange = newValue }
@@ -580,19 +580,19 @@ final class MarkdownHost: NSView, NSTextViewDelegate {
     private func setWidth(_ width: CGFloat) {
         guard core.width != width, width > 0 else { return }
         core.width = width
-        core.update(selection: isFocused ? selection : nil, marked: marked) // tables depend on the width
+        core.update(selection: hasKeyboard ? selection : nil, marked: marked) // tables depend on the width
     }
 
     func close() {
         isClosed = true
-        if isFocused { window?.makeFirstResponder(nil) }
+        if hasKeyboard { window?.makeFirstResponder(nil) }
     }
 
     func end() { onEnd() }
 
     // MARK: Text
 
-    var isFocused: Bool { window != nil && window?.firstResponder === textView }
+    var hasKeyboard: Bool { window != nil && window?.firstResponder === textView }
     var selection: NSRange {
         get { textView.selectedRange() }
         set { textView.setSelectedRange(newValue) }
@@ -647,7 +647,7 @@ final class MarkdownHost: NSView, NSTextViewDelegate {
     func textDidEndEditing(_ notification: Notification) {
         guard !isClosed, !scrolls else { return }
         DispatchQueue.main.async { [weak self] in
-            guard let self, !self.isClosed, !self.isFocused else { return }
+            guard let self, !self.isClosed, !self.hasKeyboard else { return }
             self.onEnd()
         }
     }
