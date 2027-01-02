@@ -200,6 +200,9 @@ final class MarkdownHost: UIView, UITextViewDelegate, UIGestureRecognizerDelegat
     var zoom: CGFloat = 1 { didSet { if zoom != oldValue { setNeedsLayout(); sharpenSoon() } } }
 
     private let textView: MarkdownTextView
+    /// Scaled to the board's zoom around the text view. Scaling the text view itself makes UIKit measure
+    /// its drawing by the scaled frame, and cuts off the ends of lines when zoomed out.
+    private let scaler = UIView()
     private var isClosed = false
     private var sharpening: DispatchWorkItem?
     private var lastSelection = NSRange()
@@ -231,7 +234,8 @@ final class MarkdownHost: UIView, UITextViewDelegate, UIGestureRecognizerDelegat
         isAccessibilityElement = false
         accessibilityElementsHidden = !isEditing
         clipsToBounds = !isEditing || scrolls
-        addSubview(textView)
+        scaler.addSubview(textView)
+        addSubview(scaler)
         if isEditing {
             let tap = UITapGestureRecognizer(target: self, action: #selector(tappedCheckbox))
             tap.delegate = self
@@ -266,6 +270,7 @@ final class MarkdownHost: UIView, UITextViewDelegate, UIGestureRecognizerDelegat
         if scrolls {
             let side = Self.sideInset(bounds.width)
             if textView.frame != bounds {
+                scaler.frame = bounds
                 textView.frame = bounds
                 textView.textContainerInset = UIEdgeInsets(top: 24, left: side, bottom: 48, right: side)
             }
@@ -276,10 +281,13 @@ final class MarkdownHost: UIView, UITextViewDelegate, UIGestureRecognizerDelegat
         // While writing, the blank part of the card under the text takes taps too.
         let height = max(core.contentHeight, isEditing ? bounds.height / zoom : 0)
         let size = CGSize(width: core.width, height: height)
-        if textView.bounds.size != size { textView.bounds = CGRect(origin: .zero, size: size) }
+        if textView.frame.size != size {
+            textView.frame = CGRect(origin: .zero, size: size)
+            scaler.bounds = CGRect(origin: .zero, size: size)
+        }
         let transform = CGAffineTransform(scaleX: zoom, y: zoom)
-        if textView.transform != transform { textView.transform = transform }
-        textView.center = CGPoint(x: size.width * zoom / 2, y: size.height * zoom / 2)
+        if scaler.transform != transform { scaler.transform = transform }
+        scaler.center = CGPoint(x: size.width * zoom / 2, y: size.height * zoom / 2)
     }
 
     private func setWidth(_ width: CGFloat) {

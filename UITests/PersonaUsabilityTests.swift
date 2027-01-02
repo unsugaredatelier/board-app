@@ -1080,13 +1080,13 @@ final class PersonaUsabilityTests: XCTestCase {
         sleep(1)
         XCTAssertGreaterThan(text.frame.height, start + 200, "글이 길어져도 카드가 늘어나지 않음")
         let bar = app.buttons["완료"].firstMatch.frame.minY
+        XCTAssertLessThanOrEqual(text.frame.maxY, bar + 24, "쓰는 줄이 키보드에 가려짐")
         shot("write-3-길어진-카드")
         dismissKeyboard()
         sleep(1)
         let doc = card("문서, 제목")
         XCTAssertTrue(doc.exists, "쓴 문서가 보드에 없음")
         // The card ends right under the last line, and the board stays where it was when the keyboard goes.
-        // (The text view reports a taller frame than it shows when the board is zoomed.)
         XCTAssertLessThanOrEqual(doc.frame.maxY, bar + 24, "쓰는 줄이 키보드에 가려짐")
         XCTAssertFalse(app.buttons["문서 모두 펼치기"].exists, "카드가 글보다 짧음")
         shot("write-4-완료")
