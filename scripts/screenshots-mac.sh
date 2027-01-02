@@ -192,6 +192,35 @@ shoot() { # name appearance [launch args...]
   if [ -n "${CLICK:-}" ]; then
     ./build/click-boards "$pid" 2>&1 | tee "$OUT/$name.txt" || CLICKS_FAILED=1
   fi
+  if [ -n "${WRITE:-}" ]; then
+    # Types into the document that -demoWrite opened, with real key presses.
+    # Says how long the app took to show it all, and where the time went (typing must stay quick).
+    sample "$pid" 6 -file "build/$name.sample.txt" >/dev/null 2>&1 &
+    local sampler=$!
+    python3 - "$pid" <<'PY' | tee "$OUT/$name.txt" || WRITE_FAILED=1
+import subprocess, sys, time
+lines = ["# Writing here", "Plain **bold** and *tilted* words", "- one", "two", "", "[] to do", "", "> quoted", "", "```", "let a = 1", "```",
+         "| a | b |", "|---|---|", "| 1 | 2 |", "", "Last line"]
+def osa(script):
+    return subprocess.run(["osascript", "-e", script], capture_output=True, text=True).stdout.strip()
+start = time.time()
+body = "\n".join(f'keystroke "{l}"\nkeystroke return' for l in lines)
+osa(f'tell application "System Events"\n{body}\nend tell')
+sent = time.time()
+text = ""
+while time.time() - start < 90:
+    text = osa(f'tell application "System Events" to tell (first process whose unix id is {sys.argv[1]}) to get value of attribute "AXValue" of (value of attribute "AXFocusedUIElement")')
+    if text.rstrip().endswith("Last line"): break
+    time.sleep(0.3)
+count = sum(len(l) + 1 for l in lines)
+print(f"{count} keys: sent in {sent - start:.1f} s, shown after {time.time() - start:.1f} s")
+print(text)
+sys.exit(0 if text.rstrip().endswith("Last line") and "- one\n- two\n- [ ] to do\n> quoted\n```" in text else 1)
+PY
+    wait "$sampler" || true
+    grep -v "^ *$" "build/$name.sample.txt" | awk '/Main Thread|com.apple.main-thread/{on=1} on' | head -400 > "$OUT/$name.sample.txt" || true
+    sleep 1
+  fi
   if [ -n "${MENU:-}" ]; then
     # Opens a window from the app menu. That window is smaller than the main one, so close the main one.
     osascript -e 'tell application "System Events" to tell (first process whose unix id is '"$pid"')
@@ -252,8 +281,11 @@ if [ "$(uname -m)" = arm64 ]; then
   LAYOUT=1 shoot mac-17-longdoc-card dark -demoBoard "긴 문서" -demoLongDoc 380
   LAYOUT=1 shoot mac-18-longdoc-selected dark -demoBoard "긴 문서" -demoLongDoc 380 -demoSelect "답을 정하는"
   LAYOUT=1 shoot mac-19-longdoc-tall-card light -demoBoard "긴 문서" -demoLongDoc 1500
-  shoot mac-20-longdoc-open dark -demoBoard "긴 문서" -demoLongDoc 380 -demoOpenDoc YES -document.mode split
+  shoot mac-20-longdoc-open dark -demoBoard "긴 문서" -demoLongDoc 380 -demoOpenDoc YES
+  WRITE=1 shoot mac-23-write-light light -demoBoard "건강" -demoWrite YES
+  WRITE=1 shoot mac-24-write-dark dark -demoBoard "건강" -demoWrite YES
 fi
 ls -la "$OUT"
 [ -z "${CLICKS_FAILED:-}" ] || { echo "::error::A sidebar click did not open its board"; exit 1; }
 [ -z "${LAYOUT_FAILED:-}" ] || { echo "::error::A long document stretched the window"; exit 1; }
+[ -z "${WRITE_FAILED:-}" ] || { echo "::error::Typing into a document failed"; exit 1; }

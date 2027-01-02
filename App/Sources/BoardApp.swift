@@ -113,7 +113,11 @@ struct BoardApp: App {
     /// Sync can merge edits from two devices into shapes one device would never allow.
     @MainActor private func repairTree() {
         guard storeError == nil else { return }
-        do { try BoardStore(context: container.mainContext).repairTree() }
+        do {
+            let store = BoardStore(context: container.mainContext)
+            try store.repairTree()
+            try store.adoptTexts { DocumentContent.height(of: $0, width: $1) }
+        }
         catch { SaveStatus.shared.report(error) }
     }
 

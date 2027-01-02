@@ -236,12 +236,10 @@ struct BoardCommands: Commands {
             Group {
             Button("포스트잇") { canvas?.add(.sticky) }
                 .keyboardShortcut("1", modifiers: [.command, .option])
-            Button("텍스트") { canvas?.add(.text) }
-                .keyboardShortcut("2", modifiers: [.command, .option])
             Button("문서") { canvas?.add(.document) }
-                .keyboardShortcut("3", modifiers: [.command, .option])
+                .keyboardShortcut("2", modifiers: [.command, .option])
             Button("링크") { canvas?.add(.link) }
-                .keyboardShortcut("4", modifiers: [.command, .option])
+                .keyboardShortcut("3", modifiers: [.command, .option])
             Divider()
             Button("하위 보드") { canvas?.addChild(.board) }
                 .keyboardShortcut("b", modifiers: [.command, .option])

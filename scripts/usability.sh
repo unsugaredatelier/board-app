@@ -43,6 +43,7 @@ for spec in "iPhone 1[0-9] Pro$|iphone" "iPad Pro 13|ipad"; do
     -destination "id=$udid" -derivedDataPath build -only-testing:"BoardAppUITests/PersonaUsabilityTests/testTextFieldsKeepKeyboard" \
     -only-testing:"BoardAppUITests/PersonaUsabilityTests/testReturnAddsLineInCards" \
     -only-testing:"BoardAppUITests/PersonaUsabilityTests/testLongDocument" \
+    -only-testing:"BoardAppUITests/PersonaUsabilityTests/testWritingOnTheBoard" \
     -only-testing:"BoardAppUITests/PersonaUsabilityTests/testCalendarDraft" \
     -only-testing:"BoardAppUITests/PersonaUsabilityTests/testCalendarPlanning" \
     -only-testing:"BoardAppUITests/PersonaUsabilityTests/testInboxSorting" \

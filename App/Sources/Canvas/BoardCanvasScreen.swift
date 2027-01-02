@@ -20,9 +20,12 @@ struct BoardCanvasScreen: View {
     @State private var selection: UUID?
     /// Tells a second, separate tap on a selected card from the second half of a double tap.
     @State private var selectedAt = Date.distantPast
+    @State private var expandedAt = Date.distantPast
     @State private var editing: UUID?
     @State private var connectingFrom: UUID?
     @State private var documentItem: CanvasItem?
+    /// A document just added: put away again if nothing gets written in it.
+    @State private var freshDocument: UUID?
     @State private var linkItem: CanvasItem?
     @State private var linkTitle = ""
     @State private var linkURL = ""
@@ -122,11 +125,11 @@ struct BoardCanvasScreen: View {
         #if os(iOS)
         // iPhone: the pen palette takes the bottom edge; our bottom bar steps aside while writing.
         .toolbar(DeviceClass.current == .phone && penPalette ? .hidden : .automatic, for: .bottomBar)
-        // While a sticky or text card is being typed in, the keyboard covers most of an iPhone:
-        // give it a plain way out instead of hunting for empty canvas.
+        // While a sticky is being typed in, the keyboard covers most of an iPhone: give it a plain way
+        // out instead of hunting for empty canvas. A document has its own bar with format buttons.
         .toolbar {
             ToolbarItemGroup(placement: .keyboard) {
-                if editing != nil {
+                if editing != nil, writtenDocument == nil {
                     Spacer()
                     Button("완료") { editing = nil }
                         .fontWeight(.semibold)
@@ -141,6 +144,7 @@ struct BoardCanvasScreen: View {
                 selection = board.descendants.first { $0.title == title }?.id
                     ?? board.items?.first { $0.kind == .document && $0.markdown.firstLine?.hasPrefix(title) == true }?.id
             }
+            if DemoData.writesDocument { DispatchQueue.main.asyncAfter(deadline: .now() + 2) { add(.document) } }
             if DemoData.opensDocument { documentItem = board.items?.first { $0.kind == .document } }
             // Wait one layout pass so the sidebar and panel frames are known before fitting.
             viewport.userMoved = false
@@ -166,7 +170,10 @@ struct BoardCanvasScreen: View {
                 CaptureOverlay(role: role) { rect in capture(rect, as: role) } cancel: { capturing = nil }
             }
         }
-        .onChange(of: editing) { oldValue, _ in if oldValue != nil { save() } }
+        .onChange(of: editing) { oldValue, newValue in
+            if oldValue != nil { finishWriting(oldValue) }
+            if newValue == nil { viewport.writing = nil }
+        }
         .sheet(isPresented: $localGraphOpen) {
             NavigationStack { GraphView(actions: actions, focus: board.id) }
                 #if os(macOS)
@@ -573,7 +580,6 @@ struct BoardCanvasScreen: View {
     @ViewBuilder
     private var addMenuItems: some View {
         Button("포스트잇", systemImage: "note.text") { add(.sticky) }
-        Button("텍스트", systemImage: "textformat") { add(.text) }
         Button("문서", systemImage: "doc.richtext") { add(.document) }
         Button("링크", systemImage: "link") { add(.link) }
         if let copied = focus.shortcutSource, copied.board != board.id {
@@ -611,14 +617,25 @@ struct BoardCanvasScreen: View {
 
     private var interaction: CardInteraction {
         CardInteraction(
-            tap: { card in
-                guard !viewport.ignoresTaps else { return }
+            tap: { card, point in
+                // A tap in the text being written belongs to the text.
+                guard !viewport.ignoresTaps, editing != card.id else { return }
                 if let from = connectingFrom {
                     if from != card.id { connect(from, card.id) }
                     connectingFrom = nil
                     return
                 }
-                if editing != card.id { editing = nil }
+                editing = nil
+                if let item = card.document {
+                    // "모두 펼치기" only opens the card up. The card hears that tap too, before or after the button.
+                    if Date.now.timeIntervalSince(expandedAt) < 0.4 || DocumentContent.isShowAll(point, of: item) { return }
+                    if tickCheckbox(in: item, at: point) { return }
+                    // The second tap starts writing, on the Mac too.
+                    if selection == card.id {
+                        if Date.now.timeIntervalSince(selectedAt) > 0.4 { write(in: item, at: point) }
+                        return
+                    }
+                }
                 if selection == card.id, DeviceClass.current != .mac {
                     tapSelected(card)
                     return
@@ -629,11 +646,34 @@ struct BoardCanvasScreen: View {
             toggle: { task in
                 if !viewport.ignoresTaps { actions.toggleTask(task) }
             },
-            doubleTap: { card in
-                if !viewport.ignoresTaps { open(card) }
+            doubleTap: { card, point in
+                guard !viewport.ignoresTaps, editing != card.id else { return }
+                if let item = card.document {
+                    // Quick taps on a checkbox only tick it.
+                    if point.map({ checkbox(in: item, at: $0) != nil }) != true { write(in: item, at: point) }
+                } else {
+                    open(card)
+                }
+            },
+            expand: { item in
+                expandedAt = .now
+                item.height = DocumentContent.height(of: item.markdown, width: item.width)
+                item.updatedAt = .now
+                if let card = placedCards.first(where: { $0.id == item.id }) { bringToFront(card) }
+                save(touch: false)
+            },
+            caretMoved: { item, caret in
+                guard editing == item.id else { return }
+                let card = CGRect(x: item.x, y: item.y, width: item.width, height: item.height)
+                // Decided once, when writing starts, in case the letters would be too small to write.
+                let zoom = viewport.writing?.zoom ?? viewport.writingZoom(for: card)
+                viewport.writing = WritingSpot(caret: caret, card: card, zoom: zoom)
+            },
+            endWriting: { item in
+                if editing == item.id { editing = nil }
             },
             moved: { card, frame in
-                card.frame = frame
+                card.frame = card.document.map { fitted(frame, for: $0) } ?? frame
                 bringToFront(card)
                 save(touch: false)
             },
@@ -650,11 +690,68 @@ struct BoardCanvasScreen: View {
     /// picture filling the screen can be put down without finding empty canvas.
     private func tapSelected(_ card: CanvasCard) {
         guard editing != card.id, Date.now.timeIntervalSince(selectedAt) > 0.4 else { return }
-        if case .item(let item) = card, item.kind == .sticky || item.kind == .text {
+        if case .item(let item) = card, item.kind == .sticky {
             editing = item.id
         } else {
             selection = nil
         }
+    }
+
+    // MARK: Documents
+
+    /// The document being written on the board.
+    private var writtenDocument: CanvasItem? {
+        guard let editing else { return nil }
+        return board.items?.first { $0.id == editing && $0.kind == .document }
+    }
+
+    private func write(in item: CanvasItem, at point: CGPoint? = nil) {
+        selection = item.id
+        DocumentCards.shared.startWriting(item.id, at: point.map(inText))
+        bringToFront(.item(item))
+        viewport.writing = nil
+        editing = item.id
+    }
+
+    /// From the card's corner to the corner of its text.
+    private func inText(_ point: CGPoint) -> CGPoint {
+        CGPoint(x: point.x - DocumentContent.padding, y: point.y - DocumentContent.padding)
+    }
+
+    private func checkbox(in item: CanvasItem, at point: CGPoint) -> Int? {
+        DocumentCards.shared.checkbox(of: item.id, at: inText(point))
+    }
+
+    private func tickCheckbox(in item: CanvasItem, at point: CGPoint) -> Bool {
+        guard let line = checkbox(in: item, at: point) else { return false }
+        let text = LiveMarkdown.normalized(item.markdown)
+        guard let edit = LiveMarkdown.toggleCheck(text, at: line, selection: NSRange(location: 0, length: 0)) else { return false }
+        item.markdown = edit.applied(to: text)
+        item.updatedAt = .now
+        save()
+        return true
+    }
+
+    /// Saves what was written. A new document nobody wrote in goes away, as in Notes.
+    private func finishWriting(_ id: UUID?) {
+        let wasFresh = freshDocument == id
+        if wasFresh { freshDocument = nil }
+        if wasFresh, let item = board.items?.first(where: { $0.id == id }), item.kind == .document,
+           item.markdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            store.delete(item)
+            if selection == id { selection = nil }
+        }
+        save()
+    }
+
+    /// A document resized by hand keeps showing all of its text, unless it was clearly made shorter.
+    private func fitted(_ frame: CGRect, for item: CanvasItem) -> CGRect {
+        guard frame.width != item.width || frame.height != item.height, frame.height > item.height - 24 else { return frame }
+        var result = frame
+        let needed = DocumentContent.height(of: item.markdown, width: frame.width)
+        let showedAll = item.height >= DocumentContent.height(of: item.markdown, width: item.width) - 2
+        if showedAll { result.size.height = max(frame.height, needed) }
+        return result
     }
 
     /// What a finger at `point` (canvas screen coordinates) would grab.
@@ -668,8 +765,9 @@ struct BoardCanvasScreen: View {
                                      turns: card.isImage, hitTarget: metrics.minHitTarget)
         }
         let cards = placedCards
-        if let held = cards.first(where: { $0.id == (editing ?? selection) }), isHit(held, handles: true) {
-            return .selected
+        if let held = cards.first(where: { $0.id == (editing ?? selection) }), isHit(held, handles: editing == nil) {
+            // In a document being written, a drag scrolls, as in Notes.
+            return editing != nil && held.document != nil ? .card : .selected
         }
         return cards.contains { isHit($0, handles: false) } ? .card : .none
     }
@@ -681,8 +779,8 @@ struct BoardCanvasScreen: View {
             actions.select(child.id)
         case .item(let item):
             switch item.kind {
-            case .sticky, .text: editing = item.id
-            case .document: documentItem = item
+            case .sticky: editing = item.id
+            case .document, .text: write(in: item)
             case .link:
                 if let url = item.urlString.flatMap({ URL(string: $0) }) { openURL(url) } else { editLink(item) }
             case .shortcut:
@@ -707,11 +805,12 @@ struct BoardCanvasScreen: View {
                     }
                 }
             }
-            if item.kind == .sticky || item.kind == .text {
+            if item.kind == .sticky {
                 Button("편집", systemImage: "pencil") { editing = item.id }
             }
             if item.kind == .document {
-                Button("문서 열기", systemImage: "doc.richtext") { documentItem = item }
+                Button("편집", systemImage: "pencil") { write(in: item) }
+                Button("크게 열기", systemImage: "arrow.up.left.and.arrow.down.right") { documentItem = item }
             }
             if item.kind == .image {
                 Button("왼쪽으로 90° 회전", systemImage: "rotate.left") { rotate(item, to: item.rotation - 90) }
@@ -761,7 +860,8 @@ struct BoardCanvasScreen: View {
 
     private func add(_ kind: CanvasItemKind) {
         let size = kind.defaultSize
-        let origin = freeOrigin(for: CGSize(width: size.width, height: size.height))
+        // A document gets room to grow.
+        let origin = freeOrigin(for: CGSize(width: size.width, height: kind == .document ? 320 : size.height))
         let item = store.addItem(kind, to: board, at: (x: Double(origin.x), y: Double(origin.y)))
         item.width = size.width
         item.height = size.height
@@ -770,8 +870,10 @@ struct BoardCanvasScreen: View {
         save()
         selection = item.id
         switch kind {
-        case .sticky, .text: editing = item.id
-        case .document: documentItem = item
+        case .sticky: editing = item.id
+        case .document:
+            write(in: item)
+            freshDocument = item.id
         case .link: editLink(item)
         default: break
         }
@@ -804,6 +906,9 @@ struct BoardCanvasScreen: View {
         var frame = card.frame
         if frame.width < 10 || frame.height < 10 {
             frame.size = metrics.defaultCardSize
+        }
+        if let item = card.document {
+            frame.size.height = max(frame.height, DocumentContent.height(of: item.markdown, width: frame.width))
         }
         frame.origin = freeOrigin(for: frame.size)
         card.frame = frame

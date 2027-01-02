@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The typing area of a sticky or text card. Return starts a new line on every keyboard:
+/// The typing area of a sticky. Return starts a new line on every keyboard:
 /// a vertical `TextField` ends editing on Return from a hardware keyboard (iPad, Mac).
 /// Drawn exactly where the card's `Text` is, so nothing jumps when editing starts or ends.
 struct CardTextEditor: View {

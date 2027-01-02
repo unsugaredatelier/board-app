@@ -609,7 +609,7 @@ private struct CardPreview: View {
                     .buttonStyle(PanelChipStyle())
                     .padding(.top, metrics.spacing.s)
             case .item(let item):
-                let parts = DocumentPreview.split(item.markdown)
+                let parts = DocumentContent.split(item.markdown)
                 if let title = parts.title {
                     Text(title)
                         .typed(.title)
@@ -621,7 +621,7 @@ private struct CardPreview: View {
                 } else if !parts.body.isEmpty {
                     documentBody(parts.body)
                 }
-                Button("문서 열기") { openDocument(item) }
+                Button("크게 열기") { openDocument(item) }
                     .buttonStyle(PanelChipStyle())
                     .padding(.top, metrics.spacing.s)
             }

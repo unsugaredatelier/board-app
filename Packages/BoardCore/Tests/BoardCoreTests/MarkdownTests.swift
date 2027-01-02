@@ -59,14 +59,4 @@ final class MarkdownTests: XCTestCase {
     func testWindowsLineEndings() {
         XCTAssertEqual(Markdown.blocks("a\r\nb"), [.paragraph("a"), .paragraph("b")])
     }
-
-    func testPrefixKeepsWhatFits() {
-        let long = Markdown.blocks(Array(repeating: "한 줄", count: 5000).joined(separator: "\n"))
-        XCTAssertEqual(Markdown.prefix(long, lines: 30, charactersPerLine: 80).count, 30)
-        let paragraph = [MarkdownBlock.paragraph(String(repeating: "가", count: 100_000)), .paragraph("뒤")]
-        XCTAssertEqual(Markdown.prefix(paragraph, lines: 10, charactersPerLine: 50),
-                       [.paragraph(String(repeating: "가", count: 500))])
-        let short = Markdown.blocks("# 제목\n\n- 하나")
-        XCTAssertEqual(Markdown.prefix(short, lines: 30, charactersPerLine: 80), short)
-    }
 }

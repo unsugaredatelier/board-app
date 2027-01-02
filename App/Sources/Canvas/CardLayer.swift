@@ -78,7 +78,7 @@ private struct PlacedCards: View, Equatable {
 
     var body: some View {
         ZStack(alignment: .topLeading) {
-            ForEach(cards.filter { $0.bounds.intersects(window) }.sorted { $0.z < $1.z }) { card in
+            ForEach(cards.filter { $0.bounds.intersects(window) || $0.id == editing }.sorted { $0.z < $1.z }) { card in
                 PlacedCard(
                     card: card,
                     zoom: zoom,
@@ -98,9 +98,16 @@ private struct PlacedCards: View, Equatable {
 
 /// What a card can ask the canvas to do.
 struct CardInteraction {
-    var tap: (CanvasCard) -> Void
+    /// With the place of the tap, in canvas points from the card's corner.
+    var tap: (CanvasCard, CGPoint) -> Void
     var toggle: (Board) -> Void
-    var doubleTap: (CanvasCard) -> Void
+    /// `nil` place: opened without touching a particular spot.
+    var doubleTap: (CanvasCard, CGPoint?) -> Void
+    /// Makes a document card tall enough for all of its text.
+    var expand: (CanvasItem) -> Void
+    /// The caret of the document being written, in board coordinates.
+    var caretMoved: (CanvasItem, CGRect) -> Void
+    var endWriting: (CanvasItem) -> Void
     var moved: (CanvasCard, CGRect) -> Void
     var rotated: (CanvasCard, Double) -> Void
     var menu: (CanvasCard) -> AnyView
@@ -181,11 +188,11 @@ private struct PlacedCard: View, Equatable {
         let radius = metrics.cardCornerRadius * zoom
 
         CardContent(card: card, isEditing: isEditing, toggle: interaction.toggle,
-                    open: { interaction.doubleTap(card) })
+                    expand: { if case .item(let item) = card { interaction.expand(item) } })
             .frame(width: width, height: height)
             // Hover (pointer): the border strengthens; no highlight, no scaling.
             .overlay {
-                if isHovered && !isSelected && !isEditing && showsHoverBorder {
+                if isHovered && !isSelected && !isEditing {
                     RoundedRectangle(cornerRadius: radius, style: .continuous)
                         .strokeBorder(Palette.hairlineStrong, lineWidth: 1)
                         .allowsHitTesting(false)
@@ -207,15 +214,21 @@ private struct PlacedCard: View, Equatable {
             .pointerStyle(.grabIdle)
             #endif
             // Select at once; waiting to rule out a double tap made every selection feel slow.
-            .onTapGesture(count: 2) { interaction.doubleTap(card) }
-            .simultaneousGesture(TapGesture().onEnded { interaction.tap(card) })
+            .onTapGesture(count: 2, coordinateSpace: .local) { interaction.doubleTap(card, onCard($0)) }
+            .simultaneousGesture(SpatialTapGesture().onEnded { interaction.tap(card, onCard($0.location)) })
             .modifier(CardMove(isEnabled: !isEditing && (isSelected || Self.movesUnselected),
                                changed: dragged, ended: dropped, cancelled: { dragOffset = .zero; dragAbandoned = false }))
             .contextMenu { interaction.menu(card) }
             .accessibilityElement(children: .combine)
             .accessibilityLabel(card.accessibilityDescription)
             .accessibilityAddTraits(isSelected ? [.isSelected, .isButton] : .isButton)
-            .accessibilityAction(named: "열기") { interaction.doubleTap(card) }
+            .accessibilityAction(named: "열기") { interaction.doubleTap(card, nil) }
+            // Also outside the card's gestures and menu: selecting text needs the long press and the double tap.
+            .overlay {
+                if isEditing, case .item(let item) = card, item.kind == .document {
+                    DocumentWriter(item: item, interaction: interaction)
+                }
+            }
             // Outside the card's own gestures and menu, which only take touches inside its edges:
             // the handles reach past them.
             .overlay(alignment: .bottomTrailing) {
@@ -243,11 +256,7 @@ private struct PlacedCard: View, Equatable {
                       height: max(Self.minSize.height, frame.height + delta.height))
     }
 
-    /// Free text has no chrome to strengthen.
-    private var showsHoverBorder: Bool {
-        if case .item(let item) = card, item.kind == .text { return false }
-        return true
-    }
+    private func onCard(_ point: CGPoint) -> CGPoint { CGPoint(x: point.x / zoom, y: point.y / zoom) }
 
     /// Selected: accent. Editing: ink. Connect target: dashed accent. All 1.5pt, 2pt outside the card.
     @ViewBuilder
