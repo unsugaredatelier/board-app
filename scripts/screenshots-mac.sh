@@ -192,6 +192,17 @@ shoot() { # name appearance [launch args...]
   if [ -n "${CLICK:-}" ]; then
     ./build/click-boards "$pid" 2>&1 | tee "$OUT/$name.txt" || CLICKS_FAILED=1
   fi
+  if [ -n "${WRITE:-}" ]; then
+    # Types into the document that -demoWrite opened, with real key presses.
+    osascript -e 'tell application "System Events"
+      repeat with l in {"# Writing here", "Plain **bold** and *tilted* words", "- one", "two", "", "[] to do", "", "> quoted", "", "```", "let a = 1", "```", "| a | b |", "|---|---|", "| 1 | 2 |", "", "Last line"}
+        keystroke l
+        keystroke return
+        delay 0.1
+      end repeat
+    end tell' || WRITE_FAILED=1
+    sleep 1
+  fi
   if [ -n "${MENU:-}" ]; then
     # Opens a window from the app menu. That window is smaller than the main one, so close the main one.
     osascript -e 'tell application "System Events" to tell (first process whose unix id is '"$pid"')
@@ -252,8 +263,11 @@ if [ "$(uname -m)" = arm64 ]; then
   LAYOUT=1 shoot mac-17-longdoc-card dark -demoBoard "긴 문서" -demoLongDoc 380
   LAYOUT=1 shoot mac-18-longdoc-selected dark -demoBoard "긴 문서" -demoLongDoc 380 -demoSelect "답을 정하는"
   LAYOUT=1 shoot mac-19-longdoc-tall-card light -demoBoard "긴 문서" -demoLongDoc 1500
-  shoot mac-20-longdoc-open dark -demoBoard "긴 문서" -demoLongDoc 380 -demoOpenDoc YES -document.mode split
+  shoot mac-20-longdoc-open dark -demoBoard "긴 문서" -demoLongDoc 380 -demoOpenDoc YES
+  WRITE=1 shoot mac-23-write-light light -demoBoard "건강" -demoWrite YES
+  WRITE=1 shoot mac-24-write-dark dark -demoBoard "건강" -demoWrite YES
 fi
 ls -la "$OUT"
 [ -z "${CLICKS_FAILED:-}" ] || { echo "::error::A sidebar click did not open its board"; exit 1; }
 [ -z "${LAYOUT_FAILED:-}" ] || { echo "::error::A long document stretched the window"; exit 1; }
+[ -z "${WRITE_FAILED:-}" ] || { echo "::error::Typing into a document failed"; exit 1; }

@@ -63,6 +63,38 @@ final class CanvasViewport {
         navigationEnded = .now
     }
 
+    /// What to keep in sight while a document is being written. Cleared when writing ends.
+    var writing: WritingSpot?
+    /// How much of the bottom of the canvas the keyboard covers.
+    var keyboardHeight: CGFloat = 0
+
+    /// The scroll position that keeps the caret clear of the title, the panel and the keyboard,
+    /// moving no more than it has to.
+    func offset(showing spot: WritingSpot, zoom z: CGFloat) -> CGPoint {
+        let top = chromeInsets.top + titleHeight + 12
+        let bottom = max(top + 40, size.height - max(chromeInsets.bottom, keyboardHeight) - 20)
+        let left = insets.leading + 12, right = max(insets.leading + 52, size.width - insets.trailing - 12)
+        var result = offset
+        if z != zoom {
+            // Zooming in to write: the card in the middle, the caret at the height it was.
+            let card = spot.card
+            result.x = (card.midX + Self.half) * z - (left + right) / 2
+            result.y = (spot.caret.midY + Self.half) * z - ((spot.caret.midY + Self.half) * zoom - offset.y)
+        }
+        let caret = CGRect(x: (spot.caret.minX + Self.half) * z - result.x, y: (spot.caret.minY + Self.half) * z - result.y,
+                           width: spot.caret.width * z, height: spot.caret.height * z)
+        if caret.maxY > bottom { result.y += caret.maxY - bottom } else if caret.minY < top { result.y -= top - caret.minY }
+        if caret.maxX > right { result.x += caret.maxX - right } else if caret.minX < left { result.x -= left - caret.minX }
+        return result
+    }
+
+    /// Writing below this zoom would be too small to read. On iPhone the card fills the width instead.
+    func writingZoom(for card: CGRect) -> CGFloat {
+        guard DeviceClass.current == .phone, size.width > 0 else { return max(1, zoom) }
+        let fill = (size.width - insets.leading - insets.trailing - 24) / max(1, card.width)
+        return min(1.4, max(1, fill))
+    }
+
     /// A zoom the surface should animate to, keeping the middle of the screen in place, then clear.
     var zoomRequest: CGFloat?
 
@@ -157,6 +189,14 @@ extension EnvironmentValues {
     }
 }
 
+/// The caret of the document being written and the card around it, in board coordinates.
+struct WritingSpot: Equatable {
+    var caret: CGRect
+    var card: CGRect
+    /// For the moment writing starts; the board can be zoomed freely after that.
+    var zoom: CGFloat
+}
+
 /// What a finger landing on the canvas would grab.
 enum CanvasGrip {
     /// Nothing of ours: empty canvas, or something else is in charge.
@@ -205,6 +245,11 @@ enum CanvasCard: Identifiable {
     /// The item, if this card is a picture.
     var image: CanvasItem? {
         if case .item(let i) = self, i.kind == .image { i } else { nil }
+    }
+
+    /// The item, if this card is a document.
+    var document: CanvasItem? {
+        if case .item(let i) = self, i.kind == .document { i } else { nil }
     }
 
     /// Degrees clockwise; only pictures turn.
@@ -266,8 +311,7 @@ enum CanvasCard: Identifiable {
         case .item(let i):
             switch i.kind {
             case .sticky: "포스트잇"
-            case .text: "텍스트"
-            case .document: "문서"
+            case .document, .text: "문서"
             case .link: "링크"
             case .image: "이미지"
             case .file: "파일"
@@ -319,11 +363,10 @@ extension CanvasItemKind {
     var symbol: String {
         switch self {
         case .sticky: "note.text"
-        case .text: "textformat"
         case .image: "photo"
         case .file: "doc"
         case .link: "link"
-        case .document: "doc.richtext"
+        case .document, .text: "doc.richtext"
         case .shortcut: "arrow.turn.up.right"
         case .arrow: "arrow.right"
         }
@@ -332,8 +375,8 @@ extension CanvasItemKind {
     var defaultSize: CGSize {
         switch self {
         case .sticky: CGSize(width: 200, height: 200)
-        case .text: CGSize(width: 260, height: 60)
-        case .document: CGSize(width: 320, height: 380)
+        // Grows with what is written in it.
+        case .document, .text: CGSize(width: 320, height: 120)
         case .link, .file, .shortcut: CGSize(width: 260, height: 84)
         case .image: CGSize(width: 320, height: 240)
         case .arrow: .zero

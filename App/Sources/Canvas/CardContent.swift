@@ -15,7 +15,7 @@ struct CardContent: View {
     let card: CanvasCard
     let isEditing: Bool
     var toggle: (Board) -> Void = { _ in }
-    var open: () -> Void = {}
+    var expand: () -> Void = {}
 
     var body: some View {
         switch card {
@@ -23,8 +23,8 @@ struct CardContent: View {
         case .item(let item):
             switch item.kind {
             case .sticky: StickyContent(item: item, isEditing: isEditing)
-            case .text: TextContent(item: item, isEditing: isEditing)
-            case .document: DocumentPreview(item: item, open: open)
+            // Text cards from before become documents when the boards open (`BoardStore.adoptTexts`).
+            case .document, .text: DocumentContent(item: item, isEditing: isEditing, expand: expand)
             case .link: LinkContent(item: item)
             case .image: ImageContent(item: item)
             case .file: FileContent(item: item)
@@ -36,7 +36,7 @@ struct CardContent: View {
 }
 
 /// Shared card chrome: `surface` fill, a true-pixel `hairline` border, radius 6, no shadow.
-private struct CardSurface<Content: View>: View {
+struct CardSurface<Content: View>: View {
     enum Border { case hairline, borderless, dashed }
 
     var fill: Color = Palette.surface
@@ -45,8 +45,6 @@ private struct CardSurface<Content: View>: View {
     var radius: CGFloat? = nil
     /// Inner padding in canvas points.
     var padding: CGFloat = 14
-    /// Fades the bottom into the fill, for content that may be cut off.
-    var fadeBottom = false
     @ViewBuilder let content: Content
     @Environment(\.canvasScale) private var s
     @Environment(\.metrics) private var metrics
@@ -60,13 +58,6 @@ private struct CardSurface<Content: View>: View {
             // is too tall stretches it past the card's edges.
             .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
             .background(fill, in: shape)
-            .overlay(alignment: .bottom) {
-                if fadeBottom {
-                    LinearGradient(colors: [fill.opacity(0), fill], startPoint: .top, endPoint: .bottom)
-                        .frame(height: 24 * s)
-                        .allowsHitTesting(false)
-                }
-            }
             .clipShape(shape)
             .overlay {
                 switch border {
@@ -81,7 +72,7 @@ private struct CardSurface<Content: View>: View {
     }
 }
 
-/// Small tracked caps over a card's title: "DOC", "PDF", a link's host (mono).
+/// Small tracked caps over a card's title: "PDF", a link's host (mono).
 private struct KindLabel: View {
     let text: String
     var mono = false
@@ -137,132 +128,6 @@ private struct StickyContent: View {
                 .allowsHitTesting(false)
         }
         .onChange(of: item.text) { item.updatedAt = .now }
-    }
-}
-
-/// Free text: no chrome at all.
-private struct TextContent: View {
-    @Bindable var item: CanvasItem
-    let isEditing: Bool
-    @Environment(\.canvasScale) private var s
-
-    var body: some View {
-        Group {
-            if isEditing {
-                CardTextEditor(text: $item.text, placeholder: "텍스트")
-                    .foregroundStyle(Palette.ink)
-            } else {
-                Text(item.text.isEmpty ? "텍스트" : item.text)
-                    .foregroundStyle(item.text.isEmpty ? Palette.ink3 : Palette.ink)
-            }
-        }
-        .font(CanvasType.freeText(s))
-        .tracking(-0.5 * s)
-        .padding(4 * s)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(alignment: .topLeading) { if isEditing { fittingHeight } }
-        .onChange(of: item.text) { item.updatedAt = .now }
-    }
-
-    /// Free text has no box to scroll in, so its card grows as lines are added.
-    private var fittingHeight: some View {
-        Text(item.text.hasSuffix("\n") ? item.text + " " : item.text)
-            .font(CanvasType.freeText(s))
-            .tracking(-0.5 * s)
-            .padding(4 * s)
-            .fixedSize(horizontal: false, vertical: true)
-            .onGeometryChange(for: CGFloat.self) { [s] in ($0.size.height / s).rounded(.up) } action: { height in
-                if height > item.height { item.height = height }
-            }
-            .hidden()
-            .accessibilityHidden(true)
-    }
-}
-
-/// The first page of a document. Whatever doesn't fit is cut off at the card's edge, with a way in.
-struct DocumentPreview: View {
-    let item: CanvasItem
-    var open: () -> Void = {}
-    @Environment(\.canvasScale) private var s
-    @Environment(\.metrics) private var metrics
-    @Environment(\.displayScale) private var displayScale
-    /// Heights in canvas points, so zooming doesn't change the answer.
-    @State private var needed: CGFloat = 0
-    @State private var available: CGFloat = 0
-
-    private var isCutOff: Bool { needed > available + 1 && available > 0 }
-
-    var body: some View {
-        let parts = Self.split(item.markdown)
-        CardSurface(padding: 16, fadeBottom: true) {
-            VStack(alignment: .leading, spacing: 0) {
-                KindLabel(text: "DOC")
-                if item.markdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    Text("두 번 눌러 쓰기")
-                        .font(CanvasType.body(s))
-                        .foregroundStyle(Palette.ink3)
-                        .padding(.top, 8 * s)
-                } else {
-                    if let title = parts.title {
-                        Text(title)
-                            .font(CanvasType.docH1(s))
-                            .foregroundStyle(Palette.ink)
-                            .lineLimit(3)
-                            .padding(.top, 8 * s)
-                        Hairline()
-                            .padding(.horizontal, -16 * s)
-                            .padding(.vertical, 10 * s)
-                    } else {
-                        Color.clear.frame(height: 8 * s)
-                    }
-                    if !parts.body.isEmpty {
-                        MarkdownText(markdown: parts.body, baseSize: 13 * s, page: CGSize(width: item.width, height: item.height))
-                    }
-                }
-            }
-            // Full height, so lines wrap instead of being squeezed to one each; the card cuts the rest.
-            .fixedSize(horizontal: false, vertical: true)
-            .onGeometryChange(for: CGFloat.self) { [s] in $0.size.height / s } action: { needed = $0 }
-            // On the board a tap selects the card. Links open from the document and the panel.
-            .allowsHitTesting(false)
-        }
-        .onGeometryChange(for: CGFloat.self) { [s] in $0.size.height / s - 32 } action: { available = $0 }
-        .overlay(alignment: .bottom) { if isCutOff { readMore } }
-    }
-
-    private var readMore: some View {
-        Button(action: open) {
-            Text("이어서 읽기")
-                .font(CanvasType.meta(s).weight(.medium))
-                .foregroundStyle(Palette.ink2)
-                .padding(.top, 28 * s)
-                .padding(.bottom, 10 * s)
-                .frame(maxWidth: .infinity)
-                .background {
-                    LinearGradient(stops: [.init(color: Palette.surface.opacity(0), location: 0),
-                                           .init(color: Palette.surface, location: 0.5)],
-                                   startPoint: .top, endPoint: .bottom)
-                        .clipShape(UnevenRoundedRectangle(bottomLeadingRadius: metrics.cardCornerRadius * s,
-                                                          bottomTrailingRadius: metrics.cardCornerRadius * s, style: .continuous))
-                        // Leaves the card's hairline border showing.
-                        .padding([.horizontal, .bottom], 1 / displayScale)
-                }
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("문서 이어서 읽기")
-    }
-
-    /// A leading "# Title" line becomes the card's title; the rest is the body.
-    static func split(_ markdown: String) -> (title: String?, body: String) {
-        var lines = markdown.components(separatedBy: "\n")
-        while let first = lines.first, first.trimmingCharacters(in: .whitespaces).isEmpty { lines.removeFirst() }
-        guard let first = lines.first?.trimmingCharacters(in: .whitespaces), first.hasPrefix("# ") else {
-            return (nil, lines.joined(separator: "\n"))
-        }
-        lines.removeFirst()
-        while let next = lines.first, next.trimmingCharacters(in: .whitespaces).isEmpty { lines.removeFirst() }
-        return (String(first.dropFirst(2)), lines.joined(separator: "\n"))
     }
 }
 
@@ -638,20 +503,13 @@ final class ThumbnailCache {
 struct MarkdownText: View {
     let markdown: String
     var baseSize: CGFloat = 15
-    /// Only what can show on a card of this size (canvas points, 13pt body) is laid out.
-    var page: CGSize?
     /// Inside a scroll view: lays out only the part on screen, so a very long document opens at once.
     var lazy = false
 
     /// Multiplier from the 13pt reference body.
     private var k: CGFloat { baseSize / 13 }
 
-    private var blocks: [MarkdownBlock] {
-        let all = MarkdownBlockCache.shared.blocks(markdown)
-        guard let page else { return all }
-        // A blank line, the lowest block, is about 8pt with its spacing; the narrowest letters are about 4pt wide.
-        return Markdown.prefix(all, lines: Int(page.height / 7) + 1, charactersPerLine: Int(page.width / 4) + 1)
-    }
+    private var blocks: [MarkdownBlock] { MarkdownBlockCache.shared.blocks(markdown) }
 
     var body: some View {
         Group {

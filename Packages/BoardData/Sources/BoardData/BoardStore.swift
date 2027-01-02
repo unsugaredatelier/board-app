@@ -350,6 +350,26 @@ public struct BoardStore {
         return fixed
     }
 
+    /// Text cards were folded into documents (January 2027): turns the ones already on boards, or still
+    /// arriving from a device with an older version, into documents with the same words. A single line on
+    /// a board was a big label, so it becomes a heading. Returns how many it changed.
+    @discardableResult
+    public func adoptTexts(height: (_ markdown: String, _ width: Double) -> Double) throws -> Int {
+        let kind = CanvasItemKind.text.rawValue
+        let texts = try context.fetch(FetchDescriptor<CanvasItem>(predicate: #Predicate { $0.kindRaw == kind }))
+        for item in texts {
+            let words = item.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            let isLabel = item.isPlaced && !words.contains("\n") && LiveMarkdown.lines(words)[0].kind == .paragraph
+            if item.markdown.isEmpty { item.markdown = isLabel ? "# " + words : item.text }
+            item.text = ""
+            item.kind = .document
+            item.width = max(item.width, 200)
+            item.height = height(item.markdown, item.width)
+        }
+        if !texts.isEmpty { try save() }
+        return texts.count
+    }
+
     /// The event imported from an outside calendar, if it was imported before.
     public func importedEvent(externalID: String) throws -> Board? {
         let id: String? = externalID

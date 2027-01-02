@@ -57,42 +57,6 @@ public enum Markdown {
         return blocks
     }
 
-    /// The first blocks that can show in a space of `lines` lines of `charactersPerLine`, so a card
-    /// never lays out a whole book to show its first page. Overestimates; the rest is cut off when drawn.
-    public static func prefix(_ blocks: [MarkdownBlock], lines: Int, charactersPerLine: Int) -> [MarkdownBlock] {
-        let width = max(1, charactersPerLine)
-        var left = max(1, lines)
-        var result: [MarkdownBlock] = []
-        for block in blocks {
-            guard left > 0 else { break }
-            let room = left * width
-            func cut(_ text: String) -> String {
-                left -= max(1, text.prefix(room).count / width)
-                return String(text.prefix(room))
-            }
-            switch block {
-            case .heading(let level, let text): result.append(.heading(level: level, text: cut(text)))
-            case .paragraph(let text): result.append(.paragraph(cut(text)))
-            case .bullet(let depth, let text): result.append(.bullet(depth: depth, text: cut(text)))
-            case .numbered(let depth, let label, let text): result.append(.numbered(depth: depth, label: label, text: cut(text)))
-            case .check(let depth, let done, let text): result.append(.check(depth: depth, done: done, text: cut(text)))
-            case .quote(let text): result.append(.quote(cut(text)))
-            case .code(let text):
-                let shown = text.components(separatedBy: "\n").prefix(left)
-                left -= max(1, shown.count)
-                result.append(.code(String(shown.joined(separator: "\n").prefix(room))))
-            case .table(var table):
-                table.rows = Array(table.rows.prefix(left))
-                left -= table.rows.count + 1
-                result.append(.table(table))
-            case .rule, .blank:
-                left -= 1
-                result.append(block)
-            }
-        }
-        return result
-    }
-
     // MARK: Lines
 
     private static func line(_ raw: String, _ trimmed: String) -> MarkdownBlock {
@@ -134,7 +98,7 @@ public enum Markdown {
         return min(3, spaces / 2)
     }
 
-    private static func isRule(_ line: String) -> Bool {
+    static func isRule(_ line: String) -> Bool {
         let marks = line.filter { $0 != " " }
         guard marks.count >= 3, let mark = marks.first, "-*_".contains(mark) else { return false }
         return marks.allSatisfy { $0 == mark }
@@ -143,7 +107,7 @@ public enum Markdown {
     // MARK: Tables
 
     /// A row of cells directly above a `|---|---|` row, and every row of cells after them.
-    private static func table(_ lines: [String], at start: Int) -> (MarkdownTable, next: Int)? {
+    static func table(_ lines: [String], at start: Int) -> (MarkdownTable, next: Int)? {
         guard start + 1 < lines.count, lines[start].contains("|"),
               let alignments = alignments(lines[start + 1]) else { return nil }
         let header = cells(lines[start])

@@ -256,7 +256,8 @@ public struct BoardTools {
     private func addCard(_ args: Arguments) throws -> Object {
         let board = try findBoard(args.id("board_id"))
         let raw = try args.choice("kind", ["sticky", "text", "document", "link"]) ?? "document"
-        let kind = CanvasItemKind(rawValue: raw) ?? .document
+        // "text" cards became documents; older copies of the extension still offer them.
+        let kind = raw == "text" ? .document : CanvasItemKind(rawValue: raw) ?? .document
         let text = try args.text("text") ?? ""
         let link = try args.text("url")
         if kind == .link {
@@ -291,7 +292,7 @@ public struct BoardTools {
 
     private func editCard(_ args: Arguments) throws -> Object {
         let item = try findItem(args.id("id"))
-        guard [.sticky, .text, .document, .link].contains(item.kind) else { throw Failure("Only the text of sticky, text, document and link cards can be edited.") }
+        guard [.sticky, .text, .document, .link].contains(item.kind) else { throw Failure("Only the text of sticky, document and link cards can be edited.") }
         let current = body(of: item)
         let next: String
         if let addition = try args.text("append", trimmed: false) {

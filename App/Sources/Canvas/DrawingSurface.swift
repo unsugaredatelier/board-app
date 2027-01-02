@@ -42,6 +42,7 @@ struct DrawingSurface: UIViewRepresentable {
         context.coordinator.showDrawing(context.coordinator.loadDrawing())
         context.coordinator.observeAppLifecycle()
         context.coordinator.observeTextEditing()
+        context.coordinator.observeKeyboard()
         canvas.delegate = context.coordinator
         canvas.onLayout = { [weak coordinator = context.coordinator] in
             coordinator?.publish()
@@ -72,11 +73,13 @@ struct DrawingSurface: UIViewRepresentable {
         _ = viewport.titleHeight
         _ = viewport.chrome?.sidebar
         _ = viewport.panelFrame
+        _ = viewport.keyboardHeight
         coordinator.applyCenterRequest()
         if let zoom = viewport.zoomRequest {
             DispatchQueue.main.async { viewport.zoomRequest = nil }
             coordinator.zoom(to: zoom)
         }
+        if let spot = viewport.writing { coordinator.show(spot) } else { coordinator.shownSpot = nil }
 
         let showPicker = isActive
         if UIDevice.current.userInterfaceIdiom == .phone {
@@ -227,6 +230,45 @@ struct DrawingSurface: UIViewRepresentable {
             }
             isApplying = false
             hasCentered = true
+        }
+
+        var shownSpot: WritingSpot?
+        private var shownKeyboard: CGFloat = 0
+
+        /// Keeps the caret in sight as the text grows and the keyboard comes up. Nothing happens while
+        /// it stays where it is, so the board can still be scrolled away from it.
+        func show(_ spot: WritingSpot) {
+            guard let canvas, canvas.bounds.width > 0, spot != shownSpot || viewport.keyboardHeight != shownKeyboard else { return }
+            let scale = shownSpot == nil ? spot.zoom : canvas.zoomScale
+            shownSpot = spot
+            shownKeyboard = viewport.keyboardHeight
+            settling = nil
+            viewport.userMoved = true
+            viewport.updateInsets(surface: canvas.convert(canvas.bounds, to: nil))
+            let offset = viewport.offset(showing: spot, zoom: scale)
+            if abs(scale - canvas.zoomScale) > 0.01 {
+                UIView.animate(withDuration: 0.25) {
+                    canvas.zoomScale = scale
+                    canvas.contentOffset = offset
+                }
+            } else if abs(offset.x - canvas.contentOffset.x) > 0.5 || abs(offset.y - canvas.contentOffset.y) > 0.5 {
+                canvas.setContentOffset(offset, animated: true)
+            }
+        }
+
+        func observeKeyboard() {
+            observers.append(NotificationCenter.default.addObserver(
+                forName: UIResponder.keyboardWillChangeFrameNotification, object: nil, queue: .main) { [weak self] note in
+                let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect
+                MainActor.assumeIsolated {
+                    guard let self, let canvas = self.canvas, let window = canvas.window, let frame else { return }
+                    let covered = canvas.convert(window.convert(frame, from: window.screen.coordinateSpace), from: window)
+                    let bottom = canvas.bounds.maxY
+                    // A floating iPad keyboard covers no edge.
+                    let height = covered.maxY >= bottom - 1 ? max(0, bottom - covered.minY) : 0
+                    if self.viewport.keyboardHeight != height { self.viewport.keyboardHeight = height }
+                }
+            })
         }
 
         /// Zooms around the middle of the screen (menu and keyboard zoom).
@@ -407,7 +449,8 @@ final class LayoutReportingCanvas: PKCanvasView {
             // Bars, lists and panels over the board keep their own gestures.
             var view = touched
             while let current = view, current !== host {
-                if current is UIScrollView { return false }
+                // The document being written is as tall as its card: a drag in it moves the board.
+                if current is UIScrollView, (current as? MarkdownTextView)?.isScrollEnabled != false { return false }
                 view = current.superview
             }
             let inCanvas = convert(point, from: host)
@@ -510,12 +553,34 @@ struct DrawingSurface: NSViewRepresentable {
                 scroll.setMagnification(zoom, centeredAt: CGPoint(x: visible.midX, y: visible.midY))
             }
         }
-        DispatchQueue.main.async { context.coordinator.sync(scroll) }
+        let spot = viewport.writing
+        DispatchQueue.main.async {
+            context.coordinator.sync(scroll)
+            context.coordinator.show(spot, in: scroll)
+        }
     }
 
     @MainActor
     final class Coordinator: NSObject {
         let viewport: CanvasViewport
+        private var shownSpot: WritingSpot?
+
+        /// Keeps the caret in sight as the text grows.
+        func show(_ spot: WritingSpot?, in scroll: NSScrollView) {
+            guard spot != shownSpot else { return }
+            let starts = shownSpot == nil
+            shownSpot = spot
+            guard let spot, scroll.contentView.frame.width > 0 else { return }
+            viewport.userMoved = true
+            viewport.updateInsets(surface: scroll.convert(scroll.bounds, to: nil), horizontalOnly: true)
+            let zoom = starts ? spot.zoom : scroll.magnification
+            let offset = viewport.offset(showing: spot, zoom: zoom)
+            guard zoom != scroll.magnification || offset != viewport.offset else { return }
+            if zoom != scroll.magnification { scroll.magnification = zoom }
+            scroll.contentView.scroll(to: CGPoint(x: offset.x / zoom, y: offset.y / zoom))
+            scroll.reflectScrolledClipView(scroll.contentView)
+            sync(scroll)
+        }
         var onBackgroundTap: () -> Void = {}
         private var observers: [NSObjectProtocol] = []
 

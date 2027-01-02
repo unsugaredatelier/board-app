@@ -18,6 +18,27 @@ final class BoardStoreTests: XCTestCase {
         container = nil
     }
 
+    func testTextCardsBecomeDocuments() throws {
+        let board = try store.createRoot(title: "A", in: .projects)
+        let label = store.addItem(.text, to: board, at: (x: 10, y: 20))
+        label.text = "할 일 모음"
+        let note = store.addItem(.text, to: board)
+        note.text = "메모"
+        let long = store.addItem(.text, to: board, at: (x: 0, y: 0))
+        long.text = "하나\n둘"
+        let sticky = store.addItem(.sticky, to: board)
+        sticky.text = "그대로"
+        try store.save()
+
+        XCTAssertEqual(try store.adoptTexts { _, _ in 90 }, 3)
+        XCTAssertEqual([label, note, long].map(\.kind), [.document, .document, .document])
+        XCTAssertEqual([label, note, long].map(\.markdown), ["# 할 일 모음", "메모", "하나\n둘"])
+        XCTAssertEqual([label.x, label.y, label.height], [10, 20, 90])
+        XCTAssertEqual(sticky.kind, .sticky)
+        XCTAssertEqual(sticky.text, "그대로")
+        XCTAssertEqual(try store.adoptTexts { _, _ in 90 }, 0)
+    }
+
     func testRejectedBatchLeavesPlacementAndArrowsIntact() throws {
         let root = try store.createRoot(title: "A", in: .projects)
         let a = store.createChild(title: "B", in: root, at: (1, 2))

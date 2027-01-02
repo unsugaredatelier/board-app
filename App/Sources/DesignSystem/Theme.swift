@@ -190,10 +190,6 @@ enum CanvasType {
     static func body(_ s: CGFloat) -> Font { .system(size: 13 * s) }
     static func meta(_ s: CGFloat) -> Font { .system(size: 11 * s).monospacedDigit() }
     static func sticky(_ s: CGFloat) -> Font { .system(size: 15 * s) }
-    static func freeText(_ s: CGFloat) -> Font { .system(size: 26 * s, weight: .semibold) }
-    static func docH1(_ s: CGFloat) -> Font { .system(size: 20 * s, weight: .semibold, design: .serif) }
-    static func docH2(_ s: CGFloat) -> Font { .system(size: 15 * s, weight: .semibold) }
-    static func docH3(_ s: CGFloat) -> Font { .system(size: 13 * s, weight: .semibold) }
     static func mono(_ s: CGFloat) -> Font { .system(size: 10 * s, design: .monospaced) }
 }
 

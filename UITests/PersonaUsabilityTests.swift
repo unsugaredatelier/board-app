@@ -966,7 +966,7 @@ final class PersonaUsabilityTests: XCTestCase {
         shot("keyboard-after-add")
     }
 
-    /// Return starts a new line in a sticky and a text card, and the text card grows to show it.
+    /// Return starts a new line in a sticky and in a document.
     /// (`typeKey(.return)` never reaches a text view in the simulator, so this types a newline;
     /// Return from a hardware keyboard has to be checked on a device.)
     func testReturnAddsLineInCards() {
@@ -976,7 +976,7 @@ final class PersonaUsabilityTests: XCTestCase {
         app.launch()
         sleep(2)
         XCTAssertTrue(newBoard(), "새 보드를 만들지 못함")
-        for kind in ["포스트잇", "텍스트"] {
+        for kind in ["포스트잇", "문서"] {
             XCTAssertTrue(openAddMenu() && tapMenuItem(kind), "\(kind)을(를) 추가하지 못함")
             sleep(1)
             XCTAssertTrue(type("one\n", what: kind), "\(kind): 커서가 자동으로 가지 않음")
@@ -1013,28 +1013,86 @@ final class PersonaUsabilityTests: XCTestCase {
         XCTAssertEqual(title.frame.minY, titleFrame.minY, accuracy: 1, "문서를 고르자 화면이 밀림")
         shot("longdoc-2-선택")
 
-        if isPad {
-            app.buttons["문서 열기"].firstMatch.tap()
-        } else {
-            doc.doubleTap()
-        }
-        let done = app.buttons["완료"].firstMatch
-        XCTAssertTrue(done.waitForExistence(timeout: 5), "문서가 안 열림")
+        // Everything on the card, in place.
+        let cut = doc.frame.height
+        app.buttons["문서 모두 펼치기"].firstMatch.tap()
         sleep(1)
-        shot("longdoc-3-열기")
-        app.buttons["읽기"].firstMatch.tap()
-        XCTAssertTrue(app.textViews.firstMatch.waitForNonExistence(timeout: 10), "읽기로 바꿔도 편집 칸이 남아 있음")
-        app.swipeUp()
+        XCTAssertGreaterThan(doc.frame.height, cut * 3, "펼쳐도 카드가 길어지지 않음")
+        XCTAssertFalse(app.buttons["문서 모두 펼치기"].exists, "다 펼쳤는데 펼치기 버튼이 남음")
+        shot("longdoc-3-펼침")
+
+        // Writing starts at the touched line, and the board stays there.
+        let text = app.textViews["document.text"].firstMatch
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).tap()
+        if !text.waitForExistence(timeout: 3) { app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).tap() }
+        XCTAssertTrue(text.waitForExistence(timeout: 5), "펼친 문서를 눌러도 쓸 수 없음")
+        sleep(2)
+        shot("longdoc-4-쓰기")
+        let before = text.frame.minY
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.45)).press(forDuration: 0.02, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.25)))
         sleep(1)
-        shot("longdoc-4-읽기")
-        app.buttons["쓰기"].firstMatch.tap()
+        XCTAssertLessThan(text.frame.minY, before - 40, "쓰는 중에 끌어도 문서가 스크롤되지 않음")
+        dismissKeyboard()
+        XCTAssertTrue(text.waitForNonExistence(timeout: 5), "완료를 눌러도 쓰기가 끝나지 않음")
+        XCTAssertEqual(title.frame.minY, titleFrame.minY, accuracy: 1, "문서를 쓰고 나자 화면이 밀림")
+    }
+
+    /// Writing a document on the board: no window, formats as it is typed, and the card follows the text.
+    func testWritingOnTheBoard() {
+        journal = Journal(name: isPad ? "ipad-write" : "iphone-write")
+        if isPad { XCUIDevice.shared.orientation = .landscapeLeft }
+        app.launchArguments += ["-uitestFreshStore", "YES", "-panel.open", "NO", "-pen.palette.shown", isPad ? "YES" : "NO"]
+        app.launch()
+        sleep(2)
+        XCTAssertTrue(newBoard(), "새 보드를 만들지 못함")
+
+        // Nothing written: nothing left behind.
+        XCTAssertTrue(openAddMenu() && tapMenuItem("문서"), "문서를 추가하지 못함")
+        let text = app.textViews["document.text"].firstMatch
+        XCTAssertTrue(text.waitForExistence(timeout: 5), "문서를 추가해도 보드 위에서 바로 쓸 수 없음")
+        sleep(2)
+        XCTAssertGreaterThan(app.keyboards.count, 0, "키보드가 바로 올라오지 않음")
+        shot("write-1-빈-문서")
+        dismissKeyboard()
+        XCTAssertFalse(card("문서, 문서").waitForExistence(timeout: 2), "빈 문서가 남음")
+
+        XCTAssertTrue(openAddMenu() && tapMenuItem("문서"), "문서를 추가하지 못함")
+        XCTAssertTrue(text.waitForExistence(timeout: 5))
+        sleep(2)
+        let start = text.frame.height
+        text.typeText("# 제목\n")
+        text.typeText("본문에 **굵게** 쓰기\n")
+        text.typeText("- one\n")
+        text.typeText("two\n\n")
+        text.typeText("[] todo\n")
+        text.typeText("next")
+        XCTAssertEqual(text.value as? String, "# 제목\n본문에 **굵게** 쓰기\n- one\n- two\n- [ ] todo\n- [ ] next", "입력한 글이 다름")
+        shot("write-2-마크다운")
+        app.buttons["들여쓰기"].firstMatch.tap()
+        text.typeText("\n\n\n")
+        app.buttons["제목"].firstMatch.tap()
+        text.typeText("끝")
+        XCTAssertTrue((text.value as? String)?.hasSuffix("todo\n  - [ ] next\n# 끝") == true, "서식 버튼 결과가 다름: \(text.value ?? "")")
+        for index in 1...14 { text.typeText("\nline \(index)") }
         sleep(1)
-        XCTAssertTrue(app.textViews.firstMatch.exists, "쓰기로 바꿔도 편집 칸이 없음")
-        shot("longdoc-5-쓰기")
-        done.tap()
-        XCTAssertTrue(doc.waitForExistence(timeout: 5))
+        XCTAssertGreaterThan(text.frame.height, start + 200, "글이 길어져도 카드가 늘어나지 않음")
+        XCTAssertLessThanOrEqual(text.frame.maxY, app.toolbars.firstMatch.frame.minY + 24, "쓰는 줄이 키보드에 가려짐")
+        shot("write-3-길어진-카드")
+        dismissKeyboard()
         sleep(1)
-        XCTAssertEqual(title.frame.minY, titleFrame.minY, accuracy: 1, "문서를 닫자 화면이 밀림")
+        let doc = card("문서, 제목")
+        XCTAssertTrue(doc.exists, "쓴 문서가 보드에 없음")
+        XCTAssertFalse(app.buttons["문서 모두 펼치기"].exists, "카드가 글보다 짧음")
+        shot("write-4-완료")
+
+        // Two taps go on writing where the finger was.
+        doc.tap()
+        sleep(1)
+        doc.tap()
+        XCTAssertTrue(text.waitForExistence(timeout: 5), "다시 눌러도 이어서 쓸 수 없음")
+        sleep(1)
+        shot("write-5-이어-쓰기")
+        dismissKeyboard()
     }
 
     /// The field still has focus two seconds after it was tapped.

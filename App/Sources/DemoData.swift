@@ -27,6 +27,9 @@ enum DemoData {
     /// `-demoOpenDoc YES` opens the board's first document at launch.
     static var opensDocument: Bool { isEnabled && UserDefaults.standard.bool(forKey: "demoOpenDoc") }
 
+    /// `-demoWrite YES` adds a document and starts writing in it.
+    static var writesDocument: Bool { isEnabled && UserDefaults.standard.bool(forKey: "demoWrite") }
+
     /// `-demoDigest YES` rings the morning summary of the sample data after leaving the app (UI test).
     static var ringsDigest: Bool { isEnabled && UserDefaults.standard.bool(forKey: "demoDigest") }
 

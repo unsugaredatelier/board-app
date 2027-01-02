@@ -438,7 +438,6 @@
           "enum": [
             "document",
             "sticky",
-            "text",
             "link"
           ]
         },
@@ -467,7 +466,7 @@
   {
     "name": "edit_card",
     "title": "카드 글 고치기",
-    "description": "Changes the text of a sticky, text, document or link card: replaces one passage, or adds to the end. Read the card first.",
+    "description": "Changes the text of a sticky, document or link card: replaces one passage, or adds to the end. Read the card first.",
     "inputSchema": {
       "type": "object",
       "properties": {

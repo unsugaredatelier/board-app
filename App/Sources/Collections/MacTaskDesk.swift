@@ -482,7 +482,7 @@ struct MacTaskDesk: View {
     }
 }
 
-/// Notes are ordinary text cards, shared with the canvas.
+/// Notes are ordinary documents, shared with the canvas.
 private struct DeskNotes: View {
     let task: Board
     @Environment(\.modelContext) private var context
@@ -491,10 +491,10 @@ private struct DeskNotes: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("메모").typed(.rowStrong)
-            ForEach((task.items ?? []).filter { $0.kindRaw == CanvasItemKind.text.rawValue }
+            ForEach((task.items ?? []).filter { $0.kindRaw == CanvasItemKind.document.rawValue }
                 .sorted { $0.createdAt < $1.createdAt }) { item in
-                TextField("텍스트 카드", text: Binding(get: { item.text }, set: {
-                    item.text = $0
+                TextField("문서", text: Binding(get: { item.markdown }, set: {
+                    item.markdown = $0
                     item.updatedAt = .now
                     task.updatedAt = .now
                 }), axis: .vertical)
@@ -505,7 +505,7 @@ private struct DeskNotes: View {
                 TextField("메모 추가", text: $draft, axis: .vertical)
                     .lineLimit(1...6).textFieldStyle(.plain).onSubmit(save)
                 Button(action: save) { Image(systemName: "plus.circle") }
-                    .buttonStyle(.plain).help("보드에 텍스트 카드 추가")
+                    .buttonStyle(.plain).help("보드에 문서 추가")
                     .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
@@ -515,7 +515,10 @@ private struct DeskNotes: View {
         let value = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !value.isEmpty else { return }
         let store = BoardStore(context: context)
-        store.addItem(.text, to: task).text = value
+        let note = store.addItem(.document, to: task)
+        note.markdown = value
+        note.width = CanvasItemKind.document.defaultSize.width
+        note.height = CanvasItemKind.document.defaultSize.height
         draft = ""
         _ = SaveStatus.shared.flush(store)
     }
