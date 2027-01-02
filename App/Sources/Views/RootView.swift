@@ -21,6 +21,7 @@ struct RootView: View {
     @AffiliationLens private var lens
     @State private var asking: AffiliationRequest?
     @State private var editingAffiliations = false
+    @State private var showingAnywhere = false
     /// What was being made when the first names had to be written. Goes on once there are some.
     @State private var afterNaming: (() -> Void)?
 
@@ -167,6 +168,7 @@ struct RootView: View {
         }
         .sheet(isPresented: $capturing) { CaptureSheet(boards: boards, commit: addCaptured) }
         .sheet(item: $asking) { AffiliationPicker(request: $0) }
+        .sheet(isPresented: $showingAnywhere) { AnywhereView() }
         .sheet(isPresented: $editingAffiliations, onDismiss: {
             let next = afterNaming
             afterNaming = nil
@@ -310,6 +312,7 @@ struct RootView: View {
                 }
             },
             editAffiliations: { editingAffiliations = true },
+            showAnywhere: { showingAnywhere = true },
             show: { destination = $0 },
             toggleSidebar: { toggleSidebar() }
         )

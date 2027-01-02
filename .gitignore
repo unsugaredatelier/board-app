@@ -9,3 +9,4 @@ screenshots-mac/
 build/
 node_modules/
 .wrangler/
+server/wrangler.deploy.toml

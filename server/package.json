@@ -4,6 +4,7 @@
   "type": "module",
   "scripts": {
     "test": "node --test \"test/*.test.mjs\"",
+    "parity": "node test/parity.mjs",
     "deploy": "node deploy.mjs"
   },
   "dependencies": {

@@ -28,6 +28,7 @@ struct BoardApp: App {
         // Alarms only for the real iCloud store: demo, test and fallback stores never ring.
         if storeError == nil, Self.usesSyncedStore {
             ReminderScheduler.shared.start(container: container)
+            AnywhereSync.shared.start(container: container)
         }
         #if os(macOS)
         if storeError == nil, Self.usesSyncedStore || ClaudeConnector.isTest {
@@ -78,6 +79,8 @@ struct BoardApp: App {
             if phase != .active { SaveStatus.shared.flush(BoardStore(context: container.mainContext)) }
             if phase == .active { PromptSync.shared.start(container) }
             if phase == .background { PromptSync.shared.finishInBackground(sync) }
+            if phase == .background { AnywhereSync.shared.appLeft() }
+            if phase == .active { AnywhereSync.shared.appBecameActive() }
             if phase == .background { AffiliationScope.shared.appLeft() }
             if phase == .active { AffiliationScope.shared.appReturned() }
             if phase == .active { ReminderScheduler.shared.appBecameActive() }

@@ -14,7 +14,7 @@ settings:
     # Set your team in Xcode (Signing & Capabilities) or here.
     DEVELOPMENT_TEAM: ""
     # Address of the board server (server/). Empty = "어디서나 클로드" stays hidden. TestFlight
-    # builds take it from the repository variable BOARD_SERVER_URL.
+    # builds ask Cloudflare for it (server/deploy.mjs).
     BOARD_SERVER_URL: ""
 packages:
   Grape:

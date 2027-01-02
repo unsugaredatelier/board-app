@@ -10,13 +10,16 @@ public final class CopySync {
             var hash: String
             var updated: Int
         }
+        /// Names this device to the server. Kept here, out of backups: a phone set up from a backup
+        /// is another device.
+        var device = UUID().uuidString
         var epoch = ""
+        var rev = 0
         var sent: [String: Entry] = [:]
     }
 
     private let store: BoardStore
     private let client: CopyClient
-    private let device: String
     private let ledgerURL: URL
     private(set) var ledger: Ledger
 
@@ -24,10 +27,9 @@ public final class CopySync {
     private static let batchBytes = 200_000
     private static let batchRecords = 200
 
-    public init(store: BoardStore, client: CopyClient, device: String, ledgerURL: URL) {
+    public init(store: BoardStore, client: CopyClient, ledgerURL: URL) {
         self.store = store
         self.client = client
-        self.device = device
         self.ledgerURL = ledgerURL
         ledger = (try? Data(contentsOf: ledgerURL)).flatMap { try? JSONDecoder().decode(Ledger.self, from: $0) } ?? Ledger()
     }
@@ -49,9 +51,15 @@ public final class CopySync {
     }
 
     private func send(epoch: String, rev: Int, excluded: Set<UUID>, now: Date, timeZone: TimeZone) async throws {
-        if ledger.epoch != epoch { ledger = Ledger(epoch: epoch) }
+        // No boards at all means that iCloud hasn't brought them yet, or the account was switched
+        // off here. Neither may empty the copy.
+        guard try !store.allBoards().isEmpty else {
+            if !ledger.sent.isEmpty { ledger.sent = [:]; try saveLedger() }
+            return
+        }
+        if ledger.epoch != epoch { ledger = Ledger(device: ledger.device, epoch: epoch, rev: rev) }
         let records = try BoardCopy(store: store, excluded: excluded, now: now, timeZone: timeZone).records()
-        let head: [String: Any] = ["epoch": epoch, "rev": rev, "device": device]
+        let head: [String: Any] = ["epoch": epoch, "rev": rev, "device": ledger.device]
 
         func push(put: [BoardCopy.Record] = [], delete: [(id: String, updated: Int)] = [], complete: Bool = false) async throws {
             var fields = head
@@ -81,6 +89,12 @@ public final class CopySync {
         for start in stride(from: 0, to: gone.count, by: Self.batchRecords) {
             try await push(delete: Array(gone[start..<min(start + Self.batchRecords, gone.count)]))
         }
+        // The choice of what to send changed, maybe more than once: other devices may have removed
+        // what this one thinks is there. Send everything again.
+        if ledger.rev != rev {
+            for id in ledger.sent.keys { ledger.sent[id]?.hash = "" }
+            ledger.rev = rev
+        }
         var batch: [BoardCopy.Record] = [], bytes = 0
         for record in records where ledger.sent[record.id]?.hash != record.hash {
             if !batch.isEmpty, batch.count >= Self.batchRecords || bytes + record.json.count > Self.batchBytes {
@@ -97,5 +111,8 @@ public final class CopySync {
     private func saveLedger() throws {
         try FileManager.default.createDirectory(at: ledgerURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         try JSONEncoder().encode(ledger).write(to: ledgerURL, options: .atomic)
+        var url = ledgerURL, values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try url.setResourceValues(values)
     }
 }

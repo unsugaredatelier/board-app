@@ -6,6 +6,8 @@ name: TestFlight
 #   ASC_KEY_ID         App Store Connect API key ID
 #   ASC_ISSUER_ID      App Store Connect API issuer ID
 #   ASC_KEY_P8         contents of the AuthKey_XXXX.p8 file (the whole text)
+# "server" deploys the board server (server/) instead. It and the address in the app need:
+#   CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_API_TOKEN
 
 on:
   workflow_dispatch:
@@ -13,7 +15,7 @@ on:
       platform:
         description: "Which build to upload"
         type: choice
-        options: [both, ios, macos]
+        options: [both, ios, macos, server]
         default: both
       upload:
         description: "Upload to TestFlight (off = only check that the signed archive builds)"
@@ -30,8 +32,29 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  server:
+    name: Deploy the board server
+    if: inputs.platform == 'server'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - run: npm ci
+      - run: npm test
+      - if: inputs.upload
+        run: npm run deploy
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+
   upload:
     name: Archive and upload (${{ matrix.platform }})
+    if: inputs.platform != 'server'
     runs-on: macos-15-intel
     timeout-minutes: 60
     strategy:
@@ -123,10 +146,16 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/keys"
           printf '%s\n' "$P8" > "$RUNNER_TEMP/keys/AuthKey.p8"
+      # Nothing is set while the server isn't deployed: the app then hides "어디서나 클로드".
+      - name: Address of the board server
+        if: steps.gate.outputs.run == 'yes'
+        run: node server/deploy.mjs --address
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       - name: Archive
         if: steps.gate.outputs.run == 'yes'
         env:
-          BOARD_SERVER_URL: ${{ vars.BOARD_SERVER_URL }}
           TEAM: ${{ secrets.APPLE_TEAM_ID }}
           KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ISSUER: ${{ secrets.ASC_ISSUER_ID }}

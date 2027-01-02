@@ -596,6 +596,37 @@ final class PersonaUsabilityTests: XCTestCase {
     }
 
     /// No board without an affiliation, and the switch shows one affiliation's boards at a time.
+    /// "어디서나 클로드" without a server: every step of the page.
+    func testAnywhere() {
+        journal = Journal(name: isPad ? "ipad-anywhere" : "iphone-anywhere")
+        if isPad { XCUIDevice.shared.orientation = .landscapeLeft }
+        app.launchArguments += ["-uitestFreshStore", "YES", "-panel.open", "NO", "-anywhere.scripted", "YES"]
+        app.launch()
+        let open = app.buttons["anywhere.open"].firstMatch
+        XCTAssertTrue(open.waitForExistence(timeout: 10))
+        open.tap()
+        let on = app.switches["anywhere.on"].firstMatch
+        XCTAssertTrue(on.waitForExistence(timeout: 4))
+        shot("w1-꺼짐")
+        on.switches.firstMatch.tap()
+        let make = app.buttons["anywhere.makeCode"].firstMatch
+        XCTAssertTrue(make.waitForExistence(timeout: 4), "켜도 연결 안내가 안 보임")
+        make.tap()
+        XCTAssertTrue(app.staticTexts["anywhere.code"].firstMatch.waitForExistence(timeout: 4))
+        shot("w2-켜짐")
+        app.swipeUp()
+        sleep(1)
+        shot("w3-아래쪽")
+        app.swipeDown()
+        on.switches.firstMatch.tap()
+        let off = app.buttons["끄고 사본 지우기"].firstMatch
+        XCTAssertTrue(off.waitForExistence(timeout: 4), "끄기 전에 묻지 않음")
+        off.tap()
+        XCTAssertTrue(make.waitForNonExistence(timeout: 4))
+        app.buttons["anywhere.done"].firstMatch.tap()
+        XCTAssertTrue(open.waitForExistence(timeout: 4))
+    }
+
     func testAffiliations() {
         journal = Journal(name: isPad ? "ipad-affiliation" : "iphone-affiliation")
         if isPad { XCUIDevice.shared.orientation = .landscapeLeft }
